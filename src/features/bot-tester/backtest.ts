@@ -20,7 +20,12 @@ export type BacktestConfig = Readonly<{
     payoutCents: (contract: DigitContract) => number;
 }>;
 
+export type BalancePoint = Readonly<{ trade: number; balanceCents: number }>;
+
 export type BacktestResult = {
+    balanceHistory: BalancePoint[];
+    lowestBalanceCents: number;
+    highestBalanceCents: number;
     completed: number;
     wins: number;
     losses: number;
@@ -51,6 +56,9 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
     }
     let balance = startingBalanceCents;
     let peak = balance;
+    let lowest = balance;
+    const stride = Math.max(1, Math.ceil(maxTrades / 1000));
+    const balanceHistory: BalancePoint[] = [{ trade: 0, balanceCents: balance }];
     let maxDrawdownCents = 0;
     let completed = 0;
     let wins = 0;
@@ -80,12 +88,18 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
         if (lastWon) { wins++; lossStreak = 0; }
         else { lossStreak++; longestLossStreak = Math.max(longestLossStreak, lossStreak); }
         peak = Math.max(peak, balance);
+        lowest = Math.min(lowest, balance);
+        if (completed % stride === 0) balanceHistory.push({ trade: completed, balanceCents: balance });
         maxDrawdownCents = Math.max(maxDrawdownCents, peak - balance);
     }
     if (completed >= maxTrades) stopReason = 'trade_limit';
     else if (balance < stakeCents) stopReason = 'insufficient_balance';
     else if (startingBalanceCents - balance + stakeCents > maxLossCents) stopReason = 'loss_limit';
+    if (balanceHistory[balanceHistory.length - 1].trade !== completed) {
+        balanceHistory.push({ trade: completed, balanceCents: balance });
+    }
     return {
+        balanceHistory, lowestBalanceCents: lowest, highestBalanceCents: peak,
         completed, wins, losses: completed - wins, winRate: completed ? wins / completed : null,
         closingBalanceCents: balance, profitCents: balance - startingBalanceCents,
         turnoverCents: completed * stakeCents, maxDrawdownCents, longestLossStreak,

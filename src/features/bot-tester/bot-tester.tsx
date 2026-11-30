@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PublicMarketDataClient } from '@/features/digit-analyzer/services/public-market-data-client';
 import { collectHistory } from './collect-history';
@@ -11,10 +11,16 @@ const parseCsv = (source: string): HistoricalTick[] => {
     const lines = source.trim().split(/\r?\n/);
     if (lines[0]?.trim() !== 'epoch,digit') throw new Error('CSV header must be epoch,digit');
     if (lines.length > 1_000_001) throw new Error('Maximum 1 million imported ticks');
+    let previous = 0;
     return lines.slice(1).map((line, index) => {
         const match = /^(\d+),([0-9])$/.exec(line.trim());
         if (!match) throw new Error('Invalid CSV row ' + (index + 2));
-        return { epoch: Number(match[1]), digit: Number(match[2]) };
+        const epoch = Number(match[1]);
+        if (!Number.isSafeInteger(epoch) || epoch < 1 || epoch > 9999999999 || (previous !== 0 && epoch !== previous + 1)) {
+            throw new Error('CSV must contain consecutive one-second timestamps at row ' + (index + 2));
+        }
+        previous = epoch;
+        return { epoch, digit: Number(match[2]) };
     });
 };
 
@@ -22,6 +28,11 @@ export default function BotTester() {
     const [open, setOpen] = useState(false);
     const [ticks, setTicks] = useState<HistoricalTick[]>([]);
     const [source, setSource] = useState('');
+    const distribution = useMemo(() => {
+        const counts = Array<number>(10).fill(0);
+        for (const tick of ticks) counts[tick.digit]++;
+        return counts;
+    }, [ticks]);
     const [balance, setBalance] = useState('100');
     const [stake, setStake] = useState('1');
     const [payout, setPayout] = useState('');
@@ -131,6 +142,14 @@ export default function BotTester() {
                 {busy && <button type='button' onClick={cancel}>Cancel download/import</button>}
                 <label style={{ display: 'block', marginTop: 12 }}>Import CSV <input type='file' accept='.csv,text/csv' disabled={busy} onChange={e => { const file = e.target.files?.[0]; if (file) void importFile(file); }} /></label>
                 <p>{source} {ticks.length.toLocaleString()} ticks loaded; at most {Math.max(0, ticks.length - 1).toLocaleString()} possible settlements.</p>
+                {ticks.length > 1 && <section>
+                    <h3>Observed digit distribution</h3>
+                    <p>Historical sample: {new Date(ticks[0].epoch * 1000).toISOString()} to {new Date(ticks[ticks.length - 1].epoch * 1000).toISOString()}</p>
+                    <p>Observed Over 2 outcome frequency: {(100 * distribution.slice(3).reduce((a, b) => a + b, 0) / ticks.length).toFixed(3)}%. Uniform-digit benchmark: 70%. This is not a prediction or an executed-trade win rate.</p>
+                    <table style={{ width: '100%' }}><thead><tr><th>Digit</th><th>Count</th><th>Frequency</th></tr></thead><tbody>
+                        {distribution.map((count, digit) => <tr key={digit}><td>{digit}</td><td>{count.toLocaleString()}</td><td>{(100 * count / ticks.length).toFixed(3)}%</td></tr>)}
+                    </tbody></table>
+                </section>}
                 {fields.map(([label, value, setter]) => <label key={label} style={{ display: 'block', margin: '10px 0' }}>
                     {label} <input style={{ display: 'block', width: '100%' }} inputMode='decimal' value={value} onChange={e => { setter(e.target.value); invalidate(); }} />
                 </label>)}

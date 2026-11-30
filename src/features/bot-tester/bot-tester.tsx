@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PublicMarketDataClient } from '@/features/digit-analyzer/services/public-market-data-client';
-import { fetchHistoricalTicks } from '@/features/digit-analyzer/services/historical-ticks';
+import { collectHistory } from './collect-history';
 import { backtest, strictOver2 } from './backtest';
 import type { BacktestResult, HistoricalTick } from './backtest';
 
@@ -29,6 +29,8 @@ export default function BotTester() {
     const [maxTrades, setMaxTrades] = useState('1000');
     const [result, setResult] = useState<BacktestResult | null>(null);
     const [busy, setBusy] = useState(false);
+    const [historyCount, setHistoryCount] = useState(10000);
+    const [loadedCount, setLoadedCount] = useState(0);
     const [error, setError] = useState('');
     const dialog = useRef<HTMLDialogElement>(null);
     const client = useRef<PublicMarketDataClient | null>(null);
@@ -44,10 +46,12 @@ export default function BotTester() {
         };
     }, [open]);
 
-    const close = () => { setBusy(false); setOpen(false); };
+    const cancel = () => { generation.current++; client.current?.dispose(); client.current = null; setBusy(false); setLoadedCount(0); };
+    const close = () => { cancel(); setOpen(false); };
     const loadHistory = async () => {
         const ticket = ++generation.current;
         setBusy(true); invalidate(); setTicks([]); setSource('');
+        setLoadedCount(0);
         const connection = new PublicMarketDataClient();
         client.current = connection;
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -58,7 +62,9 @@ export default function BotTester() {
                     timer = setTimeout(() => reject(new Error('Market data connection timed out')), 15000);
                 }),
             ]);
-            const history = await fetchHistoricalTicks(connection, '1HZ100V', 1000);
+            const history = await collectHistory(connection, historyCount, loaded => {
+                if (ticket === generation.current) setLoadedCount(loaded);
+            }, () => ticket !== generation.current);
             if (ticket !== generation.current) return;
             if (history.length < 2) throw new Error('Not enough historical ticks');
             setTicks(history);
@@ -69,7 +75,7 @@ export default function BotTester() {
             clearTimeout(timer);
             connection.dispose();
             if (client.current === connection) client.current = null;
-            if (ticket === generation.current) setBusy(false);
+            if (ticket === generation.current) { setBusy(false); setLoadedCount(0); }
         }
     };
     const importFile = async (file: File) => {
@@ -118,7 +124,11 @@ export default function BotTester() {
                 <h2>Bot Tester — historical research</h2>
                 <p>Virtual funds only. No live orders. Baseline: strict Digit Over 2, one-tick settlement. Financial results are estimates using a constant payout you supply, not historical contract quotes.</p>
                 <p>Load public history or import a chronological CSV with header epoch,digit (up to 1 million ticks).</p>
-                <button type='button' disabled={busy} onClick={() => void loadHistory()}>Load latest 1,000 ticks</button>
+                <label>Historical sample <select disabled={busy} value={historyCount} onChange={e => setHistoryCount(Number(e.target.value))}>
+                    {[1000, 10000, 100000, 1000000].map(count => <option key={count} value={count}>{count.toLocaleString()} ticks</option>)}
+                </select></label>{' '}
+                <button type='button' disabled={busy} onClick={() => void loadHistory()}>Download history</button>
+                {busy && <button type='button' onClick={cancel}>Cancel download/import</button>}
                 <label style={{ display: 'block', marginTop: 12 }}>Import CSV <input type='file' accept='.csv,text/csv' disabled={busy} onChange={e => { const file = e.target.files?.[0]; if (file) void importFile(file); }} /></label>
                 <p>{source} {ticks.length.toLocaleString()} ticks loaded; at most {Math.max(0, ticks.length - 1).toLocaleString()} possible settlements.</p>
                 {fields.map(([label, value, setter]) => <label key={label} style={{ display: 'block', margin: '10px 0' }}>
@@ -126,7 +136,7 @@ export default function BotTester() {
                 </label>)}
                 <button type='button' disabled={busy || ticks.length < 2} onClick={run}>Run historical test</button>{' '}
                 <button type='button' onClick={close}>Close</button>
-                {busy && <p role='status'>Loading historical data…</p>}
+                {busy && <p role='status'>Loading historical data… {loadedCount > 0 && loadedCount.toLocaleString() + ' / ' + historyCount.toLocaleString()}</p>}
                 {error && <p role='alert'>{error}</p>}
                 {result && <section aria-live='polite'>
                     <h3>Estimated results</h3>

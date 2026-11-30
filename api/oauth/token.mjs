@@ -115,7 +115,7 @@ export default {
                 ownerConfigured: Boolean(ownerId),
                 ownerIdSuffix: ownerId ? ownerId.slice(-4) : null,
             });
-            if (expectedOrigin === 'https://oswaldtest.vercel.app' && ownerId) {
+            if ( ownerId) {
                 try {
                     const accountsResponse = await fetch('https://api.derivws.com/trading/v1/options/accounts', {
                         headers: { Authorization: `Bearer ${result.access_token}` },

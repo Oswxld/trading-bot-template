@@ -1,6 +1,7 @@
 import React from 'react';
 import { observer } from 'mobx-react-lite';
 import Dialog from '@/components/shared_ui/dialog';
+import BotTester from '@/features/bot-tester/bot-tester';
 import { useStore } from '@/hooks/useStore';
 import { Localize, localize } from '@deriv-com/translations';
 import { useDevice } from '@deriv-com/ui';
@@ -37,6 +38,7 @@ const Toolbar = observer(() => {
                         />
                     )}
                     {isDesktop && <WorkspaceGroup />}
+                    {!is_running && <BotTester />}
                 </div>
             </div>
             {!isDesktop && <WorkspaceGroup />}

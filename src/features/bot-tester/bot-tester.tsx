@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PublicMarketDataClient } from '@/features/digit-analyzer/services/public-market-data-client';
 import { collectHistory } from './collect-history';
+import { scenarioQuote } from './scenario-pricing';
 import { backtest, strictOver2 } from './backtest';
 import type { BacktestResult, HistoricalTick } from './backtest';
 
@@ -36,6 +37,8 @@ export default function BotTester() {
     const [balance, setBalance] = useState('100');
     const [stake, setStake] = useState('1');
     const [payout, setPayout] = useState('');
+    const [markup, setMarkup] = useState('3');
+    const [quote, setQuote] = useState<ReturnType<typeof scenarioQuote> | null>(null);
     const [maxLoss, setMaxLoss] = useState('5');
     const [maxTrades, setMaxTrades] = useState('1000');
     const [result, setResult] = useState<BacktestResult | null>(null);
@@ -46,7 +49,7 @@ export default function BotTester() {
     const dialog = useRef<HTMLDialogElement>(null);
     const client = useRef<PublicMarketDataClient | null>(null);
     const generation = useRef(0);
-    const invalidate = () => { setResult(null); setError(''); };
+    const invalidate = () => { setResult(null); setQuote(null); setError(''); };
 
     useEffect(() => {
         if (open && dialog.current && !dialog.current.open) dialog.current.showModal();
@@ -108,15 +111,15 @@ export default function BotTester() {
     const run = () => {
         invalidate();
         try {
-            const quotedPayout = cents(payout);
-            if (!Number.isSafeInteger(quotedPayout) || quotedPayout <= cents(stake)) throw new Error('Enter a total post-cost payout greater than the stake');
+            const pricing = scenarioQuote(cents(stake), cents(payout), cents(markup));
             setResult(backtest(ticks, {
                 startingBalanceCents: cents(balance),
                 stakeCents: cents(stake),
                 maxTrades: Number(maxTrades),
                 maxLossCents: cents(maxLoss),
-                payoutCents: () => quotedPayout,
+                payoutCents: () => pricing.netPayoutCents,
             }, strictOver2));
+            setQuote(pricing);
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : 'Backtest failed');
         }
@@ -124,7 +127,8 @@ export default function BotTester() {
     const fields = [
         ['Starting balance (USD)', balance, setBalance],
         ['Fixed stake (USD)', stake, setStake],
-        ['Total winning payout after costs (USD)', payout, setPayout],
+        ['Total winning payout before markup (USD)', payout, setPayout],
+        ['Scenario markup (%)', markup, setMarkup],
         ['Session loss limit (USD)', maxLoss, setMaxLoss],
         ['Maximum trades', maxTrades, setMaxTrades],
     ] as const;
@@ -133,7 +137,7 @@ export default function BotTester() {
         {open && createPortal(
             <dialog ref={dialog} onClose={close} onCancel={close} style={{ maxWidth: 'min(92vw, 680px)', maxHeight: '88vh', overflow: 'auto', padding: 24, color: 'var(--text-general, #222)', background: 'var(--general-main-1, white)', border: '1px solid #888', borderRadius: 12 }}>
                 <h2>Bot Tester — historical research</h2>
-                <p>Virtual funds only. No live orders. Baseline: strict Digit Over 2, one-tick settlement. Financial results are estimates using a constant payout you supply, not historical contract quotes.</p>
+                <p>Virtual funds only. No live orders. Baseline: strict Digit Over 2, one-tick settlement. Financial results are estimates using a constant gross payout and markup you supply, not historical contract quotes.</p>
                 <p>Load public history or import a chronological CSV with header epoch,digit (up to 1 million ticks).</p>
                 <label>Historical sample <select disabled={busy} value={historyCount} onChange={e => setHistoryCount(Number(e.target.value))}>
                     {[1000, 10000, 100000, 1000000].map(count => <option key={count} value={count}>{count.toLocaleString()} ticks</option>)}
@@ -166,13 +170,37 @@ export default function BotTester() {
                         <dt>Closing balance</dt><dd>{money(result.closingBalanceCents)}</dd>
                         <dt>Profit / loss</dt><dd>{money(result.profitCents)}</dd>
                         <dt>Turnover</dt><dd>{money(result.turnoverCents)}</dd>
+                        <dt>Highest / lowest balance</dt><dd>{money(result.highestBalanceCents)} / {money(result.lowestBalanceCents)}</dd>
                         <dt>Maximum drawdown</dt><dd>{money(result.maxDrawdownCents)}</dd>
                         <dt>Longest losing streak</dt><dd>{result.longestLossStreak}</dd>
                         <dt>Stop reason</dt><dd>{result.stopReason.replace(/_/g, ' ')}</dd>
                         <dt>Last settlement</dt><dd>{result.lastSettlementEpoch === null ? 'N/A' : new Date(result.lastSettlementEpoch * 1000).toISOString()}</dd>
                     </dl>
-                    <p>Markup is already included in your entered post-cost payout. Historical commission is not available from ticks alone. This is not a forecast or proof of future returns.</p>
+                    <BalanceChart result={result} />
+                    {quote && <dl>
+                        <dt>Winning payout after modeled markup</dt><dd>{money(quote.netPayoutCents)}</dd>
+                        <dt>Break-even win rate</dt><dd>{(quote.breakEvenProbability * 100).toFixed(2)}%</dd>
+                        <dt>Estimated app markup on modeled contracts</dt><dd>{money(result.completed * quote.estimatedMarkupCents)}</dd>
+                    </dl>}
+                    <p>Markup estimate assumes rounding to the nearest cent per contract. Historical quotes and actual commission credits are not available from ticks alone. This is not a forecast or proof of future returns.</p>
                 </section>}
             </dialog>, document.body)}
     </>;
+}
+
+function BalanceChart({ result }: { result: BacktestResult }) {
+    const { balanceHistory, highestBalanceCents, lowestBalanceCents, completed } = result;
+    const span = Math.max(1, highestBalanceCents - lowestBalanceCents);
+    const x = (trade: number) => 12 + trade / Math.max(1, completed) * 576;
+    const y = (balance: number) => 12 + (highestBalanceCents - balance) / span * 156;
+    const points = balanceHistory.map(point => x(point.trade) + ',' + y(point.balanceCents)).join(' ');
+    return <figure style={{ margin: '20px 0' }}>
+        <figcaption>Virtual account balance by completed trade (sampled for large tests)</figcaption>
+        <svg viewBox='0 0 600 180' style={{ width: '100%', height: 'auto' }} role='img' aria-label={'Balance from ' + money(balanceHistory[0].balanceCents) + ' to ' + money(result.closingBalanceCents)}>
+            <line x1='12' x2='588' y1={y(balanceHistory[0].balanceCents)} y2={y(balanceHistory[0].balanceCents)} stroke='currentColor' strokeDasharray='5 4' opacity='0.4' />
+            <polyline points={points} fill='none' stroke='currentColor' strokeWidth='2' strokeLinejoin='round' />
+            <circle cx={x(completed)} cy={y(result.closingBalanceCents)} r='4' fill='currentColor' />
+        </svg>
+        <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Start: {money(balanceHistory[0].balanceCents)}</span><span>Trade {completed}: {money(result.closingBalanceCents)}</span></div>
+    </figure>;
 }

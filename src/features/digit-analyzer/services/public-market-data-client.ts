@@ -15,6 +15,7 @@ export type PublicMarketRequest =
     | { active_symbols: 'brief' | 'full' }
     | { ticks: string; subscribe: 1 }
     | { ticks_history: string; count: number; end: 'latest'; style: 'ticks'; subscribe?: 1 }
+    | { ticks_history: string; count: number; end: string; start: number; style: 'ticks' }
     | { forget: string };
 
 export type PublicMarketResponse = {
@@ -54,12 +55,16 @@ const isAllowedRequest = (request: unknown): request is PublicMarketRequest => {
             /^[A-Za-z0-9_]+$/.test(values.ticks) && values.subscribe === 1;
     }
     if ('ticks_history' in values) {
-        return only(['ticks_history', 'count', 'end', 'style', 'subscribe']) &&
+        return only(['ticks_history', 'count', 'end', 'style', 'subscribe', 'start']) &&
             typeof values.ticks_history === 'string' && /^[A-Za-z0-9_]+$/.test(values.ticks_history) &&
             typeof values.count === 'number' && Number.isInteger(values.count) &&
             values.count >= 1 && values.count <= 5_000 &&
-            values.end === 'latest' && values.style === 'ticks' &&
-            (values.subscribe === undefined || values.subscribe === 1);
+            values.style === 'ticks' && (
+                (values.end === 'latest' && values.start === undefined && (values.subscribe === undefined || values.subscribe === 1)) ||
+                (typeof values.end === 'string' && /^[1-9]\\d{0,9}$/.test(values.end) &&
+                    typeof values.start === 'number' && Number.isSafeInteger(values.start) &&
+                    values.start >= 1 && values.start <= Number(values.end) && values.subscribe === undefined)
+            );
     }
     if ('forget' in values) {
         return only(['forget']) && typeof values.forget === 'string' &&

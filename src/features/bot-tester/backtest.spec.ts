@@ -46,3 +46,21 @@ describe('historical bot tester', () => {
         expect(backtest(history(4, 5), config, () => null).winRate).toBeNull();
     });
 });
+
+describe('balance trajectory', () => {
+    it('includes the start, every small-test settlement and the exact extremes', () => {
+        const result = backtest(history(9, 2, 3, 0, 9), config, strictOver2);
+        expect(result.balanceHistory).toEqual([
+            { trade: 0, balanceCents: 1000 }, { trade: 1, balanceCents: 900 },
+            { trade: 2, balanceCents: 931 }, { trade: 3, balanceCents: 831 },
+            { trade: 4, balanceCents: 862 },
+        ]);
+        expect(result.lowestBalanceCents).toBe(831);
+        expect(result.highestBalanceCents).toBe(1000);
+    });
+    it('retains the final point even when sampling and ending early', () => {
+        const result = backtest(history(9, 2, 3, 0), { ...config, maxTrades: 10000 }, strictOver2);
+        expect(result.balanceHistory).toEqual([{ trade: 0, balanceCents: 1000 }, { trade: 3, balanceCents: 831 }]);
+        expect(result.maxDrawdownCents).toBe(169);
+    });
+});

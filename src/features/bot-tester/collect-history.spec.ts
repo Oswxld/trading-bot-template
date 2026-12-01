@@ -42,3 +42,20 @@ describe('Bot Tester historical collector', () => {
         expect(request).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('regular Volatility 100 history', () => {
+    const twoSecondPage = (first: number, count: number): PublicMarketResponse => ({
+        msg_type: 'history', pip_size: 3,
+        history: { times: Array.from({ length: count }, (_, i) => first + i * 2), prices: Array(count).fill(123.45) },
+    });
+    it('loads consecutive R_100 ticks with two-second windows and no overlapping pages', async () => {
+        const request = jest.fn().mockResolvedValueOnce(twoSecondPage(2000, 5000)).mockResolvedValueOnce(twoSecondPage(1996, 2));
+        const result = await collectHistory({ request }, 5002, undefined, () => false, immediate, 'R_100');
+        expect(request).toHaveBeenNthCalledWith(1, { ticks_history: 'R_100', count: 5000, end: 'latest', style: 'ticks' });
+        expect(request).toHaveBeenNthCalledWith(2, { ticks_history: 'R_100', count: 2, end: '1998', start: 1996, style: 'ticks' });
+        expect(result).toHaveLength(5002);
+        expect(result[0].epoch).toBe(1996);
+        expect(result[result.length - 1].epoch).toBe(11998);
+        expect(() => decodeHistory(twoSecondPage(100, 2), 2)).toThrow();
+    });
+});

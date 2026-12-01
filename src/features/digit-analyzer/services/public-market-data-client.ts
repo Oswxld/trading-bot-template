@@ -1,3 +1,5 @@
+import { isTesterSymbol } from '../../bot-tester/markets';
+import type { TesterSymbol } from '../../bot-tester/markets';
 import type { DigitAnalyzerConnectionState } from '../types/digit-analyzer.types';
 
 /**
@@ -13,7 +15,7 @@ const READY_STATE_OPEN = 1;
 export type PublicDigitProposalRequest = {
     proposal: 1; amount: number; basis: 'stake'; currency: 'USD' | 'AUD';
     contract_type: 'DIGITOVER' | 'DIGITUNDER' | 'DIGITMATCH' | 'DIGITDIFF' | 'DIGITEVEN' | 'DIGITODD'; barrier?: string;
-    underlying_symbol: 'R_100' | '1HZ100V'; duration: 1; duration_unit: 't';
+    underlying_symbol: TesterSymbol; duration: 1; duration_unit: 't';
 };
 
 export type PublicMarketRequest =
@@ -81,7 +83,7 @@ const isAllowedRequest = (request: unknown): request is PublicMarketRequest => {
             values.amount > 0 && values.amount <= 1000000 &&
             Number(values.amount.toFixed(2)) === values.amount &&
             (values.currency === 'USD' || values.currency === 'AUD') &&
-            (values.underlying_symbol === 'R_100' || values.underlying_symbol === '1HZ100V') &&
+            isTesterSymbol(values.underlying_symbol) &&
             values.duration === 1 && values.duration_unit === 't' &&
             (
                 ((values.contract_type === 'DIGITEVEN' || values.contract_type === 'DIGITODD') && !('barrier' in values)) ||

@@ -1,5 +1,8 @@
 import type { PublicDigitProposalRequest, PublicMarketDataClient, PublicMarketResponse } from '../digit-analyzer/services/public-market-data-client';
+import { validDigitContract, isParityContract, digitContractLabel } from './backtest';
 import type { DigitContract } from './backtest';
+
+const proposalTypes: Record<DigitContract['type'], PublicDigitProposalRequest['contract_type']> = { over: 'DIGITOVER', under: 'DIGITUNDER', match: 'DIGITMATCH', differs: 'DIGITDIFF', even: 'DIGITEVEN', odd: 'DIGITODD' };
 import type { TesterCurrency, TesterSymbol } from './workspace-strategy';
 
 const parseMoney = (value: unknown): number => {
@@ -42,23 +45,24 @@ export async function fetchCurrentQuotes(
     pause: () => Promise<void> = () => new Promise(resolve => setTimeout(resolve, 800))
 ): Promise<Record<string, string>> {
     if (!Number.isSafeInteger(stakeCents) || stakeCents < 1 || stakeCents > 100000000) throw new Error('Enter a valid reference stake');
-    if (!contracts.length || contracts.length > 18) throw new Error('Invalid contract list');
+    if (!contracts.length || contracts.length > 20) throw new Error('Invalid contract list');
     const prices: Record<string, string> = {};
     for (const contract of contracts) {
         if (cancelled()) throw new Error('Quote request cancelled');
+        if (!validDigitContract(contract)) throw new Error('Invalid digit contract');
         const key = contract.type + ':' + contract.barrier;
         if (key in prices) continue;
         const request: PublicDigitProposalRequest = {
             proposal: 1, amount: stakeCents / 100, basis: 'stake', currency,
-            contract_type: contract.type === 'over' ? 'DIGITOVER' : 'DIGITUNDER',
-            barrier: String(contract.barrier), underlying_symbol: symbol, duration: 1, duration_unit: 't',
+            contract_type: proposalTypes[contract.type],
+            ...(isParityContract(contract) ? {} : { barrier: String(contract.barrier) }), underlying_symbol: symbol, duration: 1, duration_unit: 't',
         };
         try {
             const response = await client.request(request);
             if (cancelled()) throw new Error('Quote request cancelled');
             prices[key] = (decodeQuote(response, request) / 100).toFixed(2);
         } catch (reason) {
-            throw new Error('Digit ' + contract.type + ' ' + contract.barrier + ': ' + (reason instanceof Error ? reason.message : 'Deriv quote unavailable'));
+            throw new Error(digitContractLabel(contract) + ': ' + (reason instanceof Error ? reason.message : 'Deriv quote unavailable'));
         }
         if (contract !== contracts[contracts.length - 1]) await pause();
     }

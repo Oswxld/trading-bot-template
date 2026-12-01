@@ -1,9 +1,11 @@
-import type { DigitContract, HistoricalStrategy } from './backtest';
+import type { DigitContract, HistoricalStrategy, StrategyContext } from './backtest';
 
 export type WorkspaceStrategy = Readonly<{
     symbol: '1HZ100V';
     stakeCents: number;
     contract: DigitContract;
+    contracts: readonly DigitContract[];
+    continueAfterSettlement: (context: StrategyContext) => boolean;
     strategy: HistoricalStrategy;
 }>;
 
@@ -28,6 +30,7 @@ const onlyBlock = (node: Element | undefined): Element | undefined => {
  */
 export function compileWorkspace(root: Element): WorkspaceStrategy {
     if (root.localName !== 'xml' || root.getAttribute('collection') === 'true') fail('load one bot, not a collection');
+    if (root.getElementsByTagName('*').length > 2000) fail('workspace exceeds interpreter size limit');
     const visited = new Set<Element>();
     const take = (node: Element | undefined, expected: string): Element => {
         if (!node || type(node) !== expected) return fail('expected ' + expected);
@@ -62,7 +65,7 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
         return Number(raw);
     };
     const trade = pick('trade_definition');
-    let market = take(statement(trade, 'TRADE_OPTIONS'), 'trade_definition_market');
+    const market = take(statement(trade, 'TRADE_OPTIONS'), 'trade_definition_market');
     if (field(market, 'SYMBOL_LIST') !== '1HZ100V') fail('only Volatility 100 (1s) is supported');
     const tradeType = take(next(market), 'trade_definition_tradetype');
     if (field(tradeType, 'TRADETYPECAT_LIST') !== 'digits' || field(tradeType, 'TRADETYPE_LIST') !== 'overunder') fail('only Digit Over/Under is supported');
@@ -85,15 +88,140 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
     if (!Number.isSafeInteger(stakeCents) || stakeCents < 1 || Math.abs(stake * 100 - stakeCents) > 1e-7) fail('stake must be positive USD cents');
     const barrier = number(options, 'PREDICTION');
     if (!Number.isInteger(barrier) || barrier < 0 || barrier > 9) fail('invalid digit prediction');
+    type Num = (context: StrategyContext) => number;
+    type Bool = (context: StrategyContext) => boolean;
+    type Decision<T> = (context: StrategyContext) => T | null;
+    const value = (node: Element, name: string): Element => {
+        const input = named(node, 'value', name);
+        if (!input) return fail('missing ' + name);
+        const actual = onlyBlock(input);
+        const shadows = children(input, 'shadow');
+        if (shadows.length > 1) fail('multiple shadow values');
+        if (actual && shadows[0]) {
+            if (!['math_number', 'math_number_positive', 'logic_boolean'].includes(type(shadows[0]))) fail('unsupported shadow');
+            take(shadows[0], type(shadows[0]));
+        }
+        const result = actual ?? shadows[0];
+        if (!result) return fail('missing value ' + name);
+        return result;
+    };
+    const finite = (n: number) => {
+        if (!Number.isFinite(n)) fail('non-finite arithmetic result');
+        return n;
+    };
+    const numeric = (node: Element, depth: number): Num => {
+        if (depth > 32) return fail('expression nesting exceeds limit');
+        take(node, type(node));
+        switch (type(node)) {
+            case 'math_number':
+            case 'math_number_positive': {
+                const raw = field(node, 'NUM');
+                if (!/^-?\d+(\.\d+)?$/.test(raw)) return fail('invalid numeric literal');
+                const n = finite(Number(raw));
+                return () => n;
+            }
+            case 'last_digit': return ctx => ctx.previousTick.digit;
+            case 'total_runs': return ctx => ctx.completed;
+            case 'total_profit': return ctx => ctx.profitCents / 100;
+            case 'math_arithmetic': {
+                const a = numeric(value(node, 'A'), depth + 1);
+                const b = numeric(value(node, 'B'), depth + 1);
+                switch (field(node, 'OP')) {
+                    case 'ADD': return ctx => finite(a(ctx) + b(ctx));
+                    case 'MINUS': return ctx => finite(a(ctx) - b(ctx));
+                    case 'MULTIPLY': return ctx => finite(a(ctx) * b(ctx));
+                    case 'DIVIDE': return ctx => finite(a(ctx) / b(ctx));
+                    default: return fail('unsupported arithmetic operator');
+                }
+            }
+            default: return fail('numeric expression ' + type(node));
+        }
+    };
+    const boolean = (node: Element, depth: number, phase: 'before' | 'after'): Bool => {
+        if (depth > 32) return fail('expression nesting exceeds limit');
+        take(node, type(node));
+        switch (type(node)) {
+            case 'logic_boolean': {
+                const raw = field(node, 'BOOL');
+                if (raw !== 'TRUE' && raw !== 'FALSE') return fail('invalid boolean literal');
+                return () => raw === 'TRUE';
+            }
+            case 'logic_compare': {
+                const a = numeric(value(node, 'A'), depth + 1);
+                const b = numeric(value(node, 'B'), depth + 1);
+                switch (field(node, 'OP')) {
+                    case 'EQ': return ctx => a(ctx) === b(ctx);
+                    case 'NEQ': return ctx => a(ctx) !== b(ctx);
+                    case 'LT': return ctx => a(ctx) < b(ctx);
+                    case 'LTE': return ctx => a(ctx) <= b(ctx);
+                    case 'GT': return ctx => a(ctx) > b(ctx);
+                    case 'GTE': return ctx => a(ctx) >= b(ctx);
+                    default: return fail('unsupported comparison operator');
+                }
+            }
+            case 'logic_operation': {
+                const a = boolean(value(node, 'A'), depth + 1, phase);
+                const b = boolean(value(node, 'B'), depth + 1, phase);
+                const op = field(node, 'OP');
+                if (op === 'AND') return ctx => a(ctx) && b(ctx);
+                if (op === 'OR') return ctx => a(ctx) || b(ctx);
+                return fail('unsupported logical operator');
+            }
+            case 'logic_negate': {
+                const inner = boolean(value(node, 'BOOL'), depth + 1, phase);
+                return ctx => !inner(ctx);
+            }
+            case 'contract_check_result': {
+                if (phase !== 'after') return fail('last result is only supported after purchase');
+                const raw = field(node, 'CHECK_RESULT').toLowerCase();
+                if (raw !== 'win' && raw !== 'loss') return fail('invalid last result');
+                return ctx => ctx.lastWon !== null && ctx.lastWon === (raw === 'win');
+            }
+            default: return fail('boolean expression ' + type(node));
+        }
+    };
+    const contracts = new Map<string, DigitContract>();
+    const purchaseDecision = (node: Element): Decision<DigitContract> => {
+        const purchaseType = field(node, 'PURCHASE_LIST');
+        if (!['DIGITOVER', 'DIGITUNDER'].includes(purchaseType)) fail('unsupported purchase contract');
+        const selected = field(contractType, 'TYPE_LIST');
+        if (selected !== 'both' && selected !== purchaseType) fail('purchase and contract selection do not agree');
+        if ((purchaseType === 'DIGITOVER' && barrier === 9) || (purchaseType === 'DIGITUNDER' && barrier === 0)) fail('impossible contract');
+        const contract: DigitContract = { type: purchaseType === 'DIGITOVER' ? 'over' : 'under', barrier };
+        contracts.set(purchaseType, contract);
+        return () => ({ ...contract });
+    };
+    const decision = <T>(node: Element | undefined, phase: 'before' | 'after', terminal: string,
+        terminalDecision: (node: Element) => Decision<T>, depth = 0): Decision<T> => {
+        if (!node) return () => null;
+        if (depth > 32) return fail('statement nesting exceeds limit');
+        take(node, type(node));
+        if (type(node) === terminal) {
+            if (next(node)) fail('instructions after terminal action');
+            return terminalDecision(node);
+        }
+        if (type(node) !== 'controls_if') return fail('unsupported statement ' + type(node));
+        const mutation = children(node, 'mutation')[0];
+        const elseIf = Number(mutation?.getAttribute('elseif') ?? '0');
+        const hasElse = mutation?.getAttribute('else') === '1';
+        if (!Number.isInteger(elseIf) || elseIf < 0 || elseIf > 20) return fail('invalid conditional branches');
+        const branches = Array.from({ length: elseIf + 1 }, (_, index) => ({
+            condition: boolean(value(node, 'IF' + index), depth + 1, phase),
+            action: decision(statement(node, 'DO' + index), phase, terminal, terminalDecision, depth + 1),
+        }));
+        const otherwise = hasElse ? decision(statement(node, 'ELSE'), phase, terminal, terminalDecision, depth + 1) : () => null;
+        const following = decision(next(node), phase, terminal, terminalDecision, depth + 1);
+        return ctx => {
+            const branch = branches.find(item => item.condition(ctx));
+            const result = branch ? branch.action(ctx) : otherwise(ctx);
+            return result === null ? following(ctx) : result;
+        };
+    };
     const before = pick('before_purchase');
-    const purchase = take(statement(before, 'BEFOREPURCHASE_STACK'), 'purchase');
-    const purchaseType = field(purchase, 'PURCHASE_LIST');
-    if (!['DIGITOVER', 'DIGITUNDER'].includes(purchaseType)) fail('unsupported purchase contract');
-    const selected = field(contractType, 'TYPE_LIST');
-    if (selected !== 'both' && selected !== purchaseType) fail('purchase and contract selection do not agree');
-    if ((purchaseType === 'DIGITOVER' && barrier === 9) || (purchaseType === 'DIGITUNDER' && barrier === 0)) fail('impossible contract');
+    const strategy = decision(statement(before, 'BEFOREPURCHASE_STACK'), 'before', 'purchase', purchaseDecision);
+    if (!contracts.size) fail('no supported purchase action');
     const after = pick('after_purchase');
-    take(statement(after, 'AFTERPURCHASE_STACK'), 'trade_again');
+    const again = decision<boolean>(statement(after, 'AFTERPURCHASE_STACK'), 'after', 'trade_again', () => () => true);
     const during = top.filter(node => type(node) === 'during_purchase');
     if (during.length > 1) fail('multiple during-purchase blocks');
     if (during.length) {
@@ -109,6 +237,9 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
     for (const block of Array.from(root.getElementsByTagName('*'))) {
         if (['block', 'shadow'].includes(block.localName) && !visited.has(block)) fail('unhandled block ' + type(block));
     }
-    const contract: DigitContract = { type: purchaseType === 'DIGITOVER' ? 'over' : 'under', barrier };
-    return { symbol: '1HZ100V', stakeCents, contract, strategy: () => ({ ...contract }) };
+    const supportedContracts = Array.from(contracts.values());
+    return {
+        symbol: '1HZ100V', stakeCents, contract: supportedContracts[0], contracts: supportedContracts,
+        strategy, continueAfterSettlement: context => again(context) === true,
+    };
 }

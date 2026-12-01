@@ -42,8 +42,10 @@ export async function fetchCurrentQuotes(
     currency: TesterCurrency,
     stakeCents: number,
     cancelled: () => boolean = () => false,
-    pause: () => Promise<void> = () => new Promise(resolve => setTimeout(resolve, 800))
+    pause: () => Promise<void> = () => new Promise(resolve => setTimeout(resolve, 800)),
+    durationTicks = 1
 ): Promise<Record<string, string>> {
+    if (!Number.isInteger(durationTicks) || durationTicks < 1 || durationTicks > 10) throw new Error('Contract duration must be 1 to 10 whole ticks');
     if (!Number.isSafeInteger(stakeCents) || stakeCents < 1 || stakeCents > 100000000) throw new Error('Enter a valid reference stake');
     if (!contracts.length || contracts.length > 40) throw new Error('Invalid contract list');
     const prices: Record<string, string> = {};
@@ -55,7 +57,7 @@ export async function fetchCurrentQuotes(
         const request: PublicDigitProposalRequest = {
             proposal: 1, amount: stakeCents / 100, basis: 'stake', currency,
             contract_type: proposalTypes[contract.type],
-            ...(isParityContract(contract) ? {} : { barrier: String(contract.barrier) }), underlying_symbol: symbol, duration: 1, duration_unit: 't',
+            ...(isParityContract(contract) ? {} : { barrier: String(contract.barrier) }), underlying_symbol: symbol, duration: durationTicks, duration_unit: 't',
         };
         try {
             const response = await client.request(request);

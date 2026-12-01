@@ -135,3 +135,30 @@ describe('execution delay scenarios', () => {
         }
     });
 });
+
+describe('multi-tick digit contract duration', () => {
+    it('settles on the final duration tick, ignoring interim digits, without overlapping contracts', () => {
+        const seen: number[] = [];
+        const result = backtest(history(9, 0, 1, 8, 9, 8, 2, 7), {
+            ...config, durationTicks: 3, captureJournal: true,
+        }, ctx => { seen.push(ctx.previousTick.digit); return strictOver2(ctx); });
+        expect(seen).toEqual([9, 8]);
+        expect(result.journal.map(row => [row.entryEpoch, row.purchaseEpoch, row.settlementEpoch, row.settlementDigit, row.won])).toEqual([
+            [1, 1, 4, 8, true], [4, 4, 7, 2, false],
+        ]);
+        expect(result).toMatchObject({ completed: 2, durationTicks: 3, elapsedSeconds: 6, profitCents: -69 });
+    });
+    it('combines purchase delay, duration and cooldown without settling beyond the dataset', () => {
+        const result = backtest(history(9, 1, 0, 8, 7, 6, 5, 4, 3, 2, 9), {
+            ...config, durationTicks: 3, purchaseDelayTicks: 1, settlementCooldownTicks: 1, captureJournal: true,
+        }, strictOver2);
+        expect(result.journal.map(row => [row.entryEpoch, row.purchaseEpoch, row.settlementEpoch])).toEqual([[1, 2, 5], [6, 7, 10]]);
+        expect(result).toMatchObject({ completed: 2, elapsedSeconds: 9 });
+    });
+    it('rejects invalid durations and never decides on incomplete contracts', () => {
+        const strategy = jest.fn(strictOver2);
+        expect(backtest(history(9, 8, 7), { ...config, durationTicks: 3 }, strategy).completed).toBe(0);
+        expect(strategy).not.toHaveBeenCalled();
+        for (const durationTicks of [0, 11, 1.5, NaN]) expect(() => backtest(history(9, 8), { ...config, durationTicks }, strictOver2)).toThrow('1 to 10');
+    });
+});

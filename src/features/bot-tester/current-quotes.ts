@@ -1,8 +1,8 @@
 import type { PublicDigitProposalRequest, PublicMarketDataClient, PublicMarketResponse } from '../digit-analyzer/services/public-market-data-client';
-import { validDigitContract, isParityContract, digitContractLabel } from './backtest';
+import { validDigitContract, isBarrierlessContract, digitContractLabel } from './backtest';
 import type { DigitContract } from './backtest';
 
-const proposalTypes: Record<DigitContract['type'], PublicDigitProposalRequest['contract_type']> = { over: 'DIGITOVER', under: 'DIGITUNDER', match: 'DIGITMATCH', differs: 'DIGITDIFF', even: 'DIGITEVEN', odd: 'DIGITODD' };
+const proposalTypes: Record<DigitContract['type'], PublicDigitProposalRequest['contract_type']> = { over: 'DIGITOVER', under: 'DIGITUNDER', match: 'DIGITMATCH', differs: 'DIGITDIFF', even: 'DIGITEVEN', odd: 'DIGITODD', rise: 'CALL', fall: 'PUT' };
 import type { TesterCurrency, TesterSymbol } from './workspace-strategy';
 
 const parseMoney = (value: unknown): number => {
@@ -47,7 +47,7 @@ export async function fetchCurrentQuotes(
 ): Promise<Record<string, string>> {
     if (!Number.isInteger(durationTicks) || durationTicks < 1 || durationTicks > 10) throw new Error('Contract duration must be 1 to 10 whole ticks');
     if (!Number.isSafeInteger(stakeCents) || stakeCents < 1 || stakeCents > 100000000) throw new Error('Enter a valid reference stake');
-    if (!contracts.length || contracts.length > 40) throw new Error('Invalid contract list');
+    if (!contracts.length || contracts.length > 42) throw new Error('Invalid contract list');
     const prices: Record<string, string> = {};
     for (const contract of contracts) {
         if (cancelled()) throw new Error('Quote request cancelled');
@@ -57,7 +57,7 @@ export async function fetchCurrentQuotes(
         const request: PublicDigitProposalRequest = {
             proposal: 1, amount: stakeCents / 100, basis: 'stake', currency,
             contract_type: proposalTypes[contract.type],
-            ...(isParityContract(contract) ? {} : { barrier: String(contract.barrier) }), underlying_symbol: symbol, duration: durationTicks, duration_unit: 't',
+            ...(isBarrierlessContract(contract) ? {} : { barrier: String(contract.barrier) }), underlying_symbol: symbol, duration: durationTicks, duration_unit: 't',
         };
         try {
             const response = await client.request(request);

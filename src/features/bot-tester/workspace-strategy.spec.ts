@@ -99,3 +99,40 @@ describe('conditional workspace replay', () => {
         )))).toThrow('Unsupported workspace bot');
     });
 });
+
+describe('numeric workspace variables', () => {
+    const declare = (source: string) => source.replace('<block type="trade_definition">', '<variables><variable id="counter-id">Counter</variable></variables><block type="trade_definition">');
+    const field = '<field name="VAR" id="counter-id">Counter</field>';
+    const number = (n: number) => '<block type="math_number"><field name="NUM">' + n + '</field></block>';
+    const get = '<block type="variables_get">' + field + '</block>';
+    const assign = (value: string) => '<block type="variables_set">' + field + '<value name="VALUE">' + value + '</value></block>';
+    const init = (source: string, value: string) => source.replace('<statement name="SUBMARKET">', '<statement name="INITIALIZATION">' + assign(value) + '</statement><statement name="SUBMARKET">');
+    const changeThen = (following: string) => '<block type="math_change">' + field + '<value name="DELTA">' + number(1) + '</value><next>' + following + '</next></block>';
+    const repeatIf = (n: number) => '<block type="controls_if"><value name="IF0"><block type="logic_compare"><field name="OP">LT</field><value name="A">' + get + '</value><value name="B">' + number(n) + '</value></block></value><statement name="DO0"><block type="trade_again"/></statement></block>';
+    const config = { startingBalanceCents: 10000, stakeCents: 125, maxTrades: 20, maxLossCents: 2000, payoutCents: () => 200 };
+    const ticks = [9, 8, 7, 6, 5, 4].map((digit, i) => ({ digit, epoch: i + 1 }));
+
+    it('initializes once, increments after settlement and stops at the configured count', () => {
+        const bot = compile(init(declare(xml()), number(0)).replace('<block type="trade_again"/>', changeThen(repeatIf(3))));
+        const options = { ...config, initialize: bot.initialize, continueAfterSettlement: bot.continueAfterSettlement };
+        const first = backtest(ticks, options, bot.strategy);
+        expect(first).toMatchObject({ completed: 3, wins: 3, closingBalanceCents: 10225, stopReason: 'strategy_stop' });
+        expect(backtest(ticks, options, bot.strategy)).toEqual(first);
+    });
+    it('supports ordered assignment using arithmetic and a variable reference', () => {
+        const add = '<block type="math_arithmetic"><field name="OP">ADD</field><value name="A">' + get + '</value><value name="B">' + number(1) + '</value></block>';
+        const assignment = assign(add).replace('</value></block>', '</value><next>' + repeatIf(4) + '</next></block>');
+        const bot = compile(init(declare(xml()), number(2)).replace('<block type="trade_again"/>', assignment));
+        expect(backtest(ticks, { ...config, initialize: bot.initialize, continueAfterSettlement: bot.continueAfterSettlement }, bot.strategy))
+            .toMatchObject({ completed: 2, stopReason: 'strategy_stop' });
+    });
+    it('fails closed when variables are read before assignment', () => {
+        const bot = compile(declare(xml()).replace('<block type="trade_again"/>', repeatIf(3)));
+        expect(() => backtest(ticks, { ...config, initialize: bot.initialize, continueAfterSettlement: bot.continueAfterSettlement }, bot.strategy))
+            .toThrow('read before assignment');
+    });
+    it('rejects undeclared variables and access to market data at initialization', () => {
+        expect(() => compile(xml().replace('<block type="trade_again"/>', repeatIf(3)))).toThrow('undeclared');
+        expect(() => compile(init(declare(xml()), '<block type="last_digit"/>'))).toThrow('unavailable during initialization');
+    });
+});

@@ -150,6 +150,7 @@ export default function BotTester() {
                     if (!price) throw new Error('Missing payout for contract');
                     return price.netPayoutCents;
                 },
+                initialize: mode === 'workspace' ? workspaceBot?.initialize : undefined,
                 continueAfterSettlement: mode === 'workspace' ? workspaceBot?.continueAfterSettlement : undefined,
             }, mode === 'workspace' && workspaceBot ? workspaceBot.strategy : strictOver2));
             setQuotes(pricing);
@@ -179,7 +180,7 @@ export default function BotTester() {
                 {mode === 'workspace' && <section>
                     <button type='button' disabled={busy} onClick={captureWorkspace}>Reload workspace snapshot</button>
                     {workspaceBot && <p>Loaded snapshot: Volatility 100 (1s), {workspaceBot.contracts.map(c => 'Digit ' + c.type + ' ' + c.barrier).join(' / ')}, stake {money(workspaceBot.stakeCents)}, duration 1 tick. Edits in the builder require reloading the snapshot.</p>}
-                    {workspaceError && <p role='alert'>{workspaceError}. Supported: fixed-stake one-tick Over/Under, literal stake and barrier, supported conditional purchases and repeat rules. Variables and dynamic stake/barrier are not supported yet.</p>}
+                    {workspaceError && <p role='alert'>{workspaceError}. Supported: fixed-stake one-tick Over/Under, literal stake and barrier, supported conditional purchases and repeat rules. Numeric variables are supported; dynamic stake/barrier are not supported yet.</p>}
                     <p>To test an XML bot, import it into the existing Bot Builder first.</p>
                 </section>}
                 <p>Load public history or import a chronological CSV with header epoch,digit (up to 1 million ticks).</p>

@@ -121,7 +121,7 @@ describe('numeric workspace variables', () => {
     });
     it('supports ordered assignment using arithmetic and a variable reference', () => {
         const add = '<block type="math_arithmetic"><field name="OP">ADD</field><value name="A">' + get + '</value><value name="B">' + number(1) + '</value></block>';
-        const assignment = assign(add).replace('</value></block>', '</value><next>' + repeatIf(4) + '</next></block>');
+        const assignment = assign(add).replace(/<\/block>$/, '<next>' + repeatIf(4) + '</next></block>');
         const bot = compile(init(declare(xml()), number(2)).replace('<block type="trade_again"/>', assignment));
         expect(backtest(ticks, { ...config, initialize: bot.initialize, continueAfterSettlement: bot.continueAfterSettlement }, bot.strategy))
             .toMatchObject({ completed: 2, stopReason: 'strategy_stop' });

@@ -1,5 +1,6 @@
 /** Historical research only. No account, network or order execution dependencies. */
 import { comparePrices, validPrice } from './market-prices';
+import type { IndicatorReader } from './indicators';
 export type HistoricalTick = Readonly<{ epoch: number; digit: number; price?: string }>;
 export type DigitContract = Readonly<{ type: 'over' | 'under' | 'match' | 'differs' | 'even' | 'odd' | 'rise' | 'fall'; barrier: number }>;
 /** Parity contracts use a canonical internal barrier of zero; it is never sent to Deriv. */
@@ -32,6 +33,7 @@ export function digitContractWins(contract: DigitContract, digit: number): boole
 }
 export type StrategyContext = Readonly<{
     previousTick: HistoricalTick;
+    indicatorValues?: readonly (number | undefined)[];
     lastWon: boolean | null;
     completed: number;
     balanceCents: number;
@@ -63,6 +65,7 @@ export type BacktestConfig = Readonly<{
     /** Optional full settlement journal. Off by default for low-memory batch runs. */
     captureJournal?: boolean;
     markupCents?: (contract: DigitContract, actualStakeCents: number) => number;
+    prepareHistory?: (ticks: readonly HistoricalTick[]) => IndicatorReader;
     initialize?: (context: StrategyContext) => void;
     continueAfterSettlement?: (context: StrategyContext) => boolean;
 }>;
@@ -176,6 +179,7 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
     let longestLossStreak = 0;
     let lastWon: boolean | null = null;
     let lastSettlementEpoch: number | null = null;
+    const readIndicators = config.prepareHistory?.(ticks);
     const variables = new Map<string, number>();
     const cycleValues = new Map<string, number>();
     if (ticks.length && config.initialize) config.initialize({
@@ -188,7 +192,7 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
         if (completed >= maxTrades) { stopReason = 'trade_limit'; break; }
         if (i + purchaseDelayTicks + durationTicks - 1 + Number(directionalEntry) >= ticks.length) break; // No complete contract fits in this window.
         const decisionTick = ticks[i - 1];
-        const contract = strategy({ previousTick: { ...decisionTick }, lastWon, completed, balanceCents: balance, profitCents: balance - startingBalanceCents, variables, cycleValues });
+        const contract = strategy({ previousTick: { ...decisionTick }, indicatorValues: readIndicators?.(decisionTick.epoch), lastWon, completed, balanceCents: balance, profitCents: balance - startingBalanceCents, variables, cycleValues });
         if (contract === null) continue;
         if (isDirectionalContract(contract) !== directionalEntry) throw new Error('Contract family does not match configured settlement model');
         if (!validDigitContract(contract)) throw new Error('Unsupported digit contract');

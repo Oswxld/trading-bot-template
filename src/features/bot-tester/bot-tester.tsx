@@ -68,6 +68,8 @@ export default function BotTester() {
     const contractKey = (contract: DigitContract) => contract.type + ':' + contract.barrier;
     const [maxLoss, setMaxLoss] = useState('5');
     const [maxTrades, setMaxTrades] = useState('1000');
+    const [purchaseDelay, setPurchaseDelay] = useState('0');
+    const [settlementCooldown, setSettlementCooldown] = useState('0');
     const [result, setResult] = useState<BacktestResult | null>(null);
     const [runMode, setRunMode] = useState<'single' | 'multi'>('single');
     const [windowTicks, setWindowTicks] = useState('1000');
@@ -243,6 +245,7 @@ export default function BotTester() {
             const size = Number(windowTicks), count = Math.floor(ticks.length / size);
             if (!Number.isSafeInteger(size) || size < 2 || count < 2 || count > 10000) return 'Choose a window size producing 2 to 10,000 complete sessions.';
         }
+        if (![purchaseDelay, settlementCooldown].every(value => /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) && Number(value) <= 100)) return 'Execution delays must be whole ticks between 0 and 100.';
         const opening = cents(balance), limit = cents(maxLoss), trades = Number(maxTrades);
         if (!Number.isSafeInteger(opening) || opening < 1) return 'Enter a positive starting balance.';
         if (!Number.isSafeInteger(limit) || limit < 1 || limit > opening) return 'Enter a positive session loss limit no greater than the starting balance.';
@@ -293,6 +296,8 @@ export default function BotTester() {
                 stakeCents: referenceStake,
                 dynamicStake,
                 captureJournal: runMode === 'single',
+                purchaseDelayTicks: Number(purchaseDelay),
+                settlementCooldownTicks: Number(settlementCooldown),
                 maxTrades: Number(maxTrades),
                 maxLossCents: cents(maxLoss),
                 payoutCents: (contract, actualStake) => priceFor(contract, actualStake).netPayoutCents,
@@ -312,6 +317,9 @@ export default function BotTester() {
                 [dynamicStake ? 'Reference stake' : 'Fixed stake']: money(referenceStake),
                 'Stake mode': dynamicStake ? 'Variable (scaled reference pricing)' : 'Fixed',
                 'Loss limit': money(cents(maxLoss)), 'Trade cap': maxTrades,
+                'Purchase delay (ticks)': purchaseDelay,
+                'Post-settlement cooldown (ticks)': settlementCooldown,
+                'Execution model': 'Frozen decision, delayed purchase, next observed tick settlement; sequential trades',
                 'Additional modeled markup': markup + '%',
                 'Pricing source': quoteTime ? 'Current Deriv quotes at ' + quoteTime : 'Manual scenario assumptions',
                 'Dataset': source, 'Ticks': ticks.length.toLocaleString(),
@@ -369,7 +377,7 @@ export default function BotTester() {
                             </section>
                             <section className='bt-card'>
                                 <h3><span className='bt-step'>2</span>Market data</h3>
-                                <div className='bt-data'><strong>{ticks.length.toLocaleString()} <span style={{fontSize:12}}>ticks</span></strong><p className='bt-muted'>{source || 'No dataset loaded'}</p>{ticks.length > 1 && <p className='bt-muted'>Up to {(ticks.length - 1).toLocaleString()} settlements</p>}</div>
+                                <div className='bt-data'><strong>{ticks.length.toLocaleString()} <span style={{fontSize:12}}>ticks</span></strong><p className='bt-muted'>{source || 'No dataset loaded'}</p>{ticks.length > 1 && <p className='bt-muted'>Up to {(ticks.length - 1).toLocaleString()} settlements at zero delay</p>}</div>
                                 {ticks.length > 0 && !matchingData && <p className='bt-error' role='alert'>Dataset belongs to a different market. Download or import {marketName(symbol)} ticks.</p>}
                                 <label className='bt-field'>History size <select disabled={busy} value={historyCount} onChange={e => setHistoryCount(Number(e.target.value))}>
                                     {[1000, 10000, 100000, 1000000].map(count => <option key={count} value={count}>{count.toLocaleString()} ticks</option>)}
@@ -390,6 +398,11 @@ export default function BotTester() {
                                 <h3><span className='bt-step'>3</span>Simulation settings</h3>
                                 <label className='bt-field'>Test mode<select value={runMode} disabled={busy} onChange={e => { setRunMode(e.target.value === 'multi' ? 'multi' : 'single'); invalidate(); }}><option value='single'>Single session</option><option value='multi'>Multiple sessions</option></select></label>
                                 {runMode === 'multi' && <><label className='bt-field'>Ticks per session window<input inputMode='numeric' value={windowTicks} disabled={busy} onChange={e => { setWindowTicks(e.target.value); invalidate(); }}/></label><p className='bt-muted'>{Number.isSafeInteger(Number(windowTicks)) && Number(windowTicks) >= 2 ? Math.floor(ticks.length / Number(windowTicks)).toLocaleString() : '—'} complete chronological windows. Starting balance, variables, loss limit and trade cap reset each session. Internal bot rules still apply.</p></>}
+                                <div className='bt-fields'>
+                                    <label className='bt-field'>Purchase delay (ticks)<input type='number' min='0' max='100' step='1' value={purchaseDelay} disabled={busy} onChange={e => { setPurchaseDelay(e.target.value); invalidate(); }}/></label>
+                                    <label className='bt-field'>Post-settlement cooldown (ticks)<input type='number' min='0' max='100' step='1' value={settlementCooldown} disabled={busy} onChange={e => { setSettlementCooldown(e.target.value); invalidate(); }}/></label>
+                                </div>
+                                <p className='bt-muted'>Zero delays reproduce the original replay. One tick on this market is normally {tickInterval(symbol)} second(s). The original decision is frozen until modeled purchase, then settled one tick later. These are deterministic latency scenarios, not measured live execution times.</p>
                                 <label className='bt-field'>Account currency<select value={currency} disabled={busy || mode === 'workspace'} onChange={e => { setBaselineCurrency(e.target.value === 'AUD' ? 'AUD' : 'USD'); setPayoutInputs({}); setQuoteTime(null); invalidate(); }}><option value='USD'>USD — US dollar</option><option value='AUD'>AUD — Australian dollar</option></select></label>
                                 <p className='bt-muted'>{mode === 'workspace' ? 'Currency follows the current account used by the Bot Builder.' : 'Choose the denomination for the baseline.'} All monetary inputs and results use this currency; no conversion is applied.</p>
                                 <div className='bt-fields'>{fields.map(([label, value, setter]) => <label className='bt-field' key={label}>{label}
@@ -439,7 +452,9 @@ export default function BotTester() {
                                         ['Average P/L per trade', result.averageProfitCents === null ? '—' : (result.averageProfitCents / 100).toFixed(4) + ' ' + currency],
                                         ['Maximum drawdown (%)', (result.maxDrawdownRatio * 100).toFixed(2) + '%'],
                                         ['Simulated elapsed time', result.elapsedSeconds === null ? '—' : formatDuration(result.elapsedSeconds)],
-                                        ['First entry (UTC)', result.firstEntryEpoch === null ? '—' : new Date(result.firstEntryEpoch * 1000).toISOString()],
+                                        ['Purchase delay', result.purchaseDelayTicks + ' ticks'],
+                                        ['Post-settlement cooldown', result.settlementCooldownTicks + ' ticks'],
+                                        ['First decision (UTC)', result.firstEntryEpoch === null ? '—' : new Date(result.firstEntryEpoch * 1000).toISOString()],
                                         ['Stop reason', result.stopReason.replace(/_/g, ' ')],
                                         ['Last settlement (UTC)', result.lastSettlementEpoch === null ? '—' : new Date(result.lastSettlementEpoch * 1000).toISOString()],
                                     ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
@@ -456,7 +471,7 @@ export default function BotTester() {
                                 </div>
                                 <p className='bt-muted'>{new Date(ticks[0].epoch * 1000).toISOString()} – {new Date(ticks[ticks.length-1].epoch * 1000).toISOString()}. Observed frequencies are not trade win rates or predictions.</p>
                             </section>}
-                            <p className='bt-muted'>Historical replay uses virtual funds and next-tick settlement. Financial results use {quoteTime ? 'current Deriv reference quotes' : 'manual scenario quotes'} and optional additional modeled markup, not historical contract pricing or actual paid commissions. Imported CSV provenance is not verified. Direct downloads and locally restored copies of those downloads are identified separately from imported CSV.</p>
+                            <p className='bt-muted'>Historical replay uses virtual funds, configurable modeled delays and one-tick settlement after modeled purchase. Financial results use {quoteTime ? 'current Deriv reference quotes' : 'manual scenario quotes'} and optional additional modeled markup, not historical contract pricing or actual paid commissions. Imported CSV provenance is not verified. Direct downloads and locally restored copies of those downloads are identified separately from imported CSV.</p>
                         </main>
                     </div>
                     <footer className='bt-footer'><div role='status' style={{minWidth:0}}><p className='bt-muted'>{ticks.length.toLocaleString()} ticks loaded · No live orders</p><p className={setupIssue || error ? 'bt-error' : 'bt-muted'}>{error || setupIssue || 'Ready to run historical test'}</p></div><button className='bt-primary' type='button' disabled={busy} onClick={run}>{runMode === 'multi' ? 'Run multi-session test' : 'Run historical test'}</button></footer>

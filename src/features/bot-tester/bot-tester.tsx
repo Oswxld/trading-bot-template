@@ -118,18 +118,6 @@ export default function BotTester() {
             if (ticket === generation.current) setBusy(false);
         }
     };
-    const loadSample = () => {
-        cancel(); invalidate(); setMode('baseline'); setStake('1');
-        setBalance('100'); setMaxLoss('5'); setMaxTrades('1000'); setMarkup('3');
-        setPayoutInputs({ 'over:2': '1.35' });
-        // Deterministic pseudo-random fixture, not market history.
-        let state = 123456789;
-        const sample = Array.from({ length: 10000 }, (_, i) => {
-            state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-            return { epoch: 1704067200 + i, digit: Math.floor(state / 4294967296 * 10) };
-        });
-        setTicks(sample); setSource('Synthetic example — not Deriv market history');
-    };
     const exportCsv = () => {
         const blob = new Blob(['epoch,digit\n', ticks.map(tick => tick.epoch + ',' + tick.digit).join('\n'), '\n'], { type: 'text/csv' });
         const url = URL.createObjectURL(blob);
@@ -234,8 +222,7 @@ export default function BotTester() {
                                     <label className='bt-file'>Import CSV<input aria-label='Import historical tick CSV' type='file' accept='.csv,text/csv' disabled={busy} onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void importFile(file); }} /></label>
                                     <button type='button' disabled={busy || ticks.length < 2} onClick={exportCsv}>Export CSV</button>
                                 </div>
-                                <button type='button' disabled={busy} onClick={loadSample}>Load synthetic example</button>
-                                <p className='bt-muted'>Example loads 10,000 synthetic ticks and resets to an illustrative baseline configuration. CSV format: epoch,digit.</p>
+                                <p className='bt-muted'>Download actual Volatility 100 (1s) ticks directly from Deriv, or import a previously exported dataset. CSV format: epoch,digit.</p>
                                 {busy && <><progress className='bt-progress' value={loadedCount} max={historyCount}/><p role='status' className='bt-muted'>Loading data… {loadedCount.toLocaleString()} / {historyCount.toLocaleString()}</p><button type='button' onClick={cancel}>Cancel</button></>}
                             </section>
                             <section className='bt-card'>
@@ -284,14 +271,14 @@ export default function BotTester() {
                                 {quotes && <section className='bt-card'><h3>Contract breakdown</h3><div className='bt-table'><table><thead><tr><th>Contract</th><th>Trades</th><th>Turnover</th><th>{dynamicStake ? 'Reference net payout' : 'Net payout'}</th><th>Break-even*</th></tr></thead><tbody>
                                     {Object.entries(quotes).map(([key, quote]) => <tr key={key}><td>{key.replace(':', ' ')}</td><td>{result.contractCounts[key] ?? 0}</td><td>{money(result.contractTurnoverCents[key] ?? 0)}</td><td>{money(quote.netPayoutCents)}</td><td>{(quote.breakEvenProbability * 100).toFixed(2)}%</td></tr>)}
                                 </tbody></table></div><p className='bt-muted'>*Scenario-based break-even rate{dynamicStake ? ' at the $1 reference stake' : ''}.</p></section>}
-                            </> : <section className='bt-card bt-empty'><h3>Equity curve</h3><p className='bt-muted'>Load a dataset and run a test to see the virtual account balance over time.</p><button type='button' disabled={busy} onClick={loadSample}>Try the synthetic example</button></section>}
+                            </> : <section className='bt-card bt-empty'><h3>Equity curve</h3><p className='bt-muted'>Load a dataset and run a test to see the virtual account balance over time.</p><button type='button' disabled={busy} onClick={() => void loadHistory()}>Download Deriv history</button></section>}
                             {ticks.length > 1 && <section className='bt-card'><div className='bt-card-header'><h3>Digit distribution</h3><span className='bt-badge'>Over 2 frequency: {(100 * distribution.slice(3).reduce((a,b) => a+b,0) / ticks.length).toFixed(2)}%</span></div>
                                 <div className='bt-distribution' role='img' aria-label={'Digit counts: ' + distribution.map((count,digit) => digit + ': ' + count).join(', ')}>
                                     {distribution.map((count,digit) => <div className='bt-bar' key={digit}><span>{(100*count/ticks.length).toFixed(1)}%</span><div className='bt-bar-track'><div className='bt-bar-fill' style={{ height: (100 * count / Math.max(1,...distribution)) + '%' }}/></div><strong>{digit}</strong></div>)}
                                 </div>
                                 <p className='bt-muted'>{new Date(ticks[0].epoch * 1000).toISOString()} – {new Date(ticks[ticks.length-1].epoch * 1000).toISOString()}. Observed frequencies are not trade win rates or predictions.</p>
                             </section>}
-                            <p className='bt-muted'>Historical replay uses virtual funds and next-tick settlement. Financial results use supplied scenario quotes and rounded markup, not actual historical pricing or paid commissions. Synthetic and imported unverified datasets do not establish real market performance.</p>
+                            <p className='bt-muted'>Historical replay uses virtual funds and next-tick settlement. Financial results use supplied scenario quotes and rounded markup, not actual historical pricing or paid commissions. Imported CSV provenance is not verified. Only directly downloaded Deriv history is identified as market data.</p>
                         </main>
                     </div>
                     <footer className='bt-footer'><p className='bt-muted'>{ticks.length.toLocaleString()} ticks loaded · No live orders</p><button className='bt-primary' type='button' disabled={busy || ticks.length < 2 || (mode === 'workspace' && !workspaceBot)} onClick={run}>Run historical test</button></footer>

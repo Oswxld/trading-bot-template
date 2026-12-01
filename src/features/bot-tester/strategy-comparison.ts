@@ -1,4 +1,4 @@
-import { backtest } from './backtest';
+import { backtest, isDirectionalContract } from './backtest';
 import type { BacktestConfig, BacktestResult, HistoricalTick } from './backtest';
 import { backtestSessions } from './multi-session';
 import type { MultiSessionResult } from './multi-session';
@@ -14,7 +14,8 @@ export type StrategyComparisonRow = ReturnType<typeof summarizeCostScenario> & {
 };
 export const MAX_COMPARISON_BOTS = 4;
 
-export function validateComparisonBot(bot: WorkspaceStrategy, symbol: TesterSymbol, currency: TesterCurrency, referenceStake: number, dynamicStake: boolean, durationTicks = 1) {
+export function validateComparisonBot(bot: WorkspaceStrategy, symbol: TesterSymbol, currency: TesterCurrency, referenceStake: number, dynamicStake: boolean, durationTicks = 1, directionalEntry = false) {
+    if (bot.contracts.some(isDirectionalContract) !== directionalEntry) throw new Error('Comparison bots must use the same settlement family (digit or Rise/Fall)');
     if (bot.durationTicks !== durationTicks) throw new Error('Comparison bots must use the same contract duration');
     if (bot.symbol !== symbol) throw new Error('Comparison bots must use the same market');
     if (bot.currency !== currency) throw new Error('Comparison bots must use the same account currency');
@@ -49,7 +50,7 @@ export function compareStrategies(
     const rows = [summarize(primaryName, primary)];
     for (const item of bots) {
         try {
-            validateComparisonBot(item.bot, symbol, currency, config.stakeCents, !!config.dynamicStake, config.durationTicks ?? 1);
+            validateComparisonBot(item.bot, symbol, currency, config.stakeCents, !!config.dynamicStake, config.durationTicks ?? 1, !!config.directionalEntry);
             const ownConfig: BacktestConfig = {
                 ...config, captureJournal: false,
                 initialize: item.bot.initialize,

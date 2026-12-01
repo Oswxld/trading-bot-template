@@ -132,6 +132,26 @@ describe('PublicMarketDataClient (independent unauthenticated transport)', () =>
         expect(sockets[0].sent).toEqual([]);
     });
 
+    it('accepts bounded historical pages without enabling private or streaming commands', async () => {
+        const client = createClient();
+        const opening = client.connect();
+        sockets[0].open();
+        await opening;
+        const page = { ticks_history: '1HZ100V', count: 5000, end: '1760000000', start: 1759995001, style: 'ticks' } as const;
+        const pending = client.request(page);
+        expect(sockets[0].sent[0]).toEqual({ ...page, req_id: 1 });
+        sockets[0].receive({ msg_type: 'history', req_id: 1, history: {} });
+        await expect(pending).resolves.toMatchObject({ msg_type: 'history' });
+        for (const invalid of [
+            { ...page, end: 'invalid' },
+            { ...page, start: 1760000001 },
+            { ...page, subscribe: 1 },
+            { ...page, count: 5001 },
+            { ...page, buy: 1 },
+        ]) expect(() => client.send(invalid as unknown as PublicMarketRequest)).toThrow('Only read-only');
+        expect(sockets[0].sent).toHaveLength(1);
+    });
+
     it('matches simultaneous requests by req_id and broadcasts streaming updates', async () => {
         const client = createClient();
         const opening = client.connect();

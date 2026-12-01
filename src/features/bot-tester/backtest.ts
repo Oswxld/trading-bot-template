@@ -23,6 +23,8 @@ export type BacktestConfig = Readonly<{
     /** Explicit scenario quote, inclusive of stake, AFTER all customer trading costs. */
     payoutCents: (contract: DigitContract, actualStakeCents: number) => number;
     dynamicStake?: boolean;
+    /** Optional full settlement journal. Off by default for low-memory batch runs. */
+    captureJournal?: boolean;
     markupCents?: (contract: DigitContract, actualStakeCents: number) => number;
     initialize?: (context: StrategyContext) => void;
     continueAfterSettlement?: (context: StrategyContext) => boolean;
@@ -30,7 +32,40 @@ export type BacktestConfig = Readonly<{
 
 export type BalancePoint = Readonly<{ trade: number; balanceCents: number }>;
 
+export type JournalTrade = Readonly<{
+    trade: number;
+    entryEpoch: number;
+    settlementEpoch: number;
+    entryDigit: number;
+    settlementDigit: number;
+    contract: string;
+    stakeCents: number;
+    quotedPayoutCents: number;
+    receivedCents: number;
+    won: boolean;
+    profitCents: number;
+    balanceCents: number;
+}>;
+
+export type ContractPerformance = {
+    trades: number;
+    wins: number;
+    losses: number;
+    turnoverCents: number;
+    profitCents: number;
+};
+
 export type BacktestResult = {
+    journal: JournalTrade[];
+    contractPerformance: Record<string, ContractPerformance>;
+    grossProfitCents: number;
+    grossLossCents: number;
+    profitFactor: number | null;
+    averageProfitCents: number | null;
+    maxDrawdownRatio: number;
+    longestWinStreak: number;
+    firstEntryEpoch: number | null;
+    elapsedSeconds: number | null;
     balanceHistory: BalancePoint[];
     contractCounts: Record<string, number>;
     contractTurnoverCents: Record<string, number>;
@@ -69,7 +104,7 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
     let balance = startingBalanceCents;
     let peak = balance;
     let lowest = balance;
-    const stride = Math.max(1, Math.ceil(maxTrades / 1000));
+    const stride = Math.max(1, Math.ceil(Math.min(maxTrades, Math.max(0, ticks.length - 1)) / 1000));
     const balanceHistory: BalancePoint[] = [{ trade: 0, balanceCents: balance }];
     let maxDrawdownCents = 0;
     let completed = 0;
@@ -78,6 +113,14 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
     let largestStakeCents = 0;
     const contractTurnoverCents: Record<string, number> = {};
     const contractCounts: Record<string, number> = {};
+    const contractPerformance: Record<string, ContractPerformance> = {};
+    const journal: JournalTrade[] = [];
+    let grossProfitCents = 0;
+    let grossLossCents = 0;
+    let maxDrawdownRatio = 0;
+    let winStreak = 0;
+    let longestWinStreak = 0;
+    let firstEntryEpoch: number | null = null;
     let wins = 0;
     let lossStreak = 0;
     let longestLossStreak = 0;
@@ -109,7 +152,8 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
         if (!Number.isSafeInteger(turnoverCents + actualStake) || !Number.isSafeInteger(estimatedMarkupCents + markup)) throw new Error('Totals exceeded safe integer precision');
         const digit = ticks[i].digit;
         lastWon = contract.type === 'over' ? digit > contract.barrier : digit < contract.barrier;
-        balance += lastWon ? payout - actualStake : -actualStake;
+        const tradeProfit = lastWon ? payout - actualStake : -actualStake;
+        balance += tradeProfit;
         if (!Number.isSafeInteger(balance)) throw new Error('Balance exceeded safe integer precision');
         completed++;
         const key = contract.type + ':' + contract.barrier;
@@ -119,12 +163,32 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
         largestStakeCents = Math.max(largestStakeCents, actualStake);
         contractTurnoverCents[key] = (contractTurnoverCents[key] ?? 0) + actualStake;
         lastSettlementEpoch = ticks[i].epoch;
-        if (lastWon) { wins++; lossStreak = 0; }
-        else { lossStreak++; longestLossStreak = Math.max(longestLossStreak, lossStreak); }
+        firstEntryEpoch ??= ticks[i - 1].epoch;
+        const performance = contractPerformance[key] ??= { trades: 0, wins: 0, losses: 0, turnoverCents: 0, profitCents: 0 };
+        performance.trades++;
+        performance.turnoverCents += actualStake;
+        performance.profitCents += tradeProfit;
+        if (lastWon) {
+            wins++; performance.wins++; lossStreak = 0;
+            winStreak++; longestWinStreak = Math.max(longestWinStreak, winStreak);
+            grossProfitCents += tradeProfit;
+        } else {
+            performance.losses++; winStreak = 0;
+            lossStreak++; longestLossStreak = Math.max(longestLossStreak, lossStreak);
+            grossLossCents += actualStake;
+        }
+        if (![grossProfitCents, grossLossCents, performance.profitCents].every(Number.isSafeInteger)) throw new Error('Performance totals exceeded safe integer precision');
+        if (config.captureJournal) journal.push({
+            trade: completed, entryEpoch: ticks[i - 1].epoch, settlementEpoch: ticks[i].epoch,
+            entryDigit: ticks[i - 1].digit, settlementDigit: digit, contract: key,
+            stakeCents: actualStake, quotedPayoutCents: payout, receivedCents: lastWon ? payout : 0,
+            won: lastWon, profitCents: tradeProfit, balanceCents: balance,
+        });
         peak = Math.max(peak, balance);
         lowest = Math.min(lowest, balance);
         if (completed % stride === 0) balanceHistory.push({ trade: completed, balanceCents: balance });
         maxDrawdownCents = Math.max(maxDrawdownCents, peak - balance);
+        maxDrawdownRatio = Math.max(maxDrawdownRatio, (peak - balance) / peak);
         if (config.continueAfterSettlement && !config.continueAfterSettlement({
             previousTick: { ...ticks[i] }, lastWon, completed, balanceCents: balance, profitCents: balance - startingBalanceCents, variables, cycleValues,
         })) { stopReason = 'strategy_stop'; break; }
@@ -138,6 +202,11 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
         balanceHistory.push({ trade: completed, balanceCents: balance });
     }
     return {
+        journal, contractPerformance, grossProfitCents, grossLossCents,
+        profitFactor: grossLossCents > 0 ? grossProfitCents / grossLossCents : null,
+        averageProfitCents: completed ? (balance - startingBalanceCents) / completed : null,
+        maxDrawdownRatio, longestWinStreak, firstEntryEpoch,
+        elapsedSeconds: firstEntryEpoch !== null && lastSettlementEpoch !== null ? lastSettlementEpoch - firstEntryEpoch : null,
         balanceHistory, contractCounts, contractTurnoverCents, estimatedMarkupCents, largestStakeCents, lowestBalanceCents: lowest, highestBalanceCents: peak,
         completed, wins, losses: completed - wins, winRate: completed ? wins / completed : null,
         closingBalanceCents: balance, profitCents: balance - startingBalanceCents,

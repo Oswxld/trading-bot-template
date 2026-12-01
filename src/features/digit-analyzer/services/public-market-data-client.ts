@@ -61,7 +61,7 @@ const isAllowedRequest = (request: unknown): request is PublicMarketRequest => {
             values.count >= 1 && values.count <= 5_000 &&
             values.style === 'ticks' && (
                 (values.end === 'latest' && values.start === undefined && (values.subscribe === undefined || values.subscribe === 1)) ||
-                (typeof values.end === 'string' && /^[1-9]\\d{0,9}$/.test(values.end) &&
+                (typeof values.end === 'string' && /^[1-9]\d{0,9}$/.test(values.end) &&
                     typeof values.start === 'number' && Number.isSafeInteger(values.start) &&
                     values.start >= 1 && values.start <= Number(values.end) && values.subscribe === undefined)
             );

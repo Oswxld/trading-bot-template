@@ -23,6 +23,10 @@ export type BacktestConfig = Readonly<{
     /** Explicit scenario quote, inclusive of stake, AFTER all customer trading costs. */
     payoutCents: (contract: DigitContract, actualStakeCents: number) => number;
     dynamicStake?: boolean;
+    /** Extra market ticks between decision and modeled purchase, then one tick to settle. */
+    purchaseDelayTicks?: number;
+    /** Market ticks to wait after settlement before evaluating the next decision. */
+    settlementCooldownTicks?: number;
     /** Optional full settlement journal. Off by default for low-memory batch runs. */
     captureJournal?: boolean;
     markupCents?: (contract: DigitContract, actualStakeCents: number) => number;
@@ -35,6 +39,8 @@ export type BalancePoint = Readonly<{ trade: number; balanceCents: number }>;
 export type JournalTrade = Readonly<{
     trade: number;
     entryEpoch: number;
+    purchaseEpoch: number;
+    purchaseDigit: number;
     settlementEpoch: number;
     entryDigit: number;
     settlementDigit: number;
@@ -66,6 +72,8 @@ export type BacktestResult = {
     longestWinStreak: number;
     firstEntryEpoch: number | null;
     elapsedSeconds: number | null;
+    purchaseDelayTicks: number;
+    settlementCooldownTicks: number;
     balanceHistory: BalancePoint[];
     contractCounts: Record<string, number>;
     contractTurnoverCents: Record<string, number>;
@@ -88,7 +96,10 @@ export type BacktestResult = {
 
 const positiveInteger = (value: number) => Number.isSafeInteger(value) && value > 0;
 export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfig, strategy: HistoricalStrategy): BacktestResult {
-    const { startingBalanceCents, stakeCents, maxTrades, maxLossCents } = config;
+    const { startingBalanceCents, stakeCents, maxTrades, maxLossCents, purchaseDelayTicks = 0, settlementCooldownTicks = 0 } = config;
+    if (![purchaseDelayTicks, settlementCooldownTicks].every(value => Number.isSafeInteger(value) && value >= 0 && value <= 100)) {
+        throw new Error('Execution delays must be whole ticks between 0 and 100');
+    }
     if (![startingBalanceCents, stakeCents, maxTrades, maxLossCents].every(positiveInteger) ||
         maxLossCents > startingBalanceCents || maxTrades > 1_000_000 ||
         !Number.isSafeInteger(stakeCents * maxTrades)) {
@@ -132,10 +143,13 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
         previousTick: { ...ticks[0] }, lastWon: null, completed: 0, balanceCents: balance, profitCents: 0, variables, cycleValues,
     });
     let stopReason: BacktestResult['stopReason'] = 'history_exhausted';
-    // Decide from the previous tick only; settle on the next observed tick.
+    // Freeze the decision at its observed tick. No strategy calls while a contract is pending.
+    // The one-tick contract settles one observed tick after the modeled purchase.
     for (let i = 1; i < ticks.length; i++) {
         if (completed >= maxTrades) { stopReason = 'trade_limit'; break; }
-        const contract = strategy({ previousTick: { ...ticks[i - 1] }, lastWon, completed, balanceCents: balance, profitCents: balance - startingBalanceCents, variables, cycleValues });
+        if (i + purchaseDelayTicks >= ticks.length) break; // No complete contract fits in this window.
+        const decisionTick = ticks[i - 1];
+        const contract = strategy({ previousTick: { ...decisionTick }, lastWon, completed, balanceCents: balance, profitCents: balance - startingBalanceCents, variables, cycleValues });
         if (contract === null) continue;
         if (!['over', 'under'].includes(contract.type) || !Number.isInteger(contract.barrier) ||
             contract.barrier < 0 || contract.barrier > 9 ||
@@ -150,6 +164,8 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
         const markup = config.markupCents?.(contract, actualStake) ?? 0;
         if (!Number.isSafeInteger(markup) || markup < 0) throw new Error('Invalid estimated markup');
         if (!Number.isSafeInteger(turnoverCents + actualStake) || !Number.isSafeInteger(estimatedMarkupCents + markup)) throw new Error('Totals exceeded safe integer precision');
+        const purchaseTick = ticks[i - 1 + purchaseDelayTicks];
+        i += purchaseDelayTicks;
         const digit = ticks[i].digit;
         lastWon = contract.type === 'over' ? digit > contract.barrier : digit < contract.barrier;
         const tradeProfit = lastWon ? payout - actualStake : -actualStake;
@@ -163,7 +179,7 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
         largestStakeCents = Math.max(largestStakeCents, actualStake);
         contractTurnoverCents[key] = (contractTurnoverCents[key] ?? 0) + actualStake;
         lastSettlementEpoch = ticks[i].epoch;
-        firstEntryEpoch ??= ticks[i - 1].epoch;
+        firstEntryEpoch ??= decisionTick.epoch;
         const performance = contractPerformance[key] ??= { trades: 0, wins: 0, losses: 0, turnoverCents: 0, profitCents: 0 };
         performance.trades++;
         performance.turnoverCents += actualStake;
@@ -179,8 +195,8 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
         }
         if (![grossProfitCents, grossLossCents, performance.profitCents].every(Number.isSafeInteger)) throw new Error('Performance totals exceeded safe integer precision');
         if (config.captureJournal) journal.push({
-            trade: completed, entryEpoch: ticks[i - 1].epoch, settlementEpoch: ticks[i].epoch,
-            entryDigit: ticks[i - 1].digit, settlementDigit: digit, contract: key,
+            trade: completed, entryEpoch: decisionTick.epoch, purchaseEpoch: purchaseTick.epoch, purchaseDigit: purchaseTick.digit,
+            settlementEpoch: ticks[i].epoch, entryDigit: decisionTick.digit, settlementDigit: digit, contract: key,
             stakeCents: actualStake, quotedPayoutCents: payout, receivedCents: lastWon ? payout : 0,
             won: lastWon, profitCents: tradeProfit, balanceCents: balance,
         });
@@ -192,6 +208,7 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
         if (config.continueAfterSettlement && !config.continueAfterSettlement({
             previousTick: { ...ticks[i] }, lastWon, completed, balanceCents: balance, profitCents: balance - startingBalanceCents, variables, cycleValues,
         })) { stopReason = 'strategy_stop'; break; }
+        i += settlementCooldownTicks;
     }
     if (stopReason === 'history_exhausted') {
         if (completed >= maxTrades) stopReason = 'trade_limit';
@@ -205,7 +222,7 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
         journal, contractPerformance, grossProfitCents, grossLossCents,
         profitFactor: grossLossCents > 0 ? grossProfitCents / grossLossCents : null,
         averageProfitCents: completed ? (balance - startingBalanceCents) / completed : null,
-        maxDrawdownRatio, longestWinStreak, firstEntryEpoch,
+        maxDrawdownRatio, longestWinStreak, firstEntryEpoch, purchaseDelayTicks, settlementCooldownTicks,
         elapsedSeconds: firstEntryEpoch !== null && lastSettlementEpoch !== null ? lastSettlementEpoch - firstEntryEpoch : null,
         balanceHistory, contractCounts, contractTurnoverCents, estimatedMarkupCents, largestStakeCents, lowestBalanceCents: lowest, highestBalanceCents: peak,
         completed, wins, losses: completed - wins, winRate: completed ? wins / completed : null,

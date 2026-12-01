@@ -45,7 +45,7 @@ export async function fetchCurrentQuotes(
     pause: () => Promise<void> = () => new Promise(resolve => setTimeout(resolve, 800))
 ): Promise<Record<string, string>> {
     if (!Number.isSafeInteger(stakeCents) || stakeCents < 1 || stakeCents > 100000000) throw new Error('Enter a valid reference stake');
-    if (!contracts.length || contracts.length > 20) throw new Error('Invalid contract list');
+    if (!contracts.length || contracts.length > 40) throw new Error('Invalid contract list');
     const prices: Record<string, string> = {};
     for (const contract of contracts) {
         if (cancelled()) throw new Error('Quote request cancelled');

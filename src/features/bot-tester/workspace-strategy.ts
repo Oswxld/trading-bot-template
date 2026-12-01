@@ -1,6 +1,9 @@
 import type { DigitContract, HistoricalOrder, HistoricalStrategy, StrategyContext } from './backtest';
 
+export type TesterCurrency = 'USD' | 'AUD';
+
 export type WorkspaceStrategy = Readonly<{
+    currency: TesterCurrency;
     symbol: '1HZ100V';
     stakeCents: number | null;
     dynamicStake: boolean;
@@ -83,9 +86,12 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
     }
     if (metadata) fail('unsupported trade definition options');
     const options = take(statement(trade, 'SUBMARKET'), 'trade_definition_tradeoptions');
-    if (field(options, 'DURATIONTYPE_LIST') !== 't' || number(options, 'DURATION') !== 1 || field(options, 'CURRENCY_LIST') !== 'USD') {
-        fail('only one-tick USD stake contracts are supported');
+    if (field(options, 'DURATIONTYPE_LIST') !== 't' || number(options, 'DURATION') !== 1) {
+        fail('only one-tick contracts are supported');
     }
+    const currencyField = field(options, 'CURRENCY_LIST');
+    const currency: TesterCurrency = currencyField === 'USD' || currencyField === 'AUD'
+        ? currencyField : fail('only USD and AUD stake currencies are supported');
     type Phase = 'initial' | 'before' | 'after' | 'options';
     type Num = (context: StrategyContext) => number;
     type Bool = (context: StrategyContext) => boolean;
@@ -217,9 +223,9 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
     const stakeExpression = value(options, 'AMOUNT');
     const dynamicStake = !['math_number', 'math_number_positive'].includes(type(stakeExpression));
     const toStakeCents = (amount: number): number => {
-        // Match the existing Blockly USD stake rounding to two decimal places.
+        // Match the existing Blockly USD/AUD stake rounding to two decimal places.
         const rounded = Math.round(Number(amount.toFixed(2)) * 100);
-        if (!Number.isSafeInteger(rounded) || rounded < 1) return fail('stake must round to positive USD cents');
+        if (!Number.isSafeInteger(rounded) || rounded < 1) return fail('stake must round to positive ' + currency + ' cents');
         return rounded;
     };
     const stakeCents = dynamicStake ? null : toStakeCents(number(options, 'AMOUNT'));
@@ -323,7 +329,7 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
     }
     const supportedContracts = Array.from(contracts.values());
     return {
-        symbol: '1HZ100V', stakeCents, dynamicStake, contract: supportedContracts[0], contracts: supportedContracts, dynamicPrediction,
+        symbol: '1HZ100V', currency, stakeCents, dynamicStake, contract: supportedContracts[0], contracts: supportedContracts, dynamicPrediction,
         initialize: context => { initialization(context); },
         strategy, continueAfterSettlement: context => again(context) === true,
     };

@@ -171,8 +171,13 @@ export default function BotTester() {
         for (const contract of activeContracts) {
             const input = payoutInputs[contractKey(contract)]?.trim() ?? '';
             if (dynamicPrediction && !input) continue;
-            try { scenarioQuote(referenceStake, cents(input), markupBps); }
-            catch { return contractLabel(contract) + ': enter a valid gross payout whose net payout exceeds the stake.'; }
+            const gross = cents(input);
+            if (!Number.isSafeInteger(gross) || gross < 1) return contractLabel(contract) + ': "' + input + '" is not a valid positive payout. Enter a number with up to two decimal places, without currency symbols.';
+            try { scenarioQuote(referenceStake, gross, markupBps); }
+            catch {
+                const net = gross - Math.round(gross * markupBps / 10000);
+                return contractLabel(contract) + ': gross ' + money(gross) + ', net after modeled markup ' + money(net) + ', stake ' + money(referenceStake) + '. Net payout must exceed the stake.';
+            }
         }
         return '';
     })();

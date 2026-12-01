@@ -9,7 +9,7 @@ export { marketName, tickInterval } from './markets';
 const PAGE_SIZE = 5000;
 const MAX_TICKS = 1_000_000;
 
-export function decodeHistory(response: PublicMarketResponse, limit: number, start?: number, end?: number, symbol: TesterSymbol = '1HZ100V'): HistoricalTick[] {
+export function decodeHistory(response: PublicMarketResponse, limit: number, start?: number, end?: number, symbol: TesterSymbol = '1HZ100V', preservePrices = false): HistoricalTick[] {
     if (response.msg_type !== 'history' || response.subscription) throw new Error('Expected an unsubscribed history response');
     const history = response.history as { prices?: unknown[]; times?: unknown[] } | undefined;
     if (!history || !Array.isArray(history.prices) || !Array.isArray(history.times) ||
@@ -28,7 +28,7 @@ export function decodeHistory(response: PublicMarketResponse, limit: number, sta
             (i > 0 && normalized.epoch !== ticks[i - 1].epoch + tickInterval(symbol))) {
             throw new Error('Invalid, overlapping or missing ticks; cannot safely replay this history');
         }
-        ticks.push({ epoch: normalized.epoch, digit: normalized.digit });
+        ticks.push({ epoch: normalized.epoch, digit: normalized.digit, ...(preservePrices ? { price: normalized.quote } : {}) });
     }
     return ticks;
 }
@@ -42,7 +42,8 @@ export async function collectHistory(
     onProgress: (loaded: number) => void = () => undefined,
     cancelled: () => boolean = () => false,
     pause: () => Promise<void> = () => new Promise(resolve => setTimeout(resolve, 250)),
-    symbol: TesterSymbol = '1HZ100V'
+    symbol: TesterSymbol = '1HZ100V',
+    preservePrices = false
 ): Promise<HistoricalTick[]> {
     if (!Number.isInteger(count) || count < 2 || count > MAX_TICKS) throw new Error('History count must be 2 to 1 million');
     const pages: HistoricalTick[][] = [];
@@ -57,7 +58,7 @@ export async function collectHistory(
             : { ticks_history: symbol, count: size, end: String(end), start: start!, style: 'ticks' as const };
         const response = await client.request(request);
         if (cancelled()) throw new Error('History download cancelled');
-        const page = decodeHistory(response, size, start, end, symbol);
+        const page = decodeHistory(response, size, start, end, symbol, preservePrices);
         if (!page.length || (end !== undefined && page[page.length - 1].epoch !== end)) {
             throw new Error('History incomplete at ' + (end ?? 'latest') + '; no missing data will be fabricated');
         }

@@ -378,7 +378,7 @@ export default function BotTester() {
                                 }}><option value='workspace'>Current Bot Builder workspace</option><option value='baseline'>Baseline: strict Over 2</option></select></label>
                                 {mode === 'workspace' && <>
                                     <button type='button' disabled={busy} onClick={captureWorkspace}>Reload workspace</button>
-                                    {workspaceBot && <p className='bt-muted'>Loaded: {marketName(workspaceBot.symbol)} · {workspaceBot.dynamicPrediction ? 'Variable prediction' : workspaceBot.contracts.map(c => 'Digit ' + c.type + ' ' + c.barrier).join(' / ')} · {workspaceBot.stakeCents === null ? 'Variable stake' : money(workspaceBot.stakeCents) + ' stake'} · 1 tick</p>}
+                                    {workspaceBot && <p className='bt-muted'>Loaded: {marketName(workspaceBot.symbol)} · {workspaceBot.dynamicPrediction ? 'Variable prediction' : workspaceBot.contracts.map(digitContractLabel).join(' / ')} · {workspaceBot.stakeCents === null ? 'Variable stake' : money(workspaceBot.stakeCents) + ' stake'} · 1 tick</p>}
                                     {workspaceError && <p className='bt-error' role='alert'>{workspaceError}</p>}
                                     <p className='bt-muted'>Import XML bots in Bot Builder first, then reload the workspace here. Supported: one-tick digit Over/Under, Matches/Differs and Even/Odd with supported numeric variables and conditions.</p>
                                 </>}

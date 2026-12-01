@@ -10,7 +10,8 @@ export type StrategyContext = Readonly<{
     variables: Map<string, number>;
     cycleValues: Map<string, number>;
 }>;
-export type HistoricalStrategy = (context: StrategyContext) => DigitContract | null;
+export type HistoricalOrder = DigitContract & Readonly<{ stakeCents?: number }>;
+export type HistoricalStrategy = (context: StrategyContext) => HistoricalOrder | null;
 
 export const strictOver2: HistoricalStrategy = () => ({ type: 'over', barrier: 2 });
 
@@ -20,7 +21,9 @@ export type BacktestConfig = Readonly<{
     maxTrades: number;
     maxLossCents: number;
     /** Explicit scenario quote, inclusive of stake, AFTER all customer trading costs. */
-    payoutCents: (contract: DigitContract) => number;
+    payoutCents: (contract: DigitContract, actualStakeCents: number) => number;
+    dynamicStake?: boolean;
+    markupCents?: (contract: DigitContract, actualStakeCents: number) => number;
     initialize?: (context: StrategyContext) => void;
     continueAfterSettlement?: (context: StrategyContext) => boolean;
 }>;
@@ -30,6 +33,9 @@ export type BalancePoint = Readonly<{ trade: number; balanceCents: number }>;
 export type BacktestResult = {
     balanceHistory: BalancePoint[];
     contractCounts: Record<string, number>;
+    contractTurnoverCents: Record<string, number>;
+    estimatedMarkupCents: number;
+    largestStakeCents: number;
     lowestBalanceCents: number;
     highestBalanceCents: number;
     completed: number;
@@ -67,6 +73,10 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
     const balanceHistory: BalancePoint[] = [{ trade: 0, balanceCents: balance }];
     let maxDrawdownCents = 0;
     let completed = 0;
+    let turnoverCents = 0;
+    let estimatedMarkupCents = 0;
+    let largestStakeCents = 0;
+    const contractTurnoverCents: Record<string, number> = {};
     const contractCounts: Record<string, number> = {};
     let wins = 0;
     let lossStreak = 0;
@@ -82,23 +92,32 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
     // Decide from the previous tick only; settle on the next observed tick.
     for (let i = 1; i < ticks.length; i++) {
         if (completed >= maxTrades) { stopReason = 'trade_limit'; break; }
-        if (balance < stakeCents) { stopReason = 'insufficient_balance'; break; }
-        // Do not open a contract whose maximum loss would exceed the session budget.
-        if (startingBalanceCents - balance + stakeCents > maxLossCents) { stopReason = 'loss_limit'; break; }
         const contract = strategy({ previousTick: { ...ticks[i - 1] }, lastWon, completed, balanceCents: balance, profitCents: balance - startingBalanceCents, variables, cycleValues });
         if (contract === null) continue;
         if (!['over', 'under'].includes(contract.type) || !Number.isInteger(contract.barrier) ||
             contract.barrier < 0 || contract.barrier > 9 ||
             (contract.type === 'over' && contract.barrier === 9) || (contract.type === 'under' && contract.barrier === 0)) throw new Error('Unsupported digit contract');
-        const payout = config.payoutCents(contract);
-        if (!positiveInteger(payout) || payout <= stakeCents) throw new Error('Invalid net payout quote');
+        const actualStake = contract.stakeCents ?? stakeCents;
+        if (!positiveInteger(actualStake)) throw new Error('Invalid proposed stake');
+        if (!config.dynamicStake && actualStake !== stakeCents) throw new Error('Unexpected variable stake');
+        if (balance < actualStake) { stopReason = 'insufficient_balance'; break; }
+        if (actualStake > maxLossCents - (startingBalanceCents - balance)) { stopReason = 'loss_limit'; break; }
+        const payout = config.payoutCents(contract, actualStake);
+        if (!positiveInteger(payout) || payout <= actualStake) throw new Error('Invalid net payout quote');
+        const markup = config.markupCents?.(contract, actualStake) ?? 0;
+        if (!Number.isSafeInteger(markup) || markup < 0) throw new Error('Invalid estimated markup');
+        if (!Number.isSafeInteger(turnoverCents + actualStake) || !Number.isSafeInteger(estimatedMarkupCents + markup)) throw new Error('Totals exceeded safe integer precision');
         const digit = ticks[i].digit;
         lastWon = contract.type === 'over' ? digit > contract.barrier : digit < contract.barrier;
-        balance += lastWon ? payout - stakeCents : -stakeCents;
+        balance += lastWon ? payout - actualStake : -actualStake;
         if (!Number.isSafeInteger(balance)) throw new Error('Balance exceeded safe integer precision');
         completed++;
         const key = contract.type + ':' + contract.barrier;
         contractCounts[key] = (contractCounts[key] ?? 0) + 1;
+        turnoverCents += actualStake;
+        estimatedMarkupCents += markup;
+        largestStakeCents = Math.max(largestStakeCents, actualStake);
+        contractTurnoverCents[key] = (contractTurnoverCents[key] ?? 0) + actualStake;
         lastSettlementEpoch = ticks[i].epoch;
         if (lastWon) { wins++; lossStreak = 0; }
         else { lossStreak++; longestLossStreak = Math.max(longestLossStreak, lossStreak); }
@@ -110,18 +129,19 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
             previousTick: { ...ticks[i] }, lastWon, completed, balanceCents: balance, profitCents: balance - startingBalanceCents, variables, cycleValues,
         })) { stopReason = 'strategy_stop'; break; }
     }
-    if (stopReason === 'strategy_stop') { /* preserve explicit bot stop */ }
-    else if (completed >= maxTrades) stopReason = 'trade_limit';
-    else if (balance < stakeCents) stopReason = 'insufficient_balance';
-    else if (startingBalanceCents - balance + stakeCents > maxLossCents) stopReason = 'loss_limit';
+    if (stopReason === 'history_exhausted') {
+        if (completed >= maxTrades) stopReason = 'trade_limit';
+        else if (!config.dynamicStake && balance < stakeCents) stopReason = 'insufficient_balance';
+        else if (!config.dynamicStake && startingBalanceCents - balance + stakeCents > maxLossCents) stopReason = 'loss_limit';
+    }
     if (balanceHistory[balanceHistory.length - 1].trade !== completed) {
         balanceHistory.push({ trade: completed, balanceCents: balance });
     }
     return {
-        balanceHistory, contractCounts, lowestBalanceCents: lowest, highestBalanceCents: peak,
+        balanceHistory, contractCounts, contractTurnoverCents, estimatedMarkupCents, largestStakeCents, lowestBalanceCents: lowest, highestBalanceCents: peak,
         completed, wins, losses: completed - wins, winRate: completed ? wins / completed : null,
         closingBalanceCents: balance, profitCents: balance - startingBalanceCents,
-        turnoverCents: completed * stakeCents, maxDrawdownCents, longestLossStreak,
+        turnoverCents, maxDrawdownCents, longestLossStreak,
         stopReason, lastSettlementEpoch,
     };
 }

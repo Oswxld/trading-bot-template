@@ -136,3 +136,50 @@ describe('numeric workspace variables', () => {
         expect(() => compile(init(declare(xml()), '<block type="last_digit"/>'))).toThrow('unavailable during initialization');
     });
 });
+
+describe('variable-driven prediction replay', () => {
+    const variable = '<field name="VAR" id="prediction-id">Prediction</field>';
+    const number = (n: number) => '<block type="math_number"><field name="NUM">' + n + '</field></block>';
+    const set = (n: number, following = '') => '<block type="variables_set">' + variable +
+        '<value name="VALUE">' + number(n) + '</value>' + (following ? '<next>' + following + '</next>' : '') + '</block>';
+    const again = '<block type="trade_again"/>';
+    const dynamic = (initial: number, after: string) => xml().replace('<block type="trade_definition">',
+        '<variables><variable id="prediction-id">Prediction</variable></variables><block type="trade_definition">')
+        .replace('<statement name="SUBMARKET">', '<statement name="INITIALIZATION">' + set(initial) + '</statement><statement name="SUBMARKET">')
+        .replace('<value name="PREDICTION"><shadow type="math_number_positive"><field name="NUM">2</field></shadow></value>',
+            '<value name="PREDICTION"><block type="variables_get">' + variable + '</block></value>')
+        .replace(again, after);
+    const config = { startingBalanceCents: 10000, stakeCents: 125, maxTrades: 10, maxLossCents: 2000, payoutCents: () => 200 };
+    const ticks = [9, 3, 4, 8].map((digit, i) => ({ digit, epoch: i + 1 }));
+
+    it('recalculates prediction at the next trade cycle and uses contract-specific prices', () => {
+        const bot = compile(dynamic(2, set(5, again)));
+        const seen: number[] = [];
+        const result = backtest(ticks, { ...config, initialize: bot.initialize,
+            continueAfterSettlement: bot.continueAfterSettlement, payoutCents: contract => {
+                seen.push(contract.barrier);
+                return contract.barrier === 2 ? 170 : 250;
+            } }, bot.strategy);
+        expect(bot.dynamicPrediction).toBe(true);
+        expect(seen).toEqual([2, 5, 5]);
+        expect(result).toMatchObject({ completed: 3, wins: 2, losses: 1, closingBalanceCents: 10045,
+            contractCounts: { 'over:2': 1, 'over:5': 2 } });
+    });
+
+    it('rejects an impossible or non-integer runtime prediction', () => {
+        for (const prediction of [9, 2.5, 10]) {
+            const bot = compile(dynamic(prediction, again));
+            expect(() => backtest(ticks, { ...config, initialize: bot.initialize,
+                continueAfterSettlement: bot.continueAfterSettlement }, bot.strategy)).toThrow('prediction');
+        }
+    });
+
+    it('fails when a required contract price is unavailable instead of substituting another quote', () => {
+        const bot = compile(dynamic(2, set(5, again)));
+        expect(() => backtest(ticks, { ...config, initialize: bot.initialize,
+            continueAfterSettlement: bot.continueAfterSettlement, payoutCents: contract => {
+                if (contract.barrier === 5) throw new Error('Missing payout assumption');
+                return 170;
+            } }, bot.strategy)).toThrow('Missing payout assumption');
+    });
+});

@@ -33,7 +33,7 @@ describe('workspace strategy adapter', () => {
     it('uses a loaded Under 5 strategy in historical replay without substituting Over 2', () => {
         const bot = compile(xml('DIGITUNDER', 5));
         const result = backtest([9, 2, 5, 0, 8].map((digit, i) => ({ digit, epoch: i + 1 })), {
-            startingBalanceCents: 10000, stakeCents: bot.stakeCents, maxTrades: 4, maxLossCents: 1000,
+            startingBalanceCents: 10000, stakeCents: bot.stakeCents!, maxTrades: 4, maxLossCents: 1000,
             payoutCents: () => 200,
         }, bot.strategy);
         expect(result).toMatchObject({ completed: 4, wins: 2, losses: 2, closingBalanceCents: 9900 });
@@ -181,5 +181,39 @@ describe('variable-driven prediction replay', () => {
                 if (contract.barrier === 5) throw new Error('Missing payout assumption');
                 return 170;
             } }, bot.strategy)).toThrow('Missing payout assumption');
+    });
+});
+
+describe('variable stake replay', () => {
+    const variable = '<field name="VAR" id="stake-id">Stake</field>';
+    const num = (value: number) => '<block type="math_number"><field name="NUM">' + value + '</field></block>';
+    const set = (value: number, following = '') => '<block type="variables_set">' + variable +
+        '<value name="VALUE">' + num(value) + '</value>' + (following ? '<next>' + following + '</next>' : '') + '</block>';
+    const botXml = (initial: number, subsequent: number) => xml().replace('<block type="trade_definition">',
+        '<variables><variable id="stake-id">Stake</variable></variables><block type="trade_definition">')
+        .replace('<statement name="SUBMARKET">', '<statement name="INITIALIZATION">' + set(initial) + '</statement><statement name="SUBMARKET">')
+        .replace(/<value name="AMOUNT">[\s\S]*?<\/value>/, '<value name="AMOUNT"><block type="variables_get">' + variable + '</block></value>')
+        .replace('<block type="trade_again"/>', set(subsequent, '<block type="trade_again"/>'));
+    const ticks = [8, 1, 9, 0].map((digit, i) => ({ digit, epoch: i + 1 }));
+    const config = { startingBalanceCents: 1000, stakeCents: 100, dynamicStake: true, maxTrades: 10, maxLossCents: 500,
+        payoutCents: (_contract: unknown, amount: number) => amount * 2, markupCents: (_contract: unknown, amount: number) => amount / 100 };
+
+    it('accounts for each executed stake rather than multiplying a fixed stake by the trade count', () => {
+        const bot = compile(botXml(1, 2));
+        expect(bot.dynamicStake).toBe(true);
+        expect(bot.stakeCents).toBeNull();
+        expect(backtest(ticks, { ...config, initialize: bot.initialize, continueAfterSettlement: bot.continueAfterSettlement }, bot.strategy))
+            .toMatchObject({ completed: 3, closingBalanceCents: 900, turnoverCents: 500, largestStakeCents: 200,
+                estimatedMarkupCents: 5, contractTurnoverCents: { 'over:2': 500 } });
+    });
+    it('does not execute a proposed stake that would exceed the remaining loss budget', () => {
+        const bot = compile(botXml(1, 5));
+        expect(backtest(ticks, { ...config, initialize: bot.initialize, continueAfterSettlement: bot.continueAfterSettlement }, bot.strategy))
+            .toMatchObject({ completed: 1, closingBalanceCents: 900, turnoverCents: 100, estimatedMarkupCents: 1, stopReason: 'loss_limit' });
+    });
+    it('does not execute a stake larger than the virtual balance', () => {
+        const bot = compile(botXml(1, 10));
+        expect(backtest(ticks, { ...config, initialize: bot.initialize, continueAfterSettlement: bot.continueAfterSettlement }, bot.strategy))
+            .toMatchObject({ completed: 1, stopReason: 'insufficient_balance', turnoverCents: 100 });
     });
 });

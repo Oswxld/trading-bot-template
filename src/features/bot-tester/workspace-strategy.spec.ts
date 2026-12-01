@@ -260,3 +260,35 @@ describe('bundled Digit Over/Under bot', () => {
         expect(run(Array.from({ length: 30 }, (_, i) => i % 2 ? 3 : 8), 135)).toMatchObject({ completed: 5, profitCents: 500, stopReason: 'strategy_stop' });
     });
 });
+
+describe('additional digit contract families', () => {
+    const ticks = [9, 0, 5, 2, 7].map((digit, i) => ({ digit, epoch: i + 1 }));
+    const config = { startingBalanceCents: 10000, stakeCents: 125, maxTrades: 4, maxLossCents: 10000, payoutCents: () => 250 };
+    it.each([['DIGITMATCH', 'match', 1], ['DIGITDIFF', 'differs', 3]] as const)('compiles and settles %s', (purchase, type, wins) => {
+        const bot = compile(xml(purchase, 5).replace('>overunder<', '>matchesdiffers<'));
+        expect(bot.contract).toEqual({ type, barrier: 5 });
+        expect(backtest(ticks, config, bot.strategy)).toMatchObject({ completed: 4, wins, losses: 4 - wins });
+    });
+    const parity = (purchase: string) => xml(purchase).replace('>overunder<', '>evenodd<')
+        .replace(/<value name="PREDICTION">[\s\S]*?<\/value>/, '');
+    it.each([['DIGITEVEN', 'even'], ['DIGITODD', 'odd']] as const)('compiles %s without a prediction', (purchase, type) => {
+        const bot = compile(parity(purchase));
+        expect(bot.contract).toEqual({ type, barrier: 0 });
+        expect(bot.dynamicPrediction).toBe(false);
+        expect(backtest(ticks, config, bot.strategy)).toMatchObject({ completed: 4, wins: 2, losses: 2 });
+    });
+    it('rejects mismatched families and parity prediction blocks', () => {
+        expect(() => compile(xml('DIGITDIFF'))).toThrow('unsupported purchase contract');
+        expect(() => compile(xml('DIGITEVEN').replace('>overunder<', '>evenodd<'))).toThrow('must not contain a prediction');
+    });
+    it('compiles the repository bundled Digit Differs bot and respects its original stop rules', () => {
+        const source = readFileSync(resolve(process.cwd(), 'src/xml/ready-bots/digit-differs.xml'), 'utf8');
+        const bot = compileWorkspace(new DOMParser().parseFromString(source, 'application/xml').documentElement, 'AUD');
+        expect(bot).toMatchObject({ currency: 'AUD', symbol: 'R_100', stakeCents: 35, contract: { type: 'differs', barrier: 5 } });
+        const result = backtest(Array.from({ length: 40 }, (_, i) => ({ epoch: i + 1, digit: 0 })), {
+            ...config, maxTrades: 100, stakeCents: 35, payoutCents: () => 38,
+            initialize: bot.initialize, continueAfterSettlement: bot.continueAfterSettlement,
+        }, bot.strategy);
+        expect(result).toMatchObject({ completed: 20, wins: 20, stopReason: 'strategy_stop', profitCents: 60 });
+    });
+});

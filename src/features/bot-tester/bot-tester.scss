@@ -87,6 +87,11 @@
     .bt-bar { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; font-size: 10px; color: var(--bt-muted); }
     .bt-bar-track { display: flex; align-items: end; height: 84px; width: 75%; background: var(--bt-bg); border-radius: 5px; overflow: hidden; }
     .bt-bar-fill { width: 100%; background: var(--bt-accent); opacity: .8; border-radius: 4px 4px 0 0; }
+    .bt-session-bar { display: flex; width: 100%; height: 12px; border-radius: 6px; overflow: hidden; background: var(--bt-bg); }
+    .bt-session-profit { background: var(--status-success, #198754); }
+    .bt-session-loss { background: var(--status-danger, #d83b48); }
+    .bt-session-flat { background: var(--bt-muted); }
+    .bt-session-none { background: var(--bt-border); }
     .bt-empty { min-height: 190px; justify-content: center; align-items: center; text-align: center; }
     @media(max-width: 800px) {
         width: 100%; height: 100%; border-radius: 0;

@@ -4,6 +4,7 @@ import './bot-tester.scss';
 import { PublicMarketDataClient } from '@/features/digit-analyzer/services/public-market-data-client';
 import { collectHistory, marketName, tickInterval } from './collect-history';
 import { fetchCurrentQuotes } from './current-quotes';
+import TradeJournal from './trade-journal';
 import { useStore } from '@/hooks/useStore';
 import { compileWorkspace } from './workspace-strategy';
 import type { WorkspaceStrategy, TesterCurrency, TesterSymbol } from './workspace-strategy';
@@ -63,6 +64,7 @@ export default function BotTester() {
     const [maxLoss, setMaxLoss] = useState('5');
     const [maxTrades, setMaxTrades] = useState('1000');
     const [result, setResult] = useState<BacktestResult | null>(null);
+    const [snapshot, setSnapshot] = useState<Record<string, string> | null>(null);
     const [busy, setBusy] = useState(false);
     const [historyCount, setHistoryCount] = useState(10000);
     const [loadedCount, setLoadedCount] = useState(0);
@@ -70,7 +72,7 @@ export default function BotTester() {
     const dialog = useRef<HTMLDialogElement>(null);
     const client = useRef<PublicMarketDataClient | null>(null);
     const generation = useRef(0);
-    const invalidate = () => { setResult(null); setQuotes(null); setError(''); };
+    const invalidate = () => { setResult(null); setQuotes(null); setSnapshot(null); setError(''); };
 
     useEffect(() => {
         if (open && dialog.current && !dialog.current.open) dialog.current.showModal();
@@ -232,17 +234,33 @@ export default function BotTester() {
                 if (!price) throw new Error('Missing payout assumption for Digit ' + contract.type + ' ' + contract.barrier + '. Enter its gross payout before rerunning. No partial financial results are reported.');
                 return dynamicStake ? scaledScenarioQuote(actualStake, referenceStake, grossInputs[key], markupBps) : price;
             };
-            setResult(backtest(ticks, {
+            const report = backtest(ticks, {
                 startingBalanceCents: cents(balance),
                 stakeCents: referenceStake,
                 dynamicStake,
+                captureJournal: true,
                 maxTrades: Number(maxTrades),
                 maxLossCents: cents(maxLoss),
                 payoutCents: (contract, actualStake) => priceFor(contract, actualStake).netPayoutCents,
                 markupCents: (contract, actualStake) => priceFor(contract, actualStake).estimatedMarkupCents,
                 initialize: mode === 'workspace' ? workspaceBot?.initialize : undefined,
                 continueAfterSettlement: mode === 'workspace' ? workspaceBot?.continueAfterSettlement : undefined,
-            }, mode === 'workspace' && workspaceBot ? workspaceBot.strategy : strictOver2));
+            }, mode === 'workspace' && workspaceBot ? workspaceBot.strategy : strictOver2);
+            setSnapshot({
+                'Strategy source': mode === 'workspace' ? 'Captured Bot Builder workspace' : 'Baseline: strict Over 2',
+                'Market': marketName(symbol), 'Currency': currency,
+                'Starting balance': money(cents(balance)),
+                [dynamicStake ? 'Reference stake' : 'Fixed stake']: money(referenceStake),
+                'Stake mode': dynamicStake ? 'Variable (scaled reference pricing)' : 'Fixed',
+                'Loss limit': money(cents(maxLoss)), 'Trade cap': maxTrades,
+                'Additional modeled markup': markup + '%',
+                'Pricing source': quoteTime ? 'Current Deriv quotes at ' + quoteTime : 'Manual scenario assumptions',
+                'Dataset': source, 'Ticks': ticks.length.toLocaleString(),
+                'Dataset start (UTC)': new Date(ticks[0].epoch * 1000).toISOString(),
+                'Dataset end (UTC)': new Date(ticks[ticks.length - 1].epoch * 1000).toISOString(),
+                ...Object.fromEntries(Object.entries(grossInputs).map(([key, value]) => ['Gross reference payout ' + key, money(value)])),
+            });
+            setResult(report);
             setQuotes(pricing);
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : 'Backtest failed');
@@ -339,13 +357,23 @@ export default function BotTester() {
                                         ['Highest balance', money(result.highestBalanceCents)],
                                         ['Lowest balance', money(result.lowestBalanceCents)],
                                         ['Longest loss streak', String(result.longestLossStreak)],
+                                        ['Longest win streak', String(result.longestWinStreak)],
+                                        ['Gross trading profit', money(result.grossProfitCents)],
+                                        ['Gross trading loss', money(result.grossLossCents)],
+                                        ['Profit factor', result.profitFactor === null ? (result.grossProfitCents > 0 ? '∞ (no losses)' : '—') : result.profitFactor.toFixed(3)],
+                                        ['Average P/L per trade', result.averageProfitCents === null ? '—' : (result.averageProfitCents / 100).toFixed(4) + ' ' + currency],
+                                        ['Maximum drawdown (%)', (result.maxDrawdownRatio * 100).toFixed(2) + '%'],
+                                        ['Simulated elapsed time', result.elapsedSeconds === null ? '—' : formatDuration(result.elapsedSeconds)],
+                                        ['First entry (UTC)', result.firstEntryEpoch === null ? '—' : new Date(result.firstEntryEpoch * 1000).toISOString()],
                                         ['Stop reason', result.stopReason.replace(/_/g, ' ')],
                                         ['Last settlement (UTC)', result.lastSettlementEpoch === null ? '—' : new Date(result.lastSettlementEpoch * 1000).toISOString()],
                                     ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
                                 </dl></section>
-                                {quotes && <section className='bt-card'><h3>Contract breakdown</h3><div className='bt-table'><table><thead><tr><th>Contract</th><th>Trades</th><th>Turnover</th><th>{dynamicStake ? 'Reference net payout' : 'Net payout'}</th><th>Break-even*</th></tr></thead><tbody>
-                                    {Object.entries(quotes).map(([key, quote]) => <tr key={key}><td>{key.replace(':', ' ')}</td><td>{result.contractCounts[key] ?? 0}</td><td>{money(result.contractTurnoverCents[key] ?? 0)}</td><td>{money(quote.netPayoutCents)}</td><td>{(quote.breakEvenProbability * 100).toFixed(2)}%</td></tr>)}
+                                {quotes && <section className='bt-card'><h3>Contract breakdown</h3><div className='bt-table'><table><thead><tr><th>Contract</th><th>Trades</th><th>Wins</th><th>Losses</th><th>Win rate</th><th>P/L</th><th>Turnover</th><th>{dynamicStake ? 'Reference net payout' : 'Net payout'}</th><th>Break-even*</th></tr></thead><tbody>
+                                    {Object.entries(quotes).map(([key, quote]) => <tr key={key}><td>{key.replace(':', ' ')}</td><td>{result.contractCounts[key] ?? 0}</td><td>{result.contractPerformance[key]?.wins ?? 0}</td><td>{result.contractPerformance[key]?.losses ?? 0}</td><td>{result.contractPerformance[key]?.trades ? (100 * result.contractPerformance[key].wins / result.contractPerformance[key].trades).toFixed(2) + '%' : '—'}</td><td>{money(result.contractPerformance[key]?.profitCents ?? 0)}</td><td>{money(result.contractTurnoverCents[key] ?? 0)}</td><td>{money(quote.netPayoutCents)}</td><td>{(quote.breakEvenProbability * 100).toFixed(2)}%</td></tr>)}
                                 </tbody></table></div><p className='bt-muted'>*Scenario-based break-even rate{dynamicStake ? ' at the 1 ' + currency + ' reference stake' : ''}.</p></section>}
+                                <TradeJournal rows={result.journal} currency={currency}/>
+                                {snapshot && <section className='bt-card'><h3>Test configuration snapshot</h3><dl className='bt-detail'>{Object.entries(snapshot).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl><p className='bt-muted'>Captured at run time; the strategy is the workspace snapshot, not subsequent builder edits. Prices are reference estimates.</p></section>}
                             </> : <section className='bt-card bt-empty'><h3>Equity curve</h3><p className='bt-muted'>{setupIssue || 'Configuration ready. Run a test to see the virtual account balance over time.'}</p>{(!matchingData || ticks.length < 2) && <button type='button' disabled={busy} onClick={() => void loadHistory()}>Download Deriv history</button>}</section>}
                             {matchingData && ticks.length > 1 && <section className='bt-card'><div className='bt-card-header'><h3>Digit distribution</h3><span className='bt-badge'>Over 2 frequency: {(100 * distribution.slice(3).reduce((a,b) => a+b,0) / ticks.length).toFixed(2)}%</span></div>
                                 <div className='bt-distribution' role='img' aria-label={'Digit counts: ' + distribution.map((count,digit) => digit + ': ' + count).join(', ')}>
@@ -360,6 +388,12 @@ export default function BotTester() {
                 </div>
             </dialog>, document.body)}
     </>;
+}
+
+function formatDuration(seconds: number) {
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor(seconds % 3600 / 60);
+    return (hours ? hours + 'h ' : '') + minutes + 'm ' + (seconds % 60) + 's';
 }
 
 function Metric({ label, value, tone }: { label: string; value: string; tone?: 'positive' | 'negative' }) {

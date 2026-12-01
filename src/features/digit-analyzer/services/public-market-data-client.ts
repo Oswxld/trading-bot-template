@@ -14,7 +14,7 @@ const READY_STATE_OPEN = 1;
 
 export type PublicDigitProposalRequest = {
     proposal: 1; amount: number; basis: 'stake'; currency: 'USD' | 'AUD';
-    contract_type: 'DIGITOVER' | 'DIGITUNDER' | 'DIGITMATCH' | 'DIGITDIFF' | 'DIGITEVEN' | 'DIGITODD'; barrier?: string;
+    contract_type: 'DIGITOVER' | 'DIGITUNDER' | 'DIGITMATCH' | 'DIGITDIFF' | 'DIGITEVEN' | 'DIGITODD' | 'CALL' | 'PUT'; barrier?: string;
     underlying_symbol: TesterSymbol; duration: number; duration_unit: 't';
 };
 
@@ -86,7 +86,7 @@ const isAllowedRequest = (request: unknown): request is PublicMarketRequest => {
             isTesterSymbol(values.underlying_symbol) &&
             typeof values.duration === 'number' && Number.isInteger(values.duration) && values.duration >= 1 && values.duration <= 10 && values.duration_unit === 't' &&
             (
-                ((values.contract_type === 'DIGITEVEN' || values.contract_type === 'DIGITODD') && !('barrier' in values)) ||
+                ((values.contract_type === 'DIGITEVEN' || values.contract_type === 'DIGITODD' || values.contract_type === 'CALL' || values.contract_type === 'PUT') && !('barrier' in values)) ||
                 (typeof values.barrier === 'string' && (
                     (values.contract_type === 'DIGITOVER' && /^[0-8]$/.test(values.barrier)) ||
                     (values.contract_type === 'DIGITUNDER' && /^[1-9]$/.test(values.barrier)) ||

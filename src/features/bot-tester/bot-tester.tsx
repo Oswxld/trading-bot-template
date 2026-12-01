@@ -6,6 +6,8 @@ import { collectHistory, marketName, tickInterval } from './collect-history';
 import { fetchCurrentQuotes } from './current-quotes';
 import { saveDownloadedHistory, loadSavedHistory, clearSavedHistory } from './history-cache';
 import TradeJournal from './trade-journal';
+import { validateChronologicalHoldout } from './holdout-validation';
+import type { HoldoutReport } from './holdout-validation';
 import { compareStrategies, validateComparisonBot, MAX_COMPARISON_BOTS } from './strategy-comparison';
 import type { ComparisonBot, StrategyComparisonRow } from './strategy-comparison';
 import { compareTradingCosts } from './cost-comparison';
@@ -82,6 +84,9 @@ export default function BotTester() {
     const [result, setResult] = useState<BacktestResult | null>(null);
     const [runMode, setRunMode] = useState<'single' | 'multi'>('single');
     const [windowTicks, setWindowTicks] = useState('1000');
+    const [validateHoldout, setValidateHoldout] = useState(false);
+    const [holdoutPercent, setHoldoutPercent] = useState('30');
+    const [holdoutReport, setHoldoutReport] = useState<HoldoutReport | null>(null);
     const [multiResult, setMultiResult] = useState<MultiSessionResult | null>(null);
     const [snapshot, setSnapshot] = useState<{ settings: Record<string, string>; workspaceXml: string | null; comparisonBots?: { name: string; xml: string }[] } | null>(null);
     const [busy, setBusy] = useState(false);
@@ -93,7 +98,7 @@ export default function BotTester() {
     const dialog = useRef<HTMLDialogElement>(null);
     const client = useRef<PublicMarketDataClient | null>(null);
     const generation = useRef(0);
-    const invalidate = () => { setStrategyComparison(null); setCostComparison(null); setMultiResult(null); setResult(null); setQuotes(null); setSnapshot(null); setError(''); };
+    const invalidate = () => { setHoldoutReport(null); setStrategyComparison(null); setCostComparison(null); setMultiResult(null); setResult(null); setQuotes(null); setSnapshot(null); setError(''); };
 
     useEffect(() => {
         if (open && dialog.current && !dialog.current.open) dialog.current.showModal();
@@ -286,6 +291,13 @@ export default function BotTester() {
             const size = Number(windowTicks), count = Math.floor(ticks.length / size);
             if (!Number.isSafeInteger(size) || size < 2 || count < 2 || count > 10000) return 'Choose a window size producing 2 to 10,000 complete sessions.';
         }
+        if (validateHoldout) {
+            const percent = Number(holdoutPercent);
+            if (!/^\d+$/.test(holdoutPercent) || !Number.isInteger(percent) || percent < 10 || percent > 50) return 'Holdout percentage must be a whole number from 10 to 50.';
+            const boundary = Math.floor(ticks.length * (100 - percent) / 100);
+            const minimum = runMode === 'multi' ? 2 * Number(windowTicks) : 2;
+            if (boundary < minimum || ticks.length - boundary < minimum) return 'Not enough historical ticks in both periods for the selected holdout and session window.';
+        }
         if (![purchaseDelay, settlementCooldown].every(value => /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) && Number(value) <= 100)) return 'Execution delays must be whole ticks between 0 and 100.';
         const opening = cents(balance), limit = cents(maxLoss), trades = Number(maxTrades);
         if (!Number.isSafeInteger(opening) || opening < 1) return 'Enter a positive starting balance.';
@@ -351,6 +363,7 @@ export default function BotTester() {
             const report = runMode === 'single' ? backtest(ticks, config, strategy) : null;
             const batch = runMode === 'multi' ? backtestSessions(ticks, config, strategy, Number(windowTicks)) : null;
             const comparison = compareCosts ? compareTradingCosts(ticks, config, strategy, grossInputs, markupBps, (report ?? batch)!, runMode === 'multi' ? Number(windowTicks) : undefined) : null;
+            const validation = validateHoldout ? validateChronologicalHoldout(ticks, config, strategy, Number(holdoutPercent), runMode === 'multi' ? Number(windowTicks) : undefined) : null;
             const strategyRows = comparisonBots.length ? compareStrategies(ticks, config, (report ?? batch)!, mode === 'workspace' ? 'Current workspace' : 'Baseline Over 2', comparisonBots, symbol, currency, runMode === 'multi' ? Number(windowTicks) : undefined) : null;
             setSnapshot({ workspaceXml: mode === 'workspace' ? workspaceXml : null, comparisonBots: comparisonBots.map(({ name, xml }) => ({ name, xml })), settings: {
                 'Test mode': runMode === 'multi' ? 'Disjoint fixed-window sessions' : 'Single session',
@@ -365,6 +378,8 @@ export default function BotTester() {
                 'Post-settlement cooldown (ticks)': settlementCooldown,
                 'Execution model': 'Frozen decision, delayed purchase, next observed tick settlement; sequential trades',
                 'Additional modeled markup': markup + '%',
+                'Holdout validation': validation ? validation.holdoutPercent + '% latest chronological ticks; primary bot only' : 'Disabled',
+                ...(validation ? { 'Development ticks': String(validation.development.tickCount), 'Holdout ticks': String(validation.holdout.tickCount), 'Holdout start (UTC)': new Date(validation.holdout.firstEpoch * 1000).toISOString() } : {}),
                 'Compared strategies': strategyRows ? String(strategyRows.length) : 'Disabled',
                 'Cost comparison': comparison ? 'Reference quote versus ' + markup + '% additional modeled payout deduction' : 'Disabled',
                 'Pricing source': quoteTime ? 'Current Deriv quotes at ' + quoteTime : 'Manual scenario assumptions',
@@ -377,6 +392,7 @@ export default function BotTester() {
             setMultiResult(batch);
             setCostComparison(comparison);
             setStrategyComparison(strategyRows);
+            setHoldoutReport(validation);
             setQuotes(pricing);
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : 'Backtest failed');
@@ -458,6 +474,10 @@ export default function BotTester() {
                                 </label>)}</div>
                                 <label className='bt-actions'><input type='checkbox' checked={compareCosts} disabled={busy} onChange={e => { setCompareCosts(e.target.checked); invalidate(); }}/> Compare customer returns against 0% additional markup</label>
                                 <p className='bt-muted'>Optional: rerun with the same history and risk settings using the reference payouts without an extra modeled deduction. Reference quotes may already include trading costs.</p>
+                                <h4>Chronological holdout validation (optional)</h4>
+                                <label className='bt-actions'><input type='checkbox' checked={validateHoldout} disabled={busy} onChange={e => { setValidateHoldout(e.target.checked); invalidate(); }}/> Evaluate earlier and later historical periods separately</label>
+                                {validateHoldout && <label className='bt-field'>Latest ticks reserved for holdout (%)<input type='number' min='10' max='50' step='1' value={holdoutPercent} disabled={busy} onChange={e => { setHoldoutPercent(e.target.value); invalidate(); }}/></label>}
+                                <p className='bt-muted'>Primary bot only. Fix the bot and its settings before inspecting the later period. This split does not train or optimize a strategy and cannot establish that the holdout was previously unseen. Repeated tuning against it invalidates its out-of-sample role.</p>
                                 <h4>Strategy comparison (optional)</h4>
                                 <p className='bt-muted'>Compare the primary bot with up to four additional XML bots using the same history, currency, stake mode, pricing and external risk settings. Each bot retains its own internal rules.</p>
                                 <label className='bt-file'>Add comparison bot XML<input aria-label='Add comparison bot XML' type='file' accept='.xml,text/xml,application/xml' disabled={busy || comparisonBots.length >= MAX_COMPARISON_BOTS || (mode === 'workspace' && !workspaceBot)} onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void importComparisonBot(file); }}/></label>
@@ -519,6 +539,7 @@ export default function BotTester() {
                                 </tbody></table></div><p className='bt-muted'>*Scenario-based break-even rate{dynamicStake ? ' at the 1 ' + currency + ' reference stake' : ''}.</p></section>}
                                 <TradeJournal rows={result.journal} currency={currency}/>
                             </> : multiResult ? null : <section className='bt-card bt-empty'><h3>Equity curve</h3><p className='bt-muted'>{setupIssue || 'Configuration ready. Run a test to see the virtual account balance over time.'}</p>{(!matchingData || ticks.length < 2) && <button type='button' disabled={busy} onClick={() => void loadHistory()}>Download Deriv history</button>}</section>}
+                            {holdoutReport && <HoldoutValidationReport report={holdoutReport} currency={currency}/>}
                             {strategyComparison && <StrategyComparisonReport rows={strategyComparison} currency={currency}/>}
                             {costComparison && <CostComparisonReport comparison={costComparison} currency={currency}/>}
                             {snapshot && <section className='bt-card'><div className='bt-card-header'><h3>Test configuration snapshot</h3><button type='button' onClick={exportSnapshot}>Export configuration</button></div><dl className='bt-detail'>{Object.entries(snapshot.settings).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl><p className='bt-muted'>Captured at run time; the export includes the captured bot XML when applicable. Prices are reference estimates.</p></section>}
@@ -607,5 +628,41 @@ function StrategyComparisonReport({ rows, currency }: { rows: StrategyComparison
         <div className='bt-table'><table><thead><tr><th>Strategy</th><th>Sessions</th><th>Trades</th><th>Win rate</th><th>Net P/L</th><th>Average session P/L</th><th>P/L per trade</th><th>Profitable sessions</th><th>Worst drawdown</th><th>Loss-limit stops</th><th>Insufficient-balance stops</th></tr></thead>
         <tbody>{rows.map((row, index) => <tr key={index}><td>{row.name}</td><td>{row.sessions}</td><td>{row.trades}</td><td>{pct(row.winRate)}</td><td className={row.profitCents < 0 ? 'bt-negative' : row.profitCents > 0 ? 'bt-positive' : undefined}>{money(row.profitCents)}</td><td>{money(row.averageSessionProfitCents)}</td><td>{row.averageTradeProfitCents === null ? '—' : (row.averageTradeProfitCents / 100).toFixed(4) + ' ' + currency}</td><td>{pct(row.profitableSessions / row.sessions)}</td><td>{pct(row.worstDrawdownRatio)}</td><td>{row.lossLimitStops}</td><td>{row.insufficientBalanceStops}</td></tr>)}</tbody></table></div>
         <p className='bt-muted'>Each strategy is independently replayed on the same chronological data and external risk limits. Internal rules can produce different trade counts and stopping times. Variable-stake prices use the existing reference scaling assumption. These historical outcomes do not establish future profitability.</p>
+    </section>;
+}
+
+function HoldoutValidationReport({ report, currency }: { report: HoldoutReport; currency: TesterCurrency }) {
+    const { development, holdout, holdoutPercent } = report;
+    const money = (value: number) => formatMoney(value, currency);
+    const pct = (value: number | null) => value === null ? '—' : (value * 100).toFixed(2) + '%';
+    const tradeProfit = (value: number | null) => value === null ? '—' : (value / 100).toFixed(4) + ' ' + currency;
+    const utc = (epoch: number) => new Date(epoch * 1000).toISOString();
+    const rows = [
+        ['Period start (UTC)', utc(development.firstEpoch), utc(holdout.firstEpoch)],
+        ['Period end (UTC)', utc(development.lastEpoch), utc(holdout.lastEpoch)],
+        ['Historical ticks', development.tickCount.toLocaleString(), holdout.tickCount.toLocaleString()],
+        ['Excluded incomplete window ticks', String(development.excludedTailTicks), String(holdout.excludedTailTicks)],
+        ['Sessions', String(development.sessions), String(holdout.sessions)],
+        ['Completed trades', development.trades.toLocaleString(), holdout.trades.toLocaleString()],
+        ['Win rate', pct(development.winRate), pct(holdout.winRate)],
+        ['Net P/L (sum across sessions)', money(development.profitCents), money(holdout.profitCents)],
+        ['Average session P/L', money(development.averageSessionProfitCents), money(holdout.averageSessionProfitCents)],
+        ['Average P/L per trade', tradeProfit(development.averageTradeProfitCents), tradeProfit(holdout.averageTradeProfitCents)],
+        ['Profitable sessions', pct(development.profitableSessions / development.sessions), pct(holdout.profitableSessions / holdout.sessions)],
+        ['Worst drawdown', pct(development.worstDrawdownRatio), pct(holdout.worstDrawdownRatio)],
+        ['Loss-limit stops', String(development.lossLimitStops), String(holdout.lossLimitStops)],
+        ['Insufficient-balance stops', String(development.insufficientBalanceStops), String(holdout.insufficientBalanceStops)],
+    ];
+    const exportReport = () => {
+        const url = URL.createObjectURL(new Blob([JSON.stringify({ currency, ...report }, null, 2)], { type: 'application/json' }));
+        const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'bot-tester-holdout-validation.json'; anchor.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    return <section className='bt-card'>
+        <div className='bt-card-header'><h3>Chronological holdout validation</h3><button type='button' onClick={exportReport}>Export validation JSON</button></div>
+        <div className='bt-table'><table><thead><tr><th>Metric</th><th>Earlier {100 - holdoutPercent}%</th><th>Later {holdoutPercent}% (holdout)</th></tr></thead>
+            <tbody>{rows.map(([label, earlier, later]) => <tr key={label}><td>{label}</td><td>{earlier}</td><td>{later}</td></tr>)}</tbody>
+        </table></div>
+        <p className='bt-muted'>Both periods replay the same frozen primary strategy and pricing assumptions from fresh balances and variables. No trade crosses the split boundary. {report.windowTicks ? 'Each period uses equal-size session windows; incomplete tails are excluded.' : 'Each period is a separate single session; lengths and trade counts can differ.'} Compare per-trade returns alongside sample sizes and drawdown. The main dashboard still evaluates the full loaded history, not an independent validation set. A genuine holdout must not be used for strategy selection or repeated tuning, and historical performance does not establish future profitability.</p>
     </section>;
 }

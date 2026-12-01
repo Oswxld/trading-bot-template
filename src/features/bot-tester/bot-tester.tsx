@@ -41,12 +41,11 @@ export default function BotTester() {
     }, [ticks]);
     const [balance, setBalance] = useState('100');
     const [stake, setStake] = useState('1');
-    const [payout, setPayout] = useState('');
+    const [payoutInputs, setPayoutInputs] = useState<Record<string, string>>({});
     const [markup, setMarkup] = useState('3');
-    const [underPayout, setUnderPayout] = useState('');
     const [quotes, setQuotes] = useState<Record<string, ReturnType<typeof scenarioQuote>> | null>(null);
     const activeContracts: readonly DigitContract[] = mode === 'workspace' && workspaceBot ? workspaceBot.contracts : [{ type: 'over', barrier: 2 }];
-    const mixed = activeContracts.length > 1;
+    const dynamicPrediction = mode === 'workspace' && !!workspaceBot?.dynamicPrediction;
     const contractKey = (contract: DigitContract) => contract.type + ':' + contract.barrier;
     const [maxLoss, setMaxLoss] = useState('5');
     const [maxTrades, setMaxTrades] = useState('1000');
@@ -118,7 +117,7 @@ export default function BotTester() {
         }
     };
     const captureWorkspace = () => {
-        invalidate(); setWorkspaceError(''); setWorkspaceBot(null); setPayout(''); setUnderPayout('');
+        invalidate(); setWorkspaceError(''); setWorkspaceBot(null); setPayoutInputs({});
         try {
             const blockly = window.Blockly;
             if (!blockly?.derivWorkspace) throw new Error('Load a bot into Bot Builder first');
@@ -138,8 +137,12 @@ export default function BotTester() {
             const fixedStake = mode === 'workspace' && workspaceBot ? workspaceBot.stakeCents : cents(stake);
             const pricing: Record<string, ReturnType<typeof scenarioQuote>> = {};
             for (const contract of activeContracts) {
-                pricing[contractKey(contract)] = scenarioQuote(fixedStake, cents(mixed && contract.type === 'under' ? underPayout : payout), cents(markup));
+                const key = contractKey(contract);
+                const input = payoutInputs[key]?.trim() ?? '';
+                if (dynamicPrediction && !input) continue;
+                pricing[key] = scenarioQuote(fixedStake, cents(input), cents(markup));
             }
+            if (!Object.keys(pricing).length) throw new Error('Enter at least one contract payout assumption');
             setResult(backtest(ticks, {
                 startingBalanceCents: cents(balance),
                 stakeCents: mode === 'workspace' && workspaceBot ? workspaceBot.stakeCents : cents(stake),
@@ -147,7 +150,7 @@ export default function BotTester() {
                 maxLossCents: cents(maxLoss),
                 payoutCents: contract => {
                     const price = pricing[contractKey(contract)];
-                    if (!price) throw new Error('Missing payout for contract');
+                    if (!price) throw new Error('Missing payout assumption for Digit ' + contract.type + ' ' + contract.barrier + '. Enter its gross payout before rerunning. No partial financial results are reported.');
                     return price.netPayoutCents;
                 },
                 initialize: mode === 'workspace' ? workspaceBot?.initialize : undefined,
@@ -161,7 +164,6 @@ export default function BotTester() {
     const fields = [
         ['Starting balance (USD)', balance, setBalance],
         ['Fixed stake (USD)', stake, setStake],
-        [mixed ? 'Over winning payout before markup (USD)' : 'Total winning payout before markup (USD)', payout, setPayout],
         ['Scenario markup (%)', markup, setMarkup],
         ['Session loss limit (USD)', maxLoss, setMaxLoss],
         ['Maximum trades', maxTrades, setMaxTrades],
@@ -174,13 +176,13 @@ export default function BotTester() {
                 <p>Virtual funds only. No live orders. One-tick settlement. Financial results are estimates using a constant gross payout and markup you supply, not historical contract quotes.</p>
                 <label>Strategy <select value={mode} disabled={busy} onChange={e => {
                     const selected = e.target.value === 'workspace' ? 'workspace' : 'baseline';
-                    setMode(selected); invalidate(); setPayout(''); setUnderPayout('');
+                    setMode(selected); invalidate(); setPayoutInputs({});
                     if (selected === 'workspace') captureWorkspace(); else setStake('1');
                 }}><option value='workspace'>Current Bot Builder workspace</option><option value='baseline'>Baseline: strict Over 2</option></select></label>
                 {mode === 'workspace' && <section>
                     <button type='button' disabled={busy} onClick={captureWorkspace}>Reload workspace snapshot</button>
-                    {workspaceBot && <p>Loaded snapshot: Volatility 100 (1s), {workspaceBot.contracts.map(c => 'Digit ' + c.type + ' ' + c.barrier).join(' / ')}, stake {money(workspaceBot.stakeCents)}, duration 1 tick. Edits in the builder require reloading the snapshot.</p>}
-                    {workspaceError && <p role='alert'>{workspaceError}. Supported: fixed-stake one-tick Over/Under, literal stake and barrier, supported conditional purchases and repeat rules. Numeric variables are supported; dynamic stake/barrier are not supported yet.</p>}
+                    {workspaceBot && <p>Loaded snapshot: Volatility 100 (1s), {workspaceBot.dynamicPrediction ? 'Variable-driven digit prediction' : workspaceBot.contracts.map(c => 'Digit ' + c.type + ' ' + c.barrier).join(' / ')}, stake {money(workspaceBot.stakeCents)}, duration 1 tick. Edits in the builder require reloading the snapshot.</p>}
+                    {workspaceError && <p role='alert'>{workspaceError}. Supported: fixed-stake one-tick Over/Under, literal stake, literal or variable-driven digit prediction, supported conditional purchases and repeat rules. Dynamic stake is not supported yet.</p>}
                     <p>To test an XML bot, import it into the existing Bot Builder first.</p>
                 </section>}
                 <p>Load public history or import a chronological CSV with header epoch,digit (up to 1 million ticks).</p>
@@ -202,7 +204,21 @@ export default function BotTester() {
                 {fields.map(([label, value, setter]) => <label key={label} style={{ display: 'block', margin: '10px 0' }}>
                     {label} <input style={{ display: 'block', width: '100%' }} inputMode='decimal' disabled={mode === 'workspace' && label === 'Fixed stake (USD)'} value={value} onChange={e => { setter(e.target.value); invalidate(); }} />
                 </label>)}
-                <>{mixed && <label style={{ display: 'block', margin: '10px 0' }}>Under winning payout before markup (USD)<input style={{ display: 'block', width: '100%' }} inputMode='decimal' value={underPayout} onChange={e => { setUnderPayout(e.target.value); invalidate(); }} /></label>}</>
+                <fieldset style={{ margin: '12px 0', padding: 12 }}>
+                    <legend>Gross winning payout per contract (USD)</legend>
+                    <p>{dynamicPrediction ? 'Enter estimates for the contracts your bot may select. Blank contracts are allowed, but a test stops with an error if it encounters a missing quote.' : 'Enter the total payout including stake, before modeled markup.'}</p>
+                    {activeContracts.map(contract => {
+                        const key = contractKey(contract);
+                        return <label key={key} style={{ display: 'block', margin: '8px 0' }}>
+                            Digit {contract.type} {contract.barrier}
+                            <input style={{ display: 'block', width: '100%' }} inputMode='decimal' value={payoutInputs[key] ?? ''} onChange={e => {
+                                const value = e.target.value;
+                                setPayoutInputs(previous => ({ ...previous, [key]: value }));
+                                invalidate();
+                            }} />
+                        </label>;
+                    })}
+                </fieldset>
                 <button type='button' disabled={busy || ticks.length < 2 || (mode === 'workspace' && !workspaceBot)} onClick={run}>Run historical test</button>{' '}
                 <button type='button' onClick={close}>Close</button>
                 {busy && <p role='status'>Loading historical data… {loadedCount > 0 && loadedCount.toLocaleString() + ' / ' + historyCount.toLocaleString()}</p>}

@@ -2,16 +2,17 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import './bot-tester.scss';
 import { PublicMarketDataClient } from '@/features/digit-analyzer/services/public-market-data-client';
-import { collectHistory } from './collect-history';
+import { collectHistory, marketName, tickInterval } from './collect-history';
+import { useStore } from '@/hooks/useStore';
 import { compileWorkspace } from './workspace-strategy';
-import type { WorkspaceStrategy, TesterCurrency } from './workspace-strategy';
+import type { WorkspaceStrategy, TesterCurrency, TesterSymbol } from './workspace-strategy';
 import { scenarioQuote, scaledScenarioQuote } from './scenario-pricing';
 import { backtest, strictOver2 } from './backtest';
 import type { BacktestResult, HistoricalTick, DigitContract } from './backtest';
 
 const formatMoney = (cents: number, currency: TesterCurrency) => new Intl.NumberFormat('en-US', { style: 'currency', currency, currencyDisplay: 'code' }).format(cents / 100);
 const cents = (value: string) => /^\d+(\.\d{1,2})?$/.test(value) ? Math.round(Number(value) * 100) : NaN;
-const parseCsv = (source: string): HistoricalTick[] => {
+const parseCsv = (source: string, symbol: TesterSymbol): HistoricalTick[] => {
     const lines = source.trim().split(/\r?\n/);
     if (lines[0]?.trim() !== 'epoch,digit') throw new Error('CSV header must be epoch,digit');
     if (lines.length > 1_000_001) throw new Error('Maximum 1 million imported ticks');
@@ -20,8 +21,8 @@ const parseCsv = (source: string): HistoricalTick[] => {
         const match = /^(\d+),([0-9])$/.exec(line.trim());
         if (!match) throw new Error('Invalid CSV row ' + (index + 2));
         const epoch = Number(match[1]);
-        if (!Number.isSafeInteger(epoch) || epoch < 1 || epoch > 9999999999 || (previous !== 0 && epoch !== previous + 1)) {
-            throw new Error('CSV must contain consecutive one-second timestamps at row ' + (index + 2));
+        if (!Number.isSafeInteger(epoch) || epoch < 1 || epoch > 9999999999 || (previous !== 0 && epoch !== previous + tickInterval(symbol))) {
+            throw new Error('CSV must contain consecutive ' + tickInterval(symbol) + '-second timestamps at row ' + (index + 2));
         }
         previous = epoch;
         return { epoch, digit: Number(match[2]) };
@@ -29,15 +30,19 @@ const parseCsv = (source: string): HistoricalTick[] => {
 };
 
 export default function BotTester() {
+    const { client: account } = useStore();
     const [open, setOpen] = useState(false);
     const [workspaceBot, setWorkspaceBot] = useState<WorkspaceStrategy | null>(null);
     const [mode, setMode] = useState<'workspace' | 'baseline'>('workspace');
     const [baselineCurrency, setBaselineCurrency] = useState<TesterCurrency>('USD');
     const currency = mode === 'workspace' ? workspaceBot?.currency ?? 'USD' : baselineCurrency;
     const money = (amount: number) => formatMoney(amount, currency);
+    const symbol: TesterSymbol = mode === 'workspace' ? workspaceBot?.symbol ?? '1HZ100V' : '1HZ100V';
+    const [dataSymbol, setDataSymbol] = useState<TesterSymbol | null>(null);
     const [workspaceError, setWorkspaceError] = useState('');
     const [ticks, setTicks] = useState<HistoricalTick[]>([]);
     const [source, setSource] = useState('');
+    const matchingData = dataSymbol === symbol;
     const distribution = useMemo(() => {
         const counts = Array<number>(10).fill(0);
         for (const tick of ticks) counts[tick.digit]++;
@@ -77,7 +82,7 @@ export default function BotTester() {
     const close = () => { cancel(); setOpen(false); };
     const loadHistory = async () => {
         const ticket = ++generation.current;
-        setBusy(true); invalidate(); setTicks([]); setSource('');
+        setBusy(true); invalidate(); setTicks([]); setSource(''); setDataSymbol(null);
         setLoadedCount(0);
         const connection = new PublicMarketDataClient();
         client.current = connection;
@@ -91,11 +96,12 @@ export default function BotTester() {
             ]);
             const history = await collectHistory(connection, historyCount, loaded => {
                 if (ticket === generation.current) setLoadedCount(loaded);
-            }, () => ticket !== generation.current);
+            }, () => ticket !== generation.current, undefined, symbol);
             if (ticket !== generation.current) return;
             if (history.length < 2) throw new Error('Not enough historical ticks');
             setTicks(history);
-            setSource('Deriv public history: Volatility 100 (1s)');
+            setDataSymbol(symbol);
+            setSource('Deriv public history: ' + marketName(symbol));
         } catch (reason) {
             if (ticket === generation.current) setError(reason instanceof Error ? reason.message : 'History unavailable');
         } finally {
@@ -107,13 +113,14 @@ export default function BotTester() {
     };
     const importFile = async (file: File) => {
         const ticket = ++generation.current;
-        invalidate(); setTicks([]); setSource(''); setBusy(true);
+        invalidate(); setTicks([]); setSource(''); setDataSymbol(null); setBusy(true);
         try {
             if (file.size > 40_000_000) throw new Error('CSV exceeds 40 MB');
-            const history = parseCsv(await file.text());
+            const history = parseCsv(await file.text(), symbol);
             if (ticket !== generation.current) return;
             if (history.length < 2) throw new Error('At least two ticks are required');
             setTicks(history);
+            setDataSymbol(symbol);
             setSource('Imported CSV: ' + file.name + ' (market and provenance unverified)');
         } catch (reason) {
             if (ticket === generation.current) setError(reason instanceof Error ? reason.message : 'Import failed');
@@ -126,7 +133,7 @@ export default function BotTester() {
         const url = URL.createObjectURL(blob);
         const anchor = document.createElement('a');
         anchor.href = url;
-        anchor.download = (source.startsWith('Deriv public history') ? 'deriv-history' : 'unverified-ticks') + '-' + ticks.length + '.csv';
+        anchor.download = (source.startsWith('Deriv public history') ? 'deriv-history' : 'unverified-ticks') + '-' + (dataSymbol ?? symbol) + '-' + ticks.length + '.csv';
         anchor.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
     };
@@ -136,7 +143,7 @@ export default function BotTester() {
             const blockly = window.Blockly;
             if (!blockly?.derivWorkspace) throw new Error('Load a bot into Bot Builder first');
             const xml = blockly.Xml.workspaceToDom(blockly.derivWorkspace);
-            const compiled = compileWorkspace(xml);
+            const compiled = compileWorkspace(xml, account.currency);
             setWorkspaceBot(compiled);
             setStake(compiled.stakeCents === null ? '1' : (compiled.stakeCents / 100).toFixed(2));
         } catch (reason) {
@@ -148,6 +155,7 @@ export default function BotTester() {
         invalidate();
         try {
             if (mode === 'workspace' && !workspaceBot) throw new Error('Load a supported workspace strategy first');
+            if (!matchingData) throw new Error('Load historical ticks for ' + marketName(symbol) + ' before running');
             const referenceStake = mode === 'workspace' && workspaceBot ? (workspaceBot.stakeCents ?? 100) : cents(stake);
             const grossInputs: Record<string, number> = {};
             const markupBps = cents(markup);
@@ -195,7 +203,7 @@ export default function BotTester() {
             <dialog ref={dialog} className='bot-tester' aria-labelledby='bt-title' onClose={close} onCancel={close}>
                 <div className='bt-shell'>
                     <header className='bt-header'>
-                        <div><p className='bt-eyebrow'>Research workspace</p><h2 id='bt-title'>Bot Tester</h2><p className='bt-muted'>Volatility 100 (1s) · Digit Over/Under</p></div>
+                        <div><p className='bt-eyebrow'>Research workspace</p><h2 id='bt-title'>Bot Tester</h2><p className='bt-muted'>{marketName(symbol)} · Digit Over/Under</p></div>
                         <div className='bt-header-actions'><span className='bt-badge'>Virtual funds only</span><button type='button' aria-label='Close bot tester' onClick={close}>Close ×</button></div>
                     </header>
                     <div className='bt-body'>
@@ -209,7 +217,7 @@ export default function BotTester() {
                                 }}><option value='workspace'>Current Bot Builder workspace</option><option value='baseline'>Baseline: strict Over 2</option></select></label>
                                 {mode === 'workspace' && <>
                                     <button type='button' disabled={busy} onClick={captureWorkspace}>Reload workspace</button>
-                                    {workspaceBot && <p className='bt-muted'>Loaded: {workspaceBot.dynamicPrediction ? 'Variable prediction' : workspaceBot.contracts.map(c => 'Digit ' + c.type + ' ' + c.barrier).join(' / ')} · {workspaceBot.stakeCents === null ? 'Variable stake' : money(workspaceBot.stakeCents) + ' stake'} · 1 tick</p>}
+                                    {workspaceBot && <p className='bt-muted'>Loaded: {marketName(workspaceBot.symbol)} · {workspaceBot.dynamicPrediction ? 'Variable prediction' : workspaceBot.contracts.map(c => 'Digit ' + c.type + ' ' + c.barrier).join(' / ')} · {workspaceBot.stakeCents === null ? 'Variable stake' : money(workspaceBot.stakeCents) + ' stake'} · 1 tick</p>}
                                     {workspaceError && <p className='bt-error' role='alert'>{workspaceError}</p>}
                                     <p className='bt-muted'>Import XML bots in Bot Builder first, then reload the workspace here. Supported: one-tick digit Over/Under with supported numeric variables and conditions.</p>
                                 </>}
@@ -217,6 +225,7 @@ export default function BotTester() {
                             <section className='bt-card'>
                                 <h3><span className='bt-step'>2</span>Market data</h3>
                                 <div className='bt-data'><strong>{ticks.length.toLocaleString()} <span style={{fontSize:12}}>ticks</span></strong><p className='bt-muted'>{source || 'No dataset loaded'}</p>{ticks.length > 1 && <p className='bt-muted'>Up to {(ticks.length - 1).toLocaleString()} settlements</p>}</div>
+                                {ticks.length > 0 && !matchingData && <p className='bt-error' role='alert'>Dataset belongs to a different market. Download or import {marketName(symbol)} ticks.</p>}
                                 <label className='bt-field'>History size <select disabled={busy} value={historyCount} onChange={e => setHistoryCount(Number(e.target.value))}>
                                     {[1000, 10000, 100000, 1000000].map(count => <option key={count} value={count}>{count.toLocaleString()} ticks</option>)}
                                 </select></label>
@@ -225,13 +234,13 @@ export default function BotTester() {
                                     <label className='bt-file'>Import CSV<input aria-label='Import historical tick CSV' type='file' accept='.csv,text/csv' disabled={busy} onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void importFile(file); }} /></label>
                                     <button type='button' disabled={busy || ticks.length < 2} onClick={exportCsv}>Export CSV</button>
                                 </div>
-                                <p className='bt-muted'>Download actual Volatility 100 (1s) ticks directly from Deriv, or import a previously exported dataset. CSV format: epoch,digit.</p>
+                                <p className='bt-muted'>Download actual {marketName(symbol)} ticks directly from Deriv, or import a previously exported dataset. CSV format: epoch,digit.</p>
                                 {busy && <><progress className='bt-progress' value={loadedCount} max={historyCount}/><p role='status' className='bt-muted'>Loading data… {loadedCount.toLocaleString()} / {historyCount.toLocaleString()}</p><button type='button' onClick={cancel}>Cancel</button></>}
                             </section>
                             <section className='bt-card'>
                                 <h3><span className='bt-step'>3</span>Simulation settings</h3>
                                 <label className='bt-field'>Account currency<select value={currency} disabled={busy || mode === 'workspace'} onChange={e => { setBaselineCurrency(e.target.value === 'AUD' ? 'AUD' : 'USD'); setPayoutInputs({}); invalidate(); }}><option value='USD'>USD — US dollar</option><option value='AUD'>AUD — Australian dollar</option></select></label>
-                                <p className='bt-muted'>{mode === 'workspace' ? 'Currency is read from the loaded bot.' : 'Choose the denomination for the baseline.'} All monetary inputs and results use this currency; no conversion is applied.</p>
+                                <p className='bt-muted'>{mode === 'workspace' ? 'Currency follows the current account used by the Bot Builder.' : 'Choose the denomination for the baseline.'} All monetary inputs and results use this currency; no conversion is applied.</p>
                                 <div className='bt-fields'>{fields.map(([label, value, setter]) => <label className='bt-field' key={label}>{label}
                                     <input inputMode='decimal' disabled={busy || (mode === 'workspace' && (label.startsWith('Fixed stake') || label.startsWith('Reference stake for pricing')))} value={value} onChange={e => { setter(e.target.value); invalidate(); }} />
                                 </label>)}</div>
@@ -277,7 +286,7 @@ export default function BotTester() {
                                     {Object.entries(quotes).map(([key, quote]) => <tr key={key}><td>{key.replace(':', ' ')}</td><td>{result.contractCounts[key] ?? 0}</td><td>{money(result.contractTurnoverCents[key] ?? 0)}</td><td>{money(quote.netPayoutCents)}</td><td>{(quote.breakEvenProbability * 100).toFixed(2)}%</td></tr>)}
                                 </tbody></table></div><p className='bt-muted'>*Scenario-based break-even rate{dynamicStake ? ' at the 1 ' + currency + ' reference stake' : ''}.</p></section>}
                             </> : <section className='bt-card bt-empty'><h3>Equity curve</h3><p className='bt-muted'>Load a dataset and run a test to see the virtual account balance over time.</p><button type='button' disabled={busy} onClick={() => void loadHistory()}>Download Deriv history</button></section>}
-                            {ticks.length > 1 && <section className='bt-card'><div className='bt-card-header'><h3>Digit distribution</h3><span className='bt-badge'>Over 2 frequency: {(100 * distribution.slice(3).reduce((a,b) => a+b,0) / ticks.length).toFixed(2)}%</span></div>
+                            {matchingData && ticks.length > 1 && <section className='bt-card'><div className='bt-card-header'><h3>Digit distribution</h3><span className='bt-badge'>Over 2 frequency: {(100 * distribution.slice(3).reduce((a,b) => a+b,0) / ticks.length).toFixed(2)}%</span></div>
                                 <div className='bt-distribution' role='img' aria-label={'Digit counts: ' + distribution.map((count,digit) => digit + ': ' + count).join(', ')}>
                                     {distribution.map((count,digit) => <div className='bt-bar' key={digit}><span>{(100*count/ticks.length).toFixed(1)}%</span><div className='bt-bar-track'><div className='bt-bar-fill' style={{ height: (100 * count / Math.max(1,...distribution)) + '%' }}/></div><strong>{digit}</strong></div>)}
                                 </div>
@@ -286,7 +295,7 @@ export default function BotTester() {
                             <p className='bt-muted'>Historical replay uses virtual funds and next-tick settlement. Financial results use supplied scenario quotes and rounded markup, not actual historical pricing or paid commissions. Imported CSV provenance is not verified. Only directly downloaded Deriv history is identified as market data.</p>
                         </main>
                     </div>
-                    <footer className='bt-footer'><p className='bt-muted'>{ticks.length.toLocaleString()} ticks loaded · No live orders</p><button className='bt-primary' type='button' disabled={busy || ticks.length < 2 || (mode === 'workspace' && !workspaceBot)} onClick={run}>Run historical test</button></footer>
+                    <footer className='bt-footer'><p className='bt-muted'>{ticks.length.toLocaleString()} ticks loaded · No live orders</p><button className='bt-primary' type='button' disabled={busy || !matchingData || ticks.length < 2 || (mode === 'workspace' && !workspaceBot)} onClick={run}>Run historical test</button></footer>
                 </div>
             </dialog>, document.body)}
     </>;

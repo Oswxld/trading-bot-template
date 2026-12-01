@@ -7,7 +7,7 @@ import type { WorkspaceStrategy } from './workspace-strategy';
 const config: BacktestConfig = { startingBalanceCents: 1000, stakeCents: 100, maxTrades: 10, maxLossCents: 1000, payoutCents: () => 200 };
 const ticks = [9, 8, 0, 9, 7, 6].map((digit, i) => ({ digit, epoch: i + 1 }));
 const bot: WorkspaceStrategy = {
-    symbol: 'R_100', currency: 'AUD', stakeCents: 100, dynamicStake: false, dynamicPrediction: false,
+    symbol: 'R_100', currency: 'AUD', stakeCents: 100, durationTicks: 1, dynamicStake: false, dynamicPrediction: false,
     contract: { type: 'under', barrier: 5 }, contracts: [{ type: 'under', barrier: 5 }],
     initialize: ctx => { ctx.variables.set('count', 0); },
     strategy: ctx => { expect(ctx.variables.get('count')).toBe(0); return { type: 'under', barrier: 5 }; },
@@ -37,5 +37,6 @@ describe('side-by-side historical strategy comparison', () => {
         expect(() => validateComparisonBot(bot, 'R_100', 'USD', 100, false)).toThrow('same account currency');
         expect(() => validateComparisonBot(bot, 'R_100', 'AUD', 200, false)).toThrow('same fixed stake');
         expect(() => validateComparisonBot(bot, 'R_100', 'AUD', 100, true)).toThrow('same fixed stake');
+        expect(() => validateComparisonBot(bot, 'R_100', 'AUD', 100, false, 5)).toThrow('same contract duration');
     });
 });

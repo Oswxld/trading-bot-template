@@ -34,3 +34,17 @@ describe('current read-only payout references', () => {
         await expect(fetchCurrentQuotes({ request: send }, contracts, 'R_100', 'AUD', 35, () => true)).rejects.toThrow('cancelled');
     });
 });
+
+it('requests correct contract codes and omits prediction for parity', async () => {
+    const send = jest.fn().mockResolvedValue({ msg_type: 'proposal', proposal: { ask_price: .35, payout: .68 } });
+    const prices = await fetchCurrentQuotes({ request: send }, [
+        { type: 'match', barrier: 0 }, { type: 'differs', barrier: 9 },
+        { type: 'even', barrier: 0 }, { type: 'odd', barrier: 0 },
+    ], 'R_100', 'AUD', 35, undefined, async () => {});
+    expect(send.mock.calls.map(([value]) => [value.contract_type, value.barrier])).toEqual([
+        ['DIGITMATCH', '0'], ['DIGITDIFF', '9'], ['DIGITEVEN', undefined], ['DIGITODD', undefined],
+    ]);
+    expect(send.mock.calls[2][0]).not.toHaveProperty('barrier');
+    expect(send.mock.calls[3][0]).not.toHaveProperty('barrier');
+    expect(prices).toEqual({ 'match:0': '0.68', 'differs:9': '0.68', 'even:0': '0.68', 'odd:0': '0.68' });
+});

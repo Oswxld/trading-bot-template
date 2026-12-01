@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import './bot-tester.scss';
 import { PublicMarketDataClient } from '@/features/digit-analyzer/services/public-market-data-client';
 import { collectHistory } from './collect-history';
 import { compileWorkspace } from './workspace-strategy';
@@ -110,12 +111,33 @@ export default function BotTester() {
             if (ticket !== generation.current) return;
             if (history.length < 2) throw new Error('At least two ticks are required');
             setTicks(history);
-            setSource('User-provided CSV (market and provenance unverified)');
+            setSource('Imported CSV: ' + file.name + ' (market and provenance unverified)');
         } catch (reason) {
             if (ticket === generation.current) setError(reason instanceof Error ? reason.message : 'Import failed');
         } finally {
             if (ticket === generation.current) setBusy(false);
         }
+    };
+    const loadSample = () => {
+        cancel(); invalidate(); setMode('baseline'); setStake('1');
+        setBalance('100'); setMaxLoss('5'); setMaxTrades('1000'); setMarkup('3');
+        setPayoutInputs({ 'over:2': '1.35' });
+        // Deterministic pseudo-random fixture, not market history.
+        let state = 123456789;
+        const sample = Array.from({ length: 10000 }, (_, i) => {
+            state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+            return { epoch: 1704067200 + i, digit: Math.floor(state / 4294967296 * 10) };
+        });
+        setTicks(sample); setSource('Synthetic example — not Deriv market history');
+    };
+    const exportCsv = () => {
+        const blob = new Blob(['epoch,digit\n', ticks.map(tick => tick.epoch + ',' + tick.digit).join('\n'), '\n'], { type: 'text/csv' });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = (source.startsWith('Deriv public history') ? 'deriv-history' : 'unverified-ticks') + '-' + ticks.length + '.csv';
+        anchor.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
     };
     const captureWorkspace = () => {
         invalidate(); setWorkspaceError(''); setWorkspaceBot(null); setPayoutInputs({});
@@ -179,91 +201,107 @@ export default function BotTester() {
     return <>
         <button type='button' className='toolbar__btn' onClick={openTester}>Test Bot</button>
         {open && createPortal(
-            <dialog ref={dialog} onClose={close} onCancel={close} style={{ maxWidth: 'min(92vw, 680px)', maxHeight: '88vh', overflow: 'auto', padding: 24, color: 'var(--text-general, #222)', background: 'var(--general-main-1, white)', border: '1px solid #888', borderRadius: 12 }}>
-                <h2>Bot Tester — historical research</h2>
-                <p>Virtual funds only. No live orders. One-tick settlement. Financial results are estimates using gross payout assumptions and markup you supply, not historical contract quotes.</p>
-                <label>Strategy <select value={mode} disabled={busy} onChange={e => {
-                    const selected = e.target.value === 'workspace' ? 'workspace' : 'baseline';
-                    setMode(selected); invalidate(); setPayoutInputs({});
-                    if (selected === 'workspace') captureWorkspace(); else setStake('1');
-                }}><option value='workspace'>Current Bot Builder workspace</option><option value='baseline'>Baseline: strict Over 2</option></select></label>
-                {mode === 'workspace' && <section>
-                    <button type='button' disabled={busy} onClick={captureWorkspace}>Reload workspace snapshot</button>
-                    {workspaceBot && <p>Loaded snapshot: Volatility 100 (1s), {workspaceBot.dynamicPrediction ? 'Variable-driven digit prediction' : workspaceBot.contracts.map(c => 'Digit ' + c.type + ' ' + c.barrier).join(' / ')}, stake {workspaceBot.stakeCents === null ? 'variable-driven' : money(workspaceBot.stakeCents)}, duration 1 tick. Edits in the builder require reloading the snapshot.</p>}
-                    {workspaceError && <p role='alert'>{workspaceError}. Supported: one-tick Over/Under, literal or variable-driven stake and prediction, supported conditional purchases and repeat rules.</p>}
-                    <p>To test an XML bot, import it into the existing Bot Builder first.</p>
-                </section>}
-                <p>Load public history or import a chronological CSV with header epoch,digit (up to 1 million ticks).</p>
-                <label>Historical sample <select disabled={busy} value={historyCount} onChange={e => setHistoryCount(Number(e.target.value))}>
-                    {[1000, 10000, 100000, 1000000].map(count => <option key={count} value={count}>{count.toLocaleString()} ticks</option>)}
-                </select></label>{' '}
-                <button type='button' disabled={busy} onClick={() => void loadHistory()}>Download history</button>
-                {busy && <button type='button' onClick={cancel}>Cancel download/import</button>}
-                <label style={{ display: 'block', marginTop: 12 }}>Import CSV <input type='file' accept='.csv,text/csv' disabled={busy} onChange={e => { const file = e.target.files?.[0]; if (file) void importFile(file); }} /></label>
-                <p>{source} {ticks.length.toLocaleString()} ticks loaded; at most {Math.max(0, ticks.length - 1).toLocaleString()} possible settlements.</p>
-                {ticks.length > 1 && <section>
-                    <h3>Observed digit distribution</h3>
-                    <p>Historical sample: {new Date(ticks[0].epoch * 1000).toISOString()} to {new Date(ticks[ticks.length - 1].epoch * 1000).toISOString()}</p>
-                    <p>Observed Over 2 outcome frequency: {(100 * distribution.slice(3).reduce((a, b) => a + b, 0) / ticks.length).toFixed(3)}%. Uniform-digit benchmark: 70%. This is not a prediction or an executed-trade win rate.</p>
-                    <table style={{ width: '100%' }}><thead><tr><th>Digit</th><th>Count</th><th>Frequency</th></tr></thead><tbody>
-                        {distribution.map((count, digit) => <tr key={digit}><td>{digit}</td><td>{count.toLocaleString()}</td><td>{(100 * count / ticks.length).toFixed(3)}%</td></tr>)}
-                    </tbody></table>
-                </section>}
-                {fields.map(([label, value, setter]) => <label key={label} style={{ display: 'block', margin: '10px 0' }}>
-                    {label} <input style={{ display: 'block', width: '100%' }} inputMode='decimal' disabled={mode === 'workspace' && (label === 'Fixed stake (USD)' || label === 'Reference stake for pricing (USD)')} value={value} onChange={e => { setter(e.target.value); invalidate(); }} />
-                </label>)}
-                <fieldset style={{ margin: '12px 0', padding: 12 }}>
-                    <legend>Gross winning payout per contract (USD)</legend>
-                    <p>{dynamicPrediction ? 'Enter estimates for the contracts your bot may select. Blank contracts are allowed, but a test stops with an error if it encounters a missing quote.' : 'Enter the total payout including stake, before modeled markup.'}</p>
-                    {dynamicStake && <p>Enter each gross payout for a reference $1 stake. The model assumes proportional scaling to the actual stake and rounds to cents; real prices may differ.</p>}
-                    {activeContracts.map(contract => {
-                        const key = contractKey(contract);
-                        return <label key={key} style={{ display: 'block', margin: '8px 0' }}>
-                            Digit {contract.type} {contract.barrier}
-                            <input style={{ display: 'block', width: '100%' }} inputMode='decimal' value={payoutInputs[key] ?? ''} onChange={e => {
-                                const value = e.target.value;
-                                setPayoutInputs(previous => ({ ...previous, [key]: value }));
-                                invalidate();
-                            }} />
-                        </label>;
-                    })}
-                </fieldset>
-                <button type='button' disabled={busy || ticks.length < 2 || (mode === 'workspace' && !workspaceBot)} onClick={run}>Run historical test</button>{' '}
-                <button type='button' onClick={close}>Close</button>
-                {busy && <p role='status'>Loading historical data… {loadedCount > 0 && loadedCount.toLocaleString() + ' / ' + historyCount.toLocaleString()}</p>}
-                {error && <p role='alert'>{error}</p>}
-                {result && <section aria-live='polite'>
-                    <h3>Estimated results</h3>
-                    <dl>
-                        <dt>Completed trades</dt><dd>{result.completed}</dd>
-                        <dt>Wins / losses</dt><dd>{result.wins} / {result.losses}</dd>
-                        <dt>Win rate</dt><dd>{result.winRate === null ? 'N/A' : (result.winRate * 100).toFixed(2) + '%'}</dd>
-                        <dt>Closing balance</dt><dd>{money(result.closingBalanceCents)}</dd>
-                        <dt>Profit / loss</dt><dd>{money(result.profitCents)}</dd>
-                        <dt>Turnover</dt><dd>{money(result.turnoverCents)}</dd>
-                        <dt>Largest executed stake</dt><dd>{money(result.largestStakeCents)}</dd>
-                        <dt>Highest / lowest balance</dt><dd>{money(result.highestBalanceCents)} / {money(result.lowestBalanceCents)}</dd>
-                        <dt>Maximum drawdown</dt><dd>{money(result.maxDrawdownCents)}</dd>
-                        <dt>Longest losing streak</dt><dd>{result.longestLossStreak}</dd>
-                        <dt>Stop reason</dt><dd>{result.stopReason.replace(/_/g, ' ')}</dd>
-                        <dt>Last settlement</dt><dd>{result.lastSettlementEpoch === null ? 'N/A' : new Date(result.lastSettlementEpoch * 1000).toISOString()}</dd>
-                    </dl>
-                    <BalanceChart result={result} />
-                    {quotes && <section>
-                        <h4>Contract-specific pricing assumptions</h4>
-                        {Object.entries(quotes).map(([key, quote]) => <dl key={key}>
-                            <dt>Contract</dt><dd>{key.replace(':', ' ')}</dd>
-                            <dt>Completed trades</dt><dd>{result.contractCounts[key] ?? 0}</dd>
-                            <dt>Contract turnover</dt><dd>{money(result.contractTurnoverCents[key] ?? 0)}</dd>
-                            <dt>{dynamicStake ? 'Reference winning payout after modeled markup ($1 stake)' : 'Winning payout after modeled markup'}</dt><dd>{money(quote.netPayoutCents)}</dd>
-                            <dt>{dynamicStake ? 'Reference break-even win rate' : 'Contract break-even win rate'}</dt><dd>{(quote.breakEvenProbability * 100).toFixed(2)}%</dd>
-                        </dl>)}
-                        <p>Estimated app markup on modeled contracts: {money(result.estimatedMarkupCents)}</p>
-                    </section>}
-                    <p>Markup estimate assumes rounding to the nearest cent per contract. Historical quotes and actual commission credits are not available from ticks alone. This is not a forecast or proof of future returns.</p>
-                </section>}
+            <dialog ref={dialog} className='bot-tester' aria-labelledby='bt-title' onClose={close} onCancel={close}>
+                <div className='bt-shell'>
+                    <header className='bt-header'>
+                        <div><p className='bt-eyebrow'>Research workspace</p><h2 id='bt-title'>Bot Tester</h2><p className='bt-muted'>Volatility 100 (1s) · Digit Over/Under</p></div>
+                        <div className='bt-header-actions'><span className='bt-badge'>Virtual funds only</span><button type='button' aria-label='Close bot tester' onClick={close}>Close ×</button></div>
+                    </header>
+                    <div className='bt-body'>
+                        <aside className='bt-config' aria-label='Test configuration'>
+                            <section className='bt-card'>
+                                <h3><span className='bt-step'>1</span>Strategy</h3>
+                                <label className='bt-field'>Bot source <select value={mode} disabled={busy} onChange={e => {
+                                    const selected = e.target.value === 'workspace' ? 'workspace' : 'baseline';
+                                    setMode(selected); invalidate(); setPayoutInputs({});
+                                    if (selected === 'workspace') captureWorkspace(); else setStake('1');
+                                }}><option value='workspace'>Current Bot Builder workspace</option><option value='baseline'>Baseline: strict Over 2</option></select></label>
+                                {mode === 'workspace' && <>
+                                    <button type='button' disabled={busy} onClick={captureWorkspace}>Reload workspace</button>
+                                    {workspaceBot && <p className='bt-muted'>Loaded: {workspaceBot.dynamicPrediction ? 'Variable prediction' : workspaceBot.contracts.map(c => 'Digit ' + c.type + ' ' + c.barrier).join(' / ')} · {workspaceBot.stakeCents === null ? 'Variable stake' : money(workspaceBot.stakeCents) + ' stake'} · 1 tick</p>}
+                                    {workspaceError && <p className='bt-error' role='alert'>{workspaceError}</p>}
+                                    <p className='bt-muted'>Import XML bots in Bot Builder first, then reload the workspace here. Supported: one-tick digit Over/Under with supported numeric variables and conditions.</p>
+                                </>}
+                            </section>
+                            <section className='bt-card'>
+                                <h3><span className='bt-step'>2</span>Market data</h3>
+                                <div className='bt-data'><strong>{ticks.length.toLocaleString()} <span style={{fontSize:12}}>ticks</span></strong><p className='bt-muted'>{source || 'No dataset loaded'}</p>{ticks.length > 1 && <p className='bt-muted'>Up to {(ticks.length - 1).toLocaleString()} settlements</p>}</div>
+                                <label className='bt-field'>History size <select disabled={busy} value={historyCount} onChange={e => setHistoryCount(Number(e.target.value))}>
+                                    {[1000, 10000, 100000, 1000000].map(count => <option key={count} value={count}>{count.toLocaleString()} ticks</option>)}
+                                </select></label>
+                                <button type='button' disabled={busy} onClick={() => void loadHistory()}>Download Deriv history</button>
+                                <div className='bt-actions'>
+                                    <label className='bt-file'>Import CSV<input aria-label='Import historical tick CSV' type='file' accept='.csv,text/csv' disabled={busy} onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void importFile(file); }} /></label>
+                                    <button type='button' disabled={busy || ticks.length < 2} onClick={exportCsv}>Export CSV</button>
+                                </div>
+                                <button type='button' disabled={busy} onClick={loadSample}>Load synthetic example</button>
+                                <p className='bt-muted'>Example loads 10,000 synthetic ticks and resets to an illustrative baseline configuration. CSV format: epoch,digit.</p>
+                                {busy && <><progress className='bt-progress' value={loadedCount} max={historyCount}/><p role='status' className='bt-muted'>Loading data… {loadedCount.toLocaleString()} / {historyCount.toLocaleString()}</p><button type='button' onClick={cancel}>Cancel</button></>}
+                            </section>
+                            <section className='bt-card'>
+                                <h3><span className='bt-step'>3</span>Simulation settings</h3>
+                                <div className='bt-fields'>{fields.map(([label, value, setter]) => <label className='bt-field' key={label}>{label}
+                                    <input inputMode='decimal' disabled={busy || (mode === 'workspace' && (label === 'Fixed stake (USD)' || label === 'Reference stake for pricing (USD)'))} value={value} onChange={e => { setter(e.target.value); invalidate(); }} />
+                                </label>)}</div>
+                                <h4>Payout assumptions</h4>
+                                <p className='bt-muted'>Total winning payout includes stake, before markup. {dynamicStake ? 'Use a $1 reference stake; proportional scaling is assumed.' : ''} {dynamicPrediction ? 'Fill the contracts used by the bot; missing required prices stop the test.' : ''}</p>
+                                <div className='bt-fields'>{activeContracts.map(contract => {
+                                    const key = contractKey(contract);
+                                    return <label className='bt-field' key={key}>Digit {contract.type} {contract.barrier} ($)
+                                        <input inputMode='decimal' disabled={busy} placeholder='Enter payout' value={payoutInputs[key] ?? ''} onChange={e => {
+                                            const value = e.target.value;
+                                            setPayoutInputs(previous => ({ ...previous, [key]: value })); invalidate();
+                                        }}/>
+                                    </label>;
+                                })}</div>
+                            </section>
+                        </aside>
+                        <main className='bt-results' aria-label='Historical test results'>
+                            <div className='bt-card-header'><div><p className='bt-eyebrow'>Performance overview</p><h3>Historical simulation</h3></div><span className='bt-badge'>{result ? 'Test complete' : 'Not run'}</span></div>
+                            {error && <p role='alert' className='bt-error'>{error}</p>}
+                            <div className='bt-metrics'>
+                                <Metric label='Closing balance' value={result ? money(result.closingBalanceCents) : '—'}/>
+                                <Metric label='Net profit / loss' value={result ? money(result.profitCents) : '—'} tone={result ? result.profitCents >= 0 ? 'positive' : 'negative' : undefined}/>
+                                <Metric label='Win rate' value={result?.winRate != null ? (result.winRate * 100).toFixed(2) + '%' : '—'}/>
+                                <Metric label='Completed trades' value={result ? result.completed.toLocaleString() : '—'}/>
+                                <Metric label='Maximum drawdown' value={result ? money(result.maxDrawdownCents) : '—'}/>
+                                <Metric label='Estimated markup' value={result ? money(result.estimatedMarkupCents) : '—'}/>
+                            </div>
+                            {result ? <>
+                                <section className='bt-card'><div className='bt-card-header'><h3>Equity curve</h3><span className='bt-badge'>{result.stopReason.replace(/_/g, ' ')}</span></div><BalanceChart result={result}/></section>
+                                <section className='bt-card' aria-live='polite'><h3>Session statistics</h3><dl className='bt-detail'>
+                                    {[
+                                        ['Wins / losses', result.wins + ' / ' + result.losses],
+                                        ['Turnover', money(result.turnoverCents)],
+                                        ['Largest stake', money(result.largestStakeCents)],
+                                        ['Highest balance', money(result.highestBalanceCents)],
+                                        ['Lowest balance', money(result.lowestBalanceCents)],
+                                        ['Longest loss streak', String(result.longestLossStreak)],
+                                        ['Stop reason', result.stopReason.replace(/_/g, ' ')],
+                                        ['Last settlement (UTC)', result.lastSettlementEpoch === null ? '—' : new Date(result.lastSettlementEpoch * 1000).toISOString()],
+                                    ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+                                </dl></section>
+                                {quotes && <section className='bt-card'><h3>Contract breakdown</h3><div className='bt-table'><table><thead><tr><th>Contract</th><th>Trades</th><th>Turnover</th><th>{dynamicStake ? 'Reference net payout' : 'Net payout'}</th><th>Break-even*</th></tr></thead><tbody>
+                                    {Object.entries(quotes).map(([key, quote]) => <tr key={key}><td>{key.replace(':', ' ')}</td><td>{result.contractCounts[key] ?? 0}</td><td>{money(result.contractTurnoverCents[key] ?? 0)}</td><td>{money(quote.netPayoutCents)}</td><td>{(quote.breakEvenProbability * 100).toFixed(2)}%</td></tr>)}
+                                </tbody></table></div><p className='bt-muted'>*Scenario-based break-even rate{dynamicStake ? ' at the $1 reference stake' : ''}.</p></section>}
+                            </> : <section className='bt-card bt-empty'><h3>Equity curve</h3><p className='bt-muted'>Load a dataset and run a test to see the virtual account balance over time.</p><button type='button' disabled={busy} onClick={loadSample}>Try the synthetic example</button></section>}
+                            {ticks.length > 1 && <section className='bt-card'><div className='bt-card-header'><h3>Digit distribution</h3><span className='bt-badge'>Over 2 frequency: {(100 * distribution.slice(3).reduce((a,b) => a+b,0) / ticks.length).toFixed(2)}%</span></div>
+                                <div className='bt-distribution' role='img' aria-label={'Digit counts: ' + distribution.map((count,digit) => digit + ': ' + count).join(', ')}>
+                                    {distribution.map((count,digit) => <div className='bt-bar' key={digit}><span>{(100*count/ticks.length).toFixed(1)}%</span><div className='bt-bar-track'><div className='bt-bar-fill' style={{ height: (100 * count / Math.max(1,...distribution)) + '%' }}/></div><strong>{digit}</strong></div>)}
+                                </div>
+                                <p className='bt-muted'>{new Date(ticks[0].epoch * 1000).toISOString()} – {new Date(ticks[ticks.length-1].epoch * 1000).toISOString()}. Observed frequencies are not trade win rates or predictions.</p>
+                            </section>}
+                            <p className='bt-muted'>Historical replay uses virtual funds and next-tick settlement. Financial results use supplied scenario quotes and rounded markup, not actual historical pricing or paid commissions. Synthetic and imported unverified datasets do not establish real market performance.</p>
+                        </main>
+                    </div>
+                    <footer className='bt-footer'><p className='bt-muted'>{ticks.length.toLocaleString()} ticks loaded · No live orders</p><button className='bt-primary' type='button' disabled={busy || ticks.length < 2 || (mode === 'workspace' && !workspaceBot)} onClick={run}>Run historical test</button></footer>
+                </div>
             </dialog>, document.body)}
     </>;
+}
+
+function Metric({ label, value, tone }: { label: string; value: string; tone?: 'positive' | 'negative' }) {
+    return <div className='bt-metric'><span>{label}</span><strong className={tone ? 'bt-' + tone : undefined}>{value}</strong></div>;
 }
 
 function BalanceChart({ result }: { result: BacktestResult }) {
@@ -272,13 +310,13 @@ function BalanceChart({ result }: { result: BacktestResult }) {
     const x = (trade: number) => 12 + trade / Math.max(1, completed) * 576;
     const y = (balance: number) => 12 + (highestBalanceCents - balance) / span * 156;
     const points = balanceHistory.map(point => x(point.trade) + ',' + y(point.balanceCents)).join(' ');
-    return <figure style={{ margin: '20px 0' }}>
-        <figcaption>Virtual account balance by completed trade (sampled for large tests)</figcaption>
+    return <figure className='bt-chart'>
+        <figcaption className='bt-muted'>Virtual balance by completed trade · sampled for large tests</figcaption>
         <svg viewBox='0 0 600 180' style={{ width: '100%', height: 'auto' }} role='img' aria-label={'Balance from ' + money(balanceHistory[0].balanceCents) + ' to ' + money(result.closingBalanceCents)}>
             <line x1='12' x2='588' y1={y(balanceHistory[0].balanceCents)} y2={y(balanceHistory[0].balanceCents)} stroke='currentColor' strokeDasharray='5 4' opacity='0.4' />
             <polyline points={points} fill='none' stroke='currentColor' strokeWidth='2' strokeLinejoin='round' />
             <circle cx={x(completed)} cy={y(result.closingBalanceCents)} r='4' fill='currentColor' />
         </svg>
-        <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Start: {money(balanceHistory[0].balanceCents)}</span><span>Trade {completed}: {money(result.closingBalanceCents)}</span></div>
+        <div className='bt-chart-axis'><span>Start: {money(balanceHistory[0].balanceCents)}</span><span>Trade {completed}: {money(result.closingBalanceCents)}</span></div>
     </figure>;
 }

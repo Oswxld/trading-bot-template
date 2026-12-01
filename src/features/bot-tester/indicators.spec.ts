@@ -54,3 +54,27 @@ describe('completed candle indicator replay', () => {
         expect(() => buildCandles([history(3)[0], history(3)[2]], 60, 2)).toThrow('consecutive');
     });
 });
+
+it('supports modern scalar indicator statement blocks and MACD GET LAST without executing Blockly JavaScript', () => {
+    const source = readFileSync(resolve(process.cwd(), 'src/xml/ready-bots/macd-momentum.xml'), 'utf8');
+    const doc = new DOMParser().parseFromString(source, 'application/xml');
+    const old = Array.from(doc.getElementsByTagName('block')).find(block => block.getAttribute('type') === 'variables_set' && block.getAttribute('id') === 'macd_momentum_23')!;
+    const next = Array.from(old.children).find(child => child.localName === 'next')!;
+    const replacement = new DOMParser().parseFromString('<block type="macda_statement"><field name="VARIABLE">MACD array</field><field name="MACDFIELDS_LIST">0</field><statement name="STATEMENT"><block type="input_list"><value name="INPUT_LIST"><block type="ohlc_values"><field name="OHLCFIELD_LIST">close</field></block></value><next><block type="fast_ema_period"><value name="FAST_EMA_PERIOD"><shadow type="math_number"><field name="NUM">12</field></shadow></value><next><block type="slow_ema_period"><value name="SLOW_EMA_PERIOD"><shadow type="math_number"><field name="NUM">26</field></shadow></value><next><block type="signal_ema_period"><value name="SIGNAL_EMA_PERIOD"><shadow type="math_number"><field name="NUM">9</field></shadow></value></block></next></block></next></block></next></block></statement></block>', 'application/xml').documentElement;
+    const scalar = old.cloneNode(true) as Element;
+    const scalarValue = Array.from(scalar.children).find(child => child.localName === 'value')!;
+    const getLast = new DOMParser().parseFromString('<block type="lists_getIndex"><field name="MODE">GET</field><field name="WHERE">LAST</field><value name="VALUE"><block type="variables_get"><field name="VAR">MACD array</field></block></value></block>', 'application/xml').documentElement;
+    scalarValue.replaceChildren(doc.importNode(getLast, true));
+    const imported = doc.importNode(replacement, true);
+    const connection = doc.createElementNS(doc.documentElement.namespaceURI, 'next');
+    connection.appendChild(scalar); imported.appendChild(connection);
+    old.parentNode!.replaceChild(imported, old);
+    expect(next).toBeDefined();
+    const bot = compileWorkspace(doc.documentElement);
+    expect(bot.indicatorSpecs).toEqual([{ interval: 60, field: 'close', kind: 'macd', period: 12, slow: 26, signal: 9, result: 0 }]);
+    expect(backtest(history(1500), {
+        startingBalanceCents: 10000, stakeCents: 35, maxTrades: 100, maxLossCents: 10000,
+        payoutCents: () => 65, durationTicks: bot.durationTicks, directionalEntry: true,
+        prepareHistory: bot.prepareHistory, initialize: bot.initialize, continueAfterSettlement: bot.continueAfterSettlement,
+    }, bot.strategy).completed).toBeLessThanOrEqual(20);
+});

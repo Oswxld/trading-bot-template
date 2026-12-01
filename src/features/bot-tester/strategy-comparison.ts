@@ -53,6 +53,7 @@ export function compareStrategies(
             validateComparisonBot(item.bot, symbol, currency, config.stakeCents, !!config.dynamicStake, config.durationTicks ?? 1, !!config.directionalEntry);
             const ownConfig: BacktestConfig = {
                 ...config, captureJournal: false,
+                prepareHistory: item.bot.prepareHistory,
                 initialize: item.bot.initialize,
                 continueAfterSettlement: item.bot.continueAfterSettlement,
             };

@@ -1,0 +1,40 @@
+name: Bot Tester verification
+
+on:
+  push:
+    branches: [feature/bot-tester]
+    paths:
+      - 'src/features/bot-tester/**'
+      - 'src/features/digit-analyzer/**'
+      - 'src/pages/bot-builder/**'
+      - '.github/workflows/bot-tester-verification.yml'
+      - 'package.json'
+      - 'package-lock.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/feature/bot-tester'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies using existing repository CI settings
+        run: npm install --no-audit --no-fund --legacy-peer-deps
+      - name: Historical tester and shared market transport tests
+        run: npx jest src/features/bot-tester src/features/digit-analyzer/__tests__/public-market-data-client.test.ts src/features/digit-analyzer/__tests__/normalize-tick.test.ts src/features/digit-analyzer/__tests__/historical-ticks.test.ts --ci --runInBand --coverage=false
+      - name: TypeScript regression check against master
+        if: always()
+        run: node scripts/verify-typecheck-regressions.cjs
+      - name: Production bundle build (no deployment)
+        if: always()
+        run: npm run build

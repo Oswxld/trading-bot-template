@@ -35,6 +35,7 @@ export default function BotTester() {
     const { client: account } = useStore();
     const [open, setOpen] = useState(false);
     const [workspaceBot, setWorkspaceBot] = useState<WorkspaceStrategy | null>(null);
+    const [workspaceXml, setWorkspaceXml] = useState<string | null>(null);
     const [mode, setMode] = useState<'workspace' | 'baseline'>('workspace');
     const [baselineCurrency, setBaselineCurrency] = useState<TesterCurrency>('USD');
     const currency = mode === 'workspace' ? workspaceBot?.currency ?? 'USD' : baselineCurrency;
@@ -64,7 +65,7 @@ export default function BotTester() {
     const [maxLoss, setMaxLoss] = useState('5');
     const [maxTrades, setMaxTrades] = useState('1000');
     const [result, setResult] = useState<BacktestResult | null>(null);
-    const [snapshot, setSnapshot] = useState<Record<string, string> | null>(null);
+    const [snapshot, setSnapshot] = useState<{ settings: Record<string, string>; workspaceXml: string | null } | null>(null);
     const [busy, setBusy] = useState(false);
     const [historyCount, setHistoryCount] = useState(10000);
     const [loadedCount, setLoadedCount] = useState(0);
@@ -143,13 +144,14 @@ export default function BotTester() {
         setTimeout(() => URL.revokeObjectURL(url), 1000);
     };
     const captureWorkspace = () => {
-        invalidate(); setWorkspaceError(''); setWorkspaceBot(null); setPayoutInputs({}); setQuoteTime(null);
+        invalidate(); setWorkspaceError(''); setWorkspaceBot(null); setWorkspaceXml(null); setPayoutInputs({}); setQuoteTime(null);
         try {
             const blockly = window.Blockly;
             if (!blockly?.derivWorkspace) throw new Error('Load a bot into Bot Builder first');
             const xml = blockly.Xml.workspaceToDom(blockly.derivWorkspace);
             const compiled = compileWorkspace(xml, account.currency);
             setWorkspaceBot(compiled);
+            setWorkspaceXml(new XMLSerializer().serializeToString(xml));
             setStake(compiled.stakeCents === null ? '1' : (compiled.stakeCents / 100).toFixed(2));
         } catch (reason) {
             setWorkspaceError(reason instanceof Error ? reason.message : 'Unable to read workspace');
@@ -246,7 +248,7 @@ export default function BotTester() {
                 initialize: mode === 'workspace' ? workspaceBot?.initialize : undefined,
                 continueAfterSettlement: mode === 'workspace' ? workspaceBot?.continueAfterSettlement : undefined,
             }, mode === 'workspace' && workspaceBot ? workspaceBot.strategy : strictOver2);
-            setSnapshot({
+            setSnapshot({ workspaceXml: mode === 'workspace' ? workspaceXml : null, settings: {
                 'Strategy source': mode === 'workspace' ? 'Captured Bot Builder workspace' : 'Baseline: strict Over 2',
                 'Market': marketName(symbol), 'Currency': currency,
                 'Starting balance': money(cents(balance)),
@@ -259,12 +261,21 @@ export default function BotTester() {
                 'Dataset start (UTC)': new Date(ticks[0].epoch * 1000).toISOString(),
                 'Dataset end (UTC)': new Date(ticks[ticks.length - 1].epoch * 1000).toISOString(),
                 ...Object.fromEntries(Object.entries(grossInputs).map(([key, value]) => ['Gross reference payout ' + key, money(value)])),
-            });
+            } });
             setResult(report);
             setQuotes(pricing);
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : 'Backtest failed');
         }
+    };
+    const exportSnapshot = () => {
+        if (!snapshot) return;
+        const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' }));
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = 'bot-tester-configuration.json';
+        anchor.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
     };
     const fields = [
         ['Starting balance (' + currency + ')', balance, setBalance],
@@ -288,7 +299,7 @@ export default function BotTester() {
                                 <h3><span className='bt-step'>1</span>Strategy</h3>
                                 <label className='bt-field'>Bot source <select value={mode} disabled={busy} onChange={e => {
                                     const selected = e.target.value === 'workspace' ? 'workspace' : 'baseline';
-                                    setMode(selected); invalidate(); setPayoutInputs({});
+                                    setMode(selected); invalidate(); setPayoutInputs({}); setQuoteTime(null);
                                     if (selected === 'workspace') captureWorkspace(); else setStake('1');
                                 }}><option value='workspace'>Current Bot Builder workspace</option><option value='baseline'>Baseline: strict Over 2</option></select></label>
                                 {mode === 'workspace' && <>
@@ -315,7 +326,7 @@ export default function BotTester() {
                             </section>
                             <section className='bt-card'>
                                 <h3><span className='bt-step'>3</span>Simulation settings</h3>
-                                <label className='bt-field'>Account currency<select value={currency} disabled={busy || mode === 'workspace'} onChange={e => { setBaselineCurrency(e.target.value === 'AUD' ? 'AUD' : 'USD'); setPayoutInputs({}); invalidate(); }}><option value='USD'>USD — US dollar</option><option value='AUD'>AUD — Australian dollar</option></select></label>
+                                <label className='bt-field'>Account currency<select value={currency} disabled={busy || mode === 'workspace'} onChange={e => { setBaselineCurrency(e.target.value === 'AUD' ? 'AUD' : 'USD'); setPayoutInputs({}); setQuoteTime(null); invalidate(); }}><option value='USD'>USD — US dollar</option><option value='AUD'>AUD — Australian dollar</option></select></label>
                                 <p className='bt-muted'>{mode === 'workspace' ? 'Currency follows the current account used by the Bot Builder.' : 'Choose the denomination for the baseline.'} All monetary inputs and results use this currency; no conversion is applied.</p>
                                 <div className='bt-fields'>{fields.map(([label, value, setter]) => <label className='bt-field' key={label}>{label}
                                     <input inputMode='decimal' disabled={busy || (mode === 'workspace' && (label.startsWith('Fixed stake') || label.startsWith('Reference stake for pricing')))} value={value} onChange={e => { setter(e.target.value); if (label.startsWith('Fixed stake') || label.startsWith('Reference stake for pricing')) { setPayoutInputs({}); setQuoteTime(null); } invalidate(); }} />
@@ -373,7 +384,7 @@ export default function BotTester() {
                                     {Object.entries(quotes).map(([key, quote]) => <tr key={key}><td>{key.replace(':', ' ')}</td><td>{result.contractCounts[key] ?? 0}</td><td>{result.contractPerformance[key]?.wins ?? 0}</td><td>{result.contractPerformance[key]?.losses ?? 0}</td><td>{result.contractPerformance[key]?.trades ? (100 * result.contractPerformance[key].wins / result.contractPerformance[key].trades).toFixed(2) + '%' : '—'}</td><td>{money(result.contractPerformance[key]?.profitCents ?? 0)}</td><td>{money(result.contractTurnoverCents[key] ?? 0)}</td><td>{money(quote.netPayoutCents)}</td><td>{(quote.breakEvenProbability * 100).toFixed(2)}%</td></tr>)}
                                 </tbody></table></div><p className='bt-muted'>*Scenario-based break-even rate{dynamicStake ? ' at the 1 ' + currency + ' reference stake' : ''}.</p></section>}
                                 <TradeJournal rows={result.journal} currency={currency}/>
-                                {snapshot && <section className='bt-card'><h3>Test configuration snapshot</h3><dl className='bt-detail'>{Object.entries(snapshot).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl><p className='bt-muted'>Captured at run time; the strategy is the workspace snapshot, not subsequent builder edits. Prices are reference estimates.</p></section>}
+                                {snapshot && <section className='bt-card'><div className='bt-card-header'><h3>Test configuration snapshot</h3><button type='button' onClick={exportSnapshot}>Export configuration</button></div><dl className='bt-detail'>{Object.entries(snapshot.settings).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl><p className='bt-muted'>Captured at run time; the export includes the captured bot XML when applicable. Prices are reference estimates.</p></section>}
                             </> : <section className='bt-card bt-empty'><h3>Equity curve</h3><p className='bt-muted'>{setupIssue || 'Configuration ready. Run a test to see the virtual account balance over time.'}</p>{(!matchingData || ticks.length < 2) && <button type='button' disabled={busy} onClick={() => void loadHistory()}>Download Deriv history</button>}</section>}
                             {matchingData && ticks.length > 1 && <section className='bt-card'><div className='bt-card-header'><h3>Digit distribution</h3><span className='bt-badge'>Over 2 frequency: {(100 * distribution.slice(3).reduce((a,b) => a+b,0) / ticks.length).toFixed(2)}%</span></div>
                                 <div className='bt-distribution' role='img' aria-label={'Digit counts: ' + distribution.map((count,digit) => digit + ': ' + count).join(', ')}>

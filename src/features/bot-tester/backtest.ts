@@ -6,6 +6,7 @@ export type StrategyContext = Readonly<{
     lastWon: boolean | null;
     completed: number;
     balanceCents: number;
+    profitCents: number;
 }>;
 export type HistoricalStrategy = (context: StrategyContext) => DigitContract | null;
 
@@ -18,12 +19,14 @@ export type BacktestConfig = Readonly<{
     maxLossCents: number;
     /** Explicit scenario quote, inclusive of stake, AFTER all customer trading costs. */
     payoutCents: (contract: DigitContract) => number;
+    continueAfterSettlement?: (context: StrategyContext) => boolean;
 }>;
 
 export type BalancePoint = Readonly<{ trade: number; balanceCents: number }>;
 
 export type BacktestResult = {
     balanceHistory: BalancePoint[];
+    contractCounts: Record<string, number>;
     lowestBalanceCents: number;
     highestBalanceCents: number;
     completed: number;
@@ -35,7 +38,7 @@ export type BacktestResult = {
     turnoverCents: number;
     maxDrawdownCents: number;
     longestLossStreak: number;
-    stopReason: 'trade_limit' | 'insufficient_balance' | 'loss_limit' | 'history_exhausted';
+    stopReason: 'trade_limit' | 'insufficient_balance' | 'loss_limit' | 'history_exhausted' | 'strategy_stop';
     lastSettlementEpoch: number | null;
 };
 
@@ -61,6 +64,7 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
     const balanceHistory: BalancePoint[] = [{ trade: 0, balanceCents: balance }];
     let maxDrawdownCents = 0;
     let completed = 0;
+    const contractCounts: Record<string, number> = {};
     let wins = 0;
     let lossStreak = 0;
     let longestLossStreak = 0;
@@ -73,7 +77,7 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
         if (balance < stakeCents) { stopReason = 'insufficient_balance'; break; }
         // Do not open a contract whose maximum loss would exceed the session budget.
         if (startingBalanceCents - balance + stakeCents > maxLossCents) { stopReason = 'loss_limit'; break; }
-        const contract = strategy({ previousTick: { ...ticks[i - 1] }, lastWon, completed, balanceCents: balance });
+        const contract = strategy({ previousTick: { ...ticks[i - 1] }, lastWon, completed, balanceCents: balance, profitCents: balance - startingBalanceCents });
         if (contract === null) continue;
         if (!['over', 'under'].includes(contract.type) || !Number.isInteger(contract.barrier) ||
             contract.barrier < 0 || contract.barrier > 9) throw new Error('Unsupported digit contract');
@@ -84,6 +88,8 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
         balance += lastWon ? payout - stakeCents : -stakeCents;
         if (!Number.isSafeInteger(balance)) throw new Error('Balance exceeded safe integer precision');
         completed++;
+        const key = contract.type + ':' + contract.barrier;
+        contractCounts[key] = (contractCounts[key] ?? 0) + 1;
         lastSettlementEpoch = ticks[i].epoch;
         if (lastWon) { wins++; lossStreak = 0; }
         else { lossStreak++; longestLossStreak = Math.max(longestLossStreak, lossStreak); }
@@ -91,15 +97,19 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
         lowest = Math.min(lowest, balance);
         if (completed % stride === 0) balanceHistory.push({ trade: completed, balanceCents: balance });
         maxDrawdownCents = Math.max(maxDrawdownCents, peak - balance);
+        if (config.continueAfterSettlement && !config.continueAfterSettlement({
+            previousTick: { ...ticks[i] }, lastWon, completed, balanceCents: balance, profitCents: balance - startingBalanceCents,
+        })) { stopReason = 'strategy_stop'; break; }
     }
-    if (completed >= maxTrades) stopReason = 'trade_limit';
+    if (stopReason === 'strategy_stop') { /* preserve explicit bot stop */ }
+    else if (completed >= maxTrades) stopReason = 'trade_limit';
     else if (balance < stakeCents) stopReason = 'insufficient_balance';
     else if (startingBalanceCents - balance + stakeCents > maxLossCents) stopReason = 'loss_limit';
     if (balanceHistory[balanceHistory.length - 1].trade !== completed) {
         balanceHistory.push({ trade: completed, balanceCents: balance });
     }
     return {
-        balanceHistory, lowestBalanceCents: lowest, highestBalanceCents: peak,
+        balanceHistory, contractCounts, lowestBalanceCents: lowest, highestBalanceCents: peak,
         completed, wins, losses: completed - wins, winRate: completed ? wins / completed : null,
         closingBalanceCents: balance, profitCents: balance - startingBalanceCents,
         turnoverCents: completed * stakeCents, maxDrawdownCents, longestLossStreak,

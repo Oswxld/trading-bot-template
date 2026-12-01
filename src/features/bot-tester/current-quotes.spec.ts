@@ -48,3 +48,9 @@ it('requests correct contract codes and omits prediction for parity', async () =
     expect(send.mock.calls[3][0]).not.toHaveProperty('barrier');
     expect(prices).toEqual({ 'match:0': '0.68', 'differs:9': '0.68', 'even:0': '0.68', 'odd:0': '0.68' });
 });
+
+it('requests the actual fixed contract duration rather than the one-tick price', async () => {
+    const send = jest.fn().mockResolvedValue({ msg_type: 'proposal', proposal: { ask_price: .35, payout: .68 } });
+    await fetchCurrentQuotes({ request: send }, [{ type: 'under', barrier: 5 }], 'R_100', 'AUD', 35, undefined, async () => {}, 5);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ duration: 5, duration_unit: 't', contract_type: 'DIGITUNDER' }));
+});

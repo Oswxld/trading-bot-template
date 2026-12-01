@@ -151,12 +151,37 @@ export default function BotTester() {
         }
     };
     const openTester = () => { setMode('workspace'); captureWorkspace(); setOpen(true); };
+    const referenceStake = mode === 'workspace' && workspaceBot ? (workspaceBot.stakeCents ?? 100) : cents(stake);
+    const missingContracts = activeContracts.filter(contract => !(payoutInputs[contractKey(contract)] ?? '').trim());
+    const contractLabel = (contract: DigitContract) => 'Digit ' + (contract.type === 'over' ? 'Over' : 'Under') + ' ' + contract.barrier;
+    const setupIssue = (() => {
+        if (busy) return 'Wait for the historical data to finish loading.';
+        if (mode === 'workspace' && !workspaceBot) return workspaceError || 'Load a supported bot and reload the workspace.';
+        if (!matchingData || ticks.length < 2) return 'Download ' + marketName(symbol) + ' historical ticks first.';
+        if (!Number.isSafeInteger(referenceStake) || referenceStake < 1) return 'Enter a positive stake in ' + currency + '.';
+        const opening = cents(balance), limit = cents(maxLoss), trades = Number(maxTrades);
+        if (!Number.isSafeInteger(opening) || opening < 1) return 'Enter a positive starting balance.';
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > opening) return 'Enter a positive session loss limit no greater than the starting balance.';
+        if (!Number.isInteger(trades) || trades < 1 || trades > 1000000) return 'Maximum trades must be an integer between 1 and 1,000,000.';
+        const markupBps = cents(markup);
+        if (!Number.isInteger(markupBps) || markupBps < 0 || markupBps > 300) return 'Enter markup between 0% and 3%.';
+        if ((!dynamicPrediction && missingContracts.length) || missingContracts.length === activeContracts.length) {
+            return 'Enter gross winning payout for ' + missingContracts.map(contractLabel).join(', ') + ' in ' + currency + '.';
+        }
+        for (const contract of activeContracts) {
+            const input = payoutInputs[contractKey(contract)]?.trim() ?? '';
+            if (dynamicPrediction && !input) continue;
+            try { scenarioQuote(referenceStake, cents(input), markupBps); }
+            catch { return contractLabel(contract) + ': enter a valid gross payout whose net payout exceeds the stake.'; }
+        }
+        return '';
+    })();
     const run = () => {
         invalidate();
         try {
             if (mode === 'workspace' && !workspaceBot) throw new Error('Load a supported workspace strategy first');
             if (!matchingData) throw new Error('Load historical ticks for ' + marketName(symbol) + ' before running');
-            const referenceStake = mode === 'workspace' && workspaceBot ? (workspaceBot.stakeCents ?? 100) : cents(stake);
+            if (setupIssue) throw new Error(setupIssue);
             const grossInputs: Record<string, number> = {};
             const markupBps = cents(markup);
             const pricing: Record<string, ReturnType<typeof scenarioQuote>> = {};
@@ -244,12 +269,12 @@ export default function BotTester() {
                                 <div className='bt-fields'>{fields.map(([label, value, setter]) => <label className='bt-field' key={label}>{label}
                                     <input inputMode='decimal' disabled={busy || (mode === 'workspace' && (label.startsWith('Fixed stake') || label.startsWith('Reference stake for pricing')))} value={value} onChange={e => { setter(e.target.value); invalidate(); }} />
                                 </label>)}</div>
-                                <h4>Payout assumptions</h4>
-                                <p className='bt-muted'>Total winning payout includes stake, before markup. {dynamicStake ? 'Use a 1 ' + currency + ' reference stake; proportional scaling is assumed.' : ''} {dynamicPrediction ? 'Fill the contracts used by the bot; missing required prices stop the test.' : ''}</p>
+                                <h4>Payout assumptions · required</h4>
+                                <p className='bt-muted'>Enter the contract's full winning payout (stake included), before modeled markup. Tick history does not contain contract prices. {dynamicStake ? 'Use a 1 ' + currency + ' reference stake; proportional scaling is assumed.' : ''} {dynamicPrediction ? 'Fill the contracts used by the bot; missing required prices stop the test.' : ''}</p>
                                 <div className='bt-fields'>{activeContracts.map(contract => {
                                     const key = contractKey(contract);
                                     return <label className='bt-field' key={key}>Digit {contract.type} {contract.barrier} ({currency})
-                                        <input inputMode='decimal' disabled={busy} placeholder='Enter payout' value={payoutInputs[key] ?? ''} onChange={e => {
+                                        <input inputMode='decimal' disabled={busy} placeholder={'Gross payout (' + currency + ')'} value={payoutInputs[key] ?? ''} onChange={e => {
                                             const value = e.target.value;
                                             setPayoutInputs(previous => ({ ...previous, [key]: value })); invalidate();
                                         }}/>
@@ -258,7 +283,7 @@ export default function BotTester() {
                             </section>
                         </aside>
                         <main className='bt-results' aria-label='Historical test results'>
-                            <div className='bt-card-header'><div><p className='bt-eyebrow'>Performance overview</p><h3>Historical simulation</h3></div><span className='bt-badge'>{result ? 'Test complete' : 'Not run'}</span></div>
+                            <div className='bt-card-header'><div><p className='bt-eyebrow'>Performance overview</p><h3>Historical simulation</h3></div><span className='bt-badge'>{result ? 'Test complete' : setupIssue ? 'Setup required' : 'Ready to run'}</span></div>
                             {error && <p role='alert' className='bt-error'>{error}</p>}
                             <div className='bt-metrics'>
                                 <Metric label='Closing balance' value={result ? money(result.closingBalanceCents) : '—'}/>
@@ -285,7 +310,7 @@ export default function BotTester() {
                                 {quotes && <section className='bt-card'><h3>Contract breakdown</h3><div className='bt-table'><table><thead><tr><th>Contract</th><th>Trades</th><th>Turnover</th><th>{dynamicStake ? 'Reference net payout' : 'Net payout'}</th><th>Break-even*</th></tr></thead><tbody>
                                     {Object.entries(quotes).map(([key, quote]) => <tr key={key}><td>{key.replace(':', ' ')}</td><td>{result.contractCounts[key] ?? 0}</td><td>{money(result.contractTurnoverCents[key] ?? 0)}</td><td>{money(quote.netPayoutCents)}</td><td>{(quote.breakEvenProbability * 100).toFixed(2)}%</td></tr>)}
                                 </tbody></table></div><p className='bt-muted'>*Scenario-based break-even rate{dynamicStake ? ' at the 1 ' + currency + ' reference stake' : ''}.</p></section>}
-                            </> : <section className='bt-card bt-empty'><h3>Equity curve</h3><p className='bt-muted'>Load a dataset and run a test to see the virtual account balance over time.</p><button type='button' disabled={busy} onClick={() => void loadHistory()}>Download Deriv history</button></section>}
+                            </> : <section className='bt-card bt-empty'><h3>Equity curve</h3><p className='bt-muted'>{setupIssue || 'Configuration ready. Run a test to see the virtual account balance over time.'}</p>{(!matchingData || ticks.length < 2) && <button type='button' disabled={busy} onClick={() => void loadHistory()}>Download Deriv history</button>}</section>}
                             {matchingData && ticks.length > 1 && <section className='bt-card'><div className='bt-card-header'><h3>Digit distribution</h3><span className='bt-badge'>Over 2 frequency: {(100 * distribution.slice(3).reduce((a,b) => a+b,0) / ticks.length).toFixed(2)}%</span></div>
                                 <div className='bt-distribution' role='img' aria-label={'Digit counts: ' + distribution.map((count,digit) => digit + ': ' + count).join(', ')}>
                                     {distribution.map((count,digit) => <div className='bt-bar' key={digit}><span>{(100*count/ticks.length).toFixed(1)}%</span><div className='bt-bar-track'><div className='bt-bar-fill' style={{ height: (100 * count / Math.max(1,...distribution)) + '%' }}/></div><strong>{digit}</strong></div>)}
@@ -295,7 +320,7 @@ export default function BotTester() {
                             <p className='bt-muted'>Historical replay uses virtual funds and next-tick settlement. Financial results use supplied scenario quotes and rounded markup, not actual historical pricing or paid commissions. Imported CSV provenance is not verified. Only directly downloaded Deriv history is identified as market data.</p>
                         </main>
                     </div>
-                    <footer className='bt-footer'><p className='bt-muted'>{ticks.length.toLocaleString()} ticks loaded · No live orders</p><button className='bt-primary' type='button' disabled={busy || !matchingData || ticks.length < 2 || (mode === 'workspace' && !workspaceBot)} onClick={run}>Run historical test</button></footer>
+                    <footer className='bt-footer'><div role='status' style={{minWidth:0}}><p className='bt-muted'>{ticks.length.toLocaleString()} ticks loaded · No live orders</p><p className={setupIssue || error ? 'bt-error' : 'bt-muted'}>{error || setupIssue || 'Ready to run historical test'}</p></div><button className='bt-primary' type='button' disabled={busy} onClick={run}>Run historical test</button></footer>
                 </div>
             </dialog>, document.body)}
     </>;

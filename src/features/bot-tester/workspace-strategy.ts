@@ -5,6 +5,7 @@ export type WorkspaceStrategy = Readonly<{
     stakeCents: number;
     contract: DigitContract;
     contracts: readonly DigitContract[];
+    initialize: (context: StrategyContext) => void;
     continueAfterSettlement: (context: StrategyContext) => boolean;
     strategy: HistoricalStrategy;
 }>;
@@ -88,6 +89,7 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
     if (!Number.isSafeInteger(stakeCents) || stakeCents < 1 || Math.abs(stake * 100 - stakeCents) > 1e-7) fail('stake must be positive USD cents');
     const barrier = number(options, 'PREDICTION');
     if (!Number.isInteger(barrier) || barrier < 0 || barrier > 9) fail('invalid digit prediction');
+    type Phase = 'initial' | 'before' | 'after';
     type Num = (context: StrategyContext) => number;
     type Bool = (context: StrategyContext) => boolean;
     type Decision<T> = (context: StrategyContext) => T | null;
@@ -109,7 +111,28 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
         if (!Number.isFinite(n)) fail('non-finite arithmetic result');
         return n;
     };
-    const numeric = (node: Element, depth: number): Num => {
+    const variableContainers = children(root, 'variables');
+    if (variableContainers.length > 1) fail('multiple variable declarations');
+    const declared = new Map<string, string>();
+    const names = new Map<string, string>();
+    for (const variable of variableContainers[0] ? children(variableContainers[0], 'variable') : []) {
+        const id = variable.getAttribute('id') || '';
+        const name = variable.textContent?.trim() || '';
+        if (!id || !name || declared.has(id) || names.has(name) || variable.getAttribute('type')) {
+            fail('invalid or unsupported variable declaration');
+        }
+        declared.set(id, name);
+        names.set(name, id);
+    }
+    const variableId = (node: Element): string => {
+        const variable = named(node, 'field', 'VAR');
+        if (!variable) return fail('missing variable reference');
+        const name = variable.textContent?.trim() || '';
+        const id = variable.getAttribute('id') || names.get(name);
+        if (!id || !declared.has(id) || declared.get(id) !== name) return fail('undeclared or mismatched variable ' + name);
+        return id;
+    };
+    const numeric = (node: Element, depth: number, phase: Phase): Num => {
         if (depth > 32) return fail('expression nesting exceeds limit');
         take(node, type(node));
         switch (type(node)) {
@@ -120,12 +143,26 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
                 const n = finite(Number(raw));
                 return () => n;
             }
-            case 'last_digit': return ctx => ctx.previousTick.digit;
-            case 'total_runs': return ctx => ctx.completed;
-            case 'total_profit': return ctx => ctx.profitCents / 100;
+            case 'variables_get': {
+                const id = variableId(node);
+                return ctx => {
+                    const n = ctx.variables.get(id);
+                    if (n === undefined) return fail('variable is read before assignment: ' + declared.get(id));
+                    return n;
+                };
+            }
+            case 'last_digit':
+                if (phase === 'initial') return fail('tick data is unavailable during initialization');
+                return ctx => ctx.previousTick.digit;
+            case 'total_runs':
+                if (phase === 'initial') return fail('run count is unavailable during initialization');
+                return ctx => ctx.completed;
+            case 'total_profit':
+                if (phase === 'initial') return fail('profit is unavailable during initialization');
+                return ctx => ctx.profitCents / 100;
             case 'math_arithmetic': {
-                const a = numeric(value(node, 'A'), depth + 1);
-                const b = numeric(value(node, 'B'), depth + 1);
+                const a = numeric(value(node, 'A'), depth + 1, phase);
+                const b = numeric(value(node, 'B'), depth + 1, phase);
                 switch (field(node, 'OP')) {
                     case 'ADD': return ctx => finite(a(ctx) + b(ctx));
                     case 'MINUS': return ctx => finite(a(ctx) - b(ctx));
@@ -137,7 +174,7 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
             default: return fail('numeric expression ' + type(node));
         }
     };
-    const boolean = (node: Element, depth: number, phase: 'before' | 'after'): Bool => {
+    const boolean = (node: Element, depth: number, phase: Phase): Bool => {
         if (depth > 32) return fail('expression nesting exceeds limit');
         take(node, type(node));
         switch (type(node)) {
@@ -147,8 +184,8 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
                 return () => raw === 'TRUE';
             }
             case 'logic_compare': {
-                const a = numeric(value(node, 'A'), depth + 1);
-                const b = numeric(value(node, 'B'), depth + 1);
+                const a = numeric(value(node, 'A'), depth + 1, phase);
+                const b = numeric(value(node, 'B'), depth + 1, phase);
                 switch (field(node, 'OP')) {
                     case 'EQ': return ctx => a(ctx) === b(ctx);
                     case 'NEQ': return ctx => a(ctx) !== b(ctx);
@@ -191,7 +228,7 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
         contracts.set(purchaseType, contract);
         return () => ({ ...contract });
     };
-    const decision = <T>(node: Element | undefined, phase: 'before' | 'after', terminal: string,
+    const decision = <T>(node: Element | undefined, phase: Phase, terminal: string,
         terminalDecision: (node: Element) => Decision<T>, depth = 0): Decision<T> => {
         if (!node) return () => null;
         if (depth > 32) return fail('statement nesting exceeds limit');
@@ -199,6 +236,17 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
         if (type(node) === terminal) {
             if (next(node)) fail('instructions after terminal action');
             return terminalDecision(node);
+        }
+        if (type(node) === 'variables_set' || type(node) === 'math_change') {
+            const id = variableId(node);
+            const change = type(node) === 'math_change';
+            const evaluate = numeric(value(node, change ? 'DELTA' : 'VALUE'), depth + 1, phase);
+            const following = decision(next(node), phase, terminal, terminalDecision, depth + 1);
+            return ctx => {
+                const n = evaluate(ctx);
+                ctx.variables.set(id, finite(change ? (ctx.variables.get(id) ?? 0) + n : n));
+                return following(ctx);
+            };
         }
         if (type(node) !== 'controls_if') return fail('unsupported statement ' + type(node));
         const mutation = children(node, 'mutation')[0];
@@ -217,6 +265,8 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
             return result === null ? following(ctx) : result;
         };
     };
+    const initialization = decision<never>(statement(trade, 'INITIALIZATION'), 'initial', '__no_terminal__',
+        () => fail('unexpected initialization terminal'));
     const before = pick('before_purchase');
     const strategy = decision(statement(before, 'BEFOREPURCHASE_STACK'), 'before', 'purchase', purchaseDecision);
     if (!contracts.size) fail('no supported purchase action');
@@ -240,6 +290,7 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
     const supportedContracts = Array.from(contracts.values());
     return {
         symbol: '1HZ100V', stakeCents, contract: supportedContracts[0], contracts: supportedContracts,
+        initialize: context => { initialization(context); },
         strategy, continueAfterSettlement: context => again(context) === true,
     };
 }

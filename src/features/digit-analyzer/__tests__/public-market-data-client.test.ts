@@ -172,6 +172,23 @@ describe('PublicMarketDataClient (independent unauthenticated transport)', () =>
         expect(sockets[0].sent).toHaveLength(1);
     });
 
+    it('allows remaining digit quotes but requires prediction only for digit target contracts', async () => {
+        const client = createClient();
+        const opening = client.connect();
+        sockets[0].open();
+        await opening;
+        const base = { proposal: 1, amount: 1, basis: 'stake', currency: 'AUD', underlying_symbol: 'R_100', duration: 1, duration_unit: 't' } as const;
+        client.send({ ...base, contract_type: 'DIGITMATCH', barrier: '0' });
+        client.send({ ...base, contract_type: 'DIGITDIFF', barrier: '9' });
+        client.send({ ...base, contract_type: 'DIGITEVEN' });
+        client.send({ ...base, contract_type: 'DIGITODD' });
+        for (const invalid of [
+            { ...base, contract_type: 'DIGITMATCH' }, { ...base, contract_type: 'DIGITDIFF', barrier: '10' },
+            { ...base, contract_type: 'DIGITEVEN', barrier: '0' }, { ...base, contract_type: 'DIGITODD', buy: 1 },
+        ]) expect(() => client.send(invalid as unknown as PublicMarketRequest)).toThrow('Only read-only');
+        expect(sockets[0].sent).toHaveLength(4);
+    });
+
     it('matches simultaneous requests by req_id and broadcasts streaming updates', async () => {
         const client = createClient();
         const opening = client.connect();

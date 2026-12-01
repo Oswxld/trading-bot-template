@@ -152,7 +152,7 @@ describe('PublicMarketDataClient (independent unauthenticated transport)', () =>
         expect(sockets[0].sent).toHaveLength(1);
     });
 
-    it('accepts only read-only one-tick Over/Under price proposals', async () => {
+    it('accepts only read-only bounded-tick Over/Under price proposals', async () => {
         const client = createClient();
         const opening = client.connect();
         sockets[0].open();
@@ -166,7 +166,7 @@ describe('PublicMarketDataClient (independent unauthenticated transport)', () =>
             { ...proposal, buy: 1 }, { ...proposal, subscribe: 1 },
             { ...proposal, loginid: 'private-account' }, { ...proposal, currency: 'JPY' },
             { ...proposal, barrier: '0' }, { ...proposal, amount: 0.351 },
-            { ...proposal, duration: 2 }, { ...proposal, contract_type: 'CALL' },
+            { ...proposal, duration: 0 }, { ...proposal, duration: 11 }, { ...proposal, duration: 1.5 }, { ...proposal, duration_unit: 'm' }, { ...proposal, contract_type: 'CALL' },
             { ...proposal, token: 'private-token' }, { ...proposal, basis: 'payout' },
         ]) expect(() => client.send(invalid as unknown as PublicMarketRequest)).toThrow('Only read-only');
         expect(sockets[0].sent).toHaveLength(1);

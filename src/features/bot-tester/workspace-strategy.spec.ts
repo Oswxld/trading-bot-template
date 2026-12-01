@@ -49,3 +49,53 @@ describe('workspace strategy adapter', () => {
         ]) expect(() => compile(source)).toThrow('Unsupported workspace bot');
     });
 });
+
+describe('conditional workspace replay', () => {
+    const purchase = (side: string) => '<block type="purchase"><field name="PURCHASE_LIST">' + side + '</field></block>';
+    const number = (n: number) => '<block type="math_number"><field name="NUM">' + n + '</field></block>';
+    const compare = (operator: string, a: string, b: string) =>
+        '<block type="logic_compare"><field name="OP">' + operator + '</field><value name="A">' + a + '</value><value name="B">' + b + '</value></block>';
+    const conditional = (condition: string, action: string, otherwise = '') =>
+        '<block type="controls_if">' + (otherwise ? '<mutation else="1"/>' : '') + '<value name="IF0">' + condition +
+        '</value><statement name="DO0">' + action + '</statement>' +
+        (otherwise ? '<statement name="ELSE">' + otherwise + '</statement>' : '') + '</block>';
+    const ticks = [7, 3, 8, 0, 9].map((digit, i) => ({ digit, epoch: i + 1 }));
+    const config = { startingBalanceCents: 10000, stakeCents: 125, maxTrades: 10, maxLossCents: 2000, payoutCents: () => 200 };
+
+    it('chooses branches from the previous tick and uses the respective contract prices', () => {
+        const source = xml('DIGITOVER', 5).replace(purchase('DIGITOVER'), conditional(
+            compare('GTE', '<block type="last_digit"/>', number(5)), purchase('DIGITUNDER'), purchase('DIGITOVER')
+        ));
+        const bot = compile(source);
+        const result = backtest(ticks, { ...config, payoutCents: contract => contract.type === 'under' ? 210 : 270,
+            continueAfterSettlement: bot.continueAfterSettlement }, bot.strategy);
+        expect(result).toMatchObject({ completed: 4, wins: 4, closingBalanceCents: 10460,
+            contractCounts: { 'under:5': 2, 'over:5': 2 } });
+    });
+    it('skips ticks when no purchase is selected', () => {
+        const bot = compile(xml().replace(purchase('DIGITOVER'), conditional(
+            compare('GTE', '<block type="last_digit"/>', number(8)), purchase('DIGITOVER')
+        )));
+        const result = backtest(ticks, config, bot.strategy);
+        expect(result).toMatchObject({ completed: 1, wins: 0, losses: 1 });
+    });
+    it('honors conditional trade again limits after settlement', () => {
+        const bot = compile(xml().replace('<block type="trade_again"/>', conditional(
+            compare('LT', '<block type="total_runs"/>', number(2)), '<block type="trade_again"/>'
+        )));
+        expect(backtest(ticks, { ...config, continueAfterSettlement: bot.continueAfterSettlement }, bot.strategy))
+            .toMatchObject({ completed: 2, stopReason: 'strategy_stop', closingBalanceCents: 10150 });
+    });
+    it('honors post-trade result and stops without evaluating another purchase', () => {
+        const bot = compile(xml().replace('<block type="trade_again"/>', conditional(
+            '<block type="contract_check_result"><field name="CHECK_RESULT">win</field></block>', '<block type="trade_again"/>'
+        )));
+        expect(backtest(ticks, { ...config, continueAfterSettlement: bot.continueAfterSettlement }, bot.strategy))
+            .toMatchObject({ completed: 3, wins: 2, losses: 1, stopReason: 'strategy_stop' });
+    });
+    it('rejects unsupported expressions even in unreachable branches', () => {
+        expect(() => compile(xml().replace(purchase('DIGITOVER'), conditional(
+            '<block type="logic_boolean"><field name="BOOL">TRUE</field></block>', purchase('DIGITOVER'), '<block type="notify"/>'
+        )))).toThrow('Unsupported workspace bot');
+    });
+});

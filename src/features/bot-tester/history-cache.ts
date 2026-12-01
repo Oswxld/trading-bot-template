@@ -1,6 +1,6 @@
 import type { HistoricalTick } from './backtest';
 import type { TesterSymbol } from './workspace-strategy';
-import { tickInterval } from './collect-history';
+import { isTesterSymbol, tickInterval } from './markets';
 
 const DB_NAME = 'bot-tester-public-history-v1';
 const STORE = 'datasets';
@@ -19,7 +19,7 @@ type CacheEntry = {
 
 const keyFor = (symbol: TesterSymbol, count: number) => symbol + ':' + count;
 function validateKey(symbol: TesterSymbol, count: number) {
-    if (!['R_100', '1HZ100V'].includes(symbol) || !Number.isSafeInteger(count) || count < 2 || count > MAX_TICKS) {
+    if (!isTesterSymbol(symbol) || !Number.isSafeInteger(count) || count < 2 || count > MAX_TICKS) {
         throw new Error('Invalid historical cache key');
     }
 }

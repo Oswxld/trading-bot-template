@@ -6,6 +6,8 @@ import { collectHistory, marketName, tickInterval } from './collect-history';
 import { fetchCurrentQuotes } from './current-quotes';
 import { saveDownloadedHistory, loadSavedHistory, clearSavedHistory } from './history-cache';
 import TradeJournal from './trade-journal';
+import { compareTradingCosts } from './cost-comparison';
+import type { CostComparison } from './cost-comparison';
 import MultiSessionReport from './multi-session-report';
 import { backtestSessions } from './multi-session';
 import type { MultiSessionResult } from './multi-session';
@@ -61,6 +63,8 @@ export default function BotTester() {
     const [quoteTime, setQuoteTime] = useState<string | null>(null);
     const [quoteLoading, setQuoteLoading] = useState(false);
     const [markup, setMarkup] = useState('3');
+    const [compareCosts, setCompareCosts] = useState(false);
+    const [costComparison, setCostComparison] = useState<CostComparison | null>(null);
     const [quotes, setQuotes] = useState<Record<string, ReturnType<typeof scenarioQuote>> | null>(null);
     const activeContracts: readonly DigitContract[] = mode === 'workspace' && workspaceBot ? workspaceBot.contracts : [{ type: 'over', barrier: 2 }];
     const dynamicStake = mode === 'workspace' && !!workspaceBot?.dynamicStake;
@@ -84,7 +88,7 @@ export default function BotTester() {
     const dialog = useRef<HTMLDialogElement>(null);
     const client = useRef<PublicMarketDataClient | null>(null);
     const generation = useRef(0);
-    const invalidate = () => { setMultiResult(null); setResult(null); setQuotes(null); setSnapshot(null); setError(''); };
+    const invalidate = () => { setCostComparison(null); setMultiResult(null); setResult(null); setQuotes(null); setSnapshot(null); setError(''); };
 
     useEffect(() => {
         if (open && dialog.current && !dialog.current.open) dialog.current.showModal();
@@ -252,6 +256,7 @@ export default function BotTester() {
         if (!Number.isInteger(trades) || trades < 1 || trades > 1000000) return 'Maximum trades must be an integer between 1 and 1,000,000.';
         const markupBps = cents(markup);
         if (!Number.isInteger(markupBps) || markupBps < 0 || markupBps > 300) return 'Enter markup between 0% and 3%.';
+        if (compareCosts && markupBps === 0) return 'Set additional scenario markup above 0% to compare against the reference quote, or disable cost comparison.';
         if ((!dynamicPrediction && missingContracts.length) || missingContracts.length === activeContracts.length) {
             return 'Enter gross winning payout for ' + missingContracts.map(contractLabel).join(', ') + ' in ' + currency + '.';
         }
@@ -308,6 +313,7 @@ export default function BotTester() {
             const strategy = mode === 'workspace' && workspaceBot ? workspaceBot.strategy : strictOver2;
             const report = runMode === 'single' ? backtest(ticks, config, strategy) : null;
             const batch = runMode === 'multi' ? backtestSessions(ticks, config, strategy, Number(windowTicks)) : null;
+            const comparison = compareCosts ? compareTradingCosts(ticks, config, strategy, grossInputs, markupBps, (report ?? batch)!, runMode === 'multi' ? Number(windowTicks) : undefined) : null;
             setSnapshot({ workspaceXml: mode === 'workspace' ? workspaceXml : null, settings: {
                 'Test mode': runMode === 'multi' ? 'Disjoint fixed-window sessions' : 'Single session',
                 ...(batch ? { 'Ticks per session window': String(batch.windowTicks), 'Complete sessions': String(batch.sessions.length), 'Excluded tail ticks': String(batch.excludedTailTicks) } : {}),
@@ -321,6 +327,7 @@ export default function BotTester() {
                 'Post-settlement cooldown (ticks)': settlementCooldown,
                 'Execution model': 'Frozen decision, delayed purchase, next observed tick settlement; sequential trades',
                 'Additional modeled markup': markup + '%',
+                'Cost comparison': comparison ? 'Reference quote versus ' + markup + '% additional modeled payout deduction' : 'Disabled',
                 'Pricing source': quoteTime ? 'Current Deriv quotes at ' + quoteTime : 'Manual scenario assumptions',
                 'Dataset': source, 'Ticks': ticks.length.toLocaleString(),
                 'Dataset start (UTC)': new Date(ticks[0].epoch * 1000).toISOString(),
@@ -329,6 +336,7 @@ export default function BotTester() {
             } });
             setResult(report);
             setMultiResult(batch);
+            setCostComparison(comparison);
             setQuotes(pricing);
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : 'Backtest failed');
@@ -408,6 +416,8 @@ export default function BotTester() {
                                 <div className='bt-fields'>{fields.map(([label, value, setter]) => <label className='bt-field' key={label}>{label}
                                     <input inputMode='decimal' disabled={busy || (mode === 'workspace' && (label.startsWith('Fixed stake') || label.startsWith('Reference stake for pricing')))} value={value} onChange={e => { setter(e.target.value); if (label.startsWith('Fixed stake') || label.startsWith('Reference stake for pricing')) { setPayoutInputs({}); setQuoteTime(null); } invalidate(); }} />
                                 </label>)}</div>
+                                <label className='bt-actions'><input type='checkbox' checked={compareCosts} disabled={busy} onChange={e => { setCompareCosts(e.target.checked); invalidate(); }}/> Compare customer returns against 0% additional markup</label>
+                                <p className='bt-muted'>Optional: rerun with the same history and risk settings using the reference payouts without an extra modeled deduction. Reference quotes may already include trading costs.</p>
                                 <h4>Payout references · required</h4>
                                 <button type='button' disabled={busy || (mode === 'workspace' && !workspaceBot) || !Number.isSafeInteger(referenceStake) || referenceStake < 1} onClick={() => void loadQuotes()}>{quoteLoading ? 'Retrieving prices…' : 'Fetch current Deriv payouts'}</button>
                                 {quoteLoading && <button type='button' onClick={cancel}>Cancel quote request</button>}
@@ -464,6 +474,7 @@ export default function BotTester() {
                                 </tbody></table></div><p className='bt-muted'>*Scenario-based break-even rate{dynamicStake ? ' at the 1 ' + currency + ' reference stake' : ''}.</p></section>}
                                 <TradeJournal rows={result.journal} currency={currency}/>
                             </> : multiResult ? null : <section className='bt-card bt-empty'><h3>Equity curve</h3><p className='bt-muted'>{setupIssue || 'Configuration ready. Run a test to see the virtual account balance over time.'}</p>{(!matchingData || ticks.length < 2) && <button type='button' disabled={busy} onClick={() => void loadHistory()}>Download Deriv history</button>}</section>}
+                            {costComparison && <CostComparisonReport comparison={costComparison} currency={currency}/>}
                             {snapshot && <section className='bt-card'><div className='bt-card-header'><h3>Test configuration snapshot</h3><button type='button' onClick={exportSnapshot}>Export configuration</button></div><dl className='bt-detail'>{Object.entries(snapshot.settings).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl><p className='bt-muted'>Captured at run time; the export includes the captured bot XML when applicable. Prices are reference estimates.</p></section>}
                             {matchingData && ticks.length > 1 && <section className='bt-card'><div className='bt-card-header'><h3>Digit distribution</h3><span className='bt-badge'>Over 2 frequency: {(100 * distribution.slice(3).reduce((a,b) => a+b,0) / ticks.length).toFixed(2)}%</span></div>
                                 <div className='bt-distribution' role='img' aria-label={'Digit counts: ' + distribution.map((count,digit) => digit + ': ' + count).join(', ')}>
@@ -506,4 +517,28 @@ function BalanceChart({ result, currency }: { result: BacktestResult; currency: 
         </svg>
         <div className='bt-chart-axis'><span>Start: {money(balanceHistory[0].balanceCents)}</span><span>Trade {completed}: {money(result.closingBalanceCents)}</span></div>
     </figure>;
+}
+
+function CostComparisonReport({ comparison, currency }: { comparison: CostComparison; currency: TesterCurrency }) {
+    const { baseline, configured, additionalBasisPoints } = comparison;
+    const money = (cents: number) => formatMoney(cents, currency);
+    const perTrade = (cents: number | null) => cents === null ? '—' : (cents / 100).toFixed(4) + ' ' + currency;
+    const pct = (value: number | null) => value === null ? '—' : (value * 100).toFixed(2) + '%';
+    const sessionPct = (value: number, sessions: number) => pct(value / sessions);
+    const rows = [
+        ['Net P/L (sum across sessions)', money(baseline.profitCents), money(configured.profitCents)],
+        ['Average session P/L', money(baseline.averageSessionProfitCents), money(configured.averageSessionProfitCents)],
+        ['Average P/L per trade', perTrade(baseline.averageTradeProfitCents), perTrade(configured.averageTradeProfitCents)],
+        ['Observed win rate', pct(baseline.winRate), pct(configured.winRate)],
+        ['Profitable sessions', sessionPct(baseline.profitableSessions, baseline.sessions), sessionPct(configured.profitableSessions, configured.sessions)],
+        ['Worst drawdown', pct(baseline.worstDrawdownRatio), pct(configured.worstDrawdownRatio)],
+        ['Loss-limit stops', String(baseline.lossLimitStops), String(configured.lossLimitStops)],
+        ['Insufficient-balance stops', String(baseline.insufficientBalanceStops), String(configured.insufficientBalanceStops)],
+    ];
+    return <section className='bt-card'>
+        <h3>Trading cost impact on customer returns</h3>
+        <div className='bt-table'><table><thead><tr><th>Metric</th><th>Reference (0% extra)</th><th>{additionalBasisPoints / 100}% additional modeled markup</th></tr></thead>
+            <tbody>{rows.map(([label, base, selected]) => <tr key={label}><td>{label}</td><td>{base}</td><td>{selected}</td></tr>)}</tbody></table></div>
+        <p className='bt-muted'>Difference in average session P/L (configured minus reference): {money(configured.averageSessionProfitCents - baseline.averageSessionProfitCents)}. Each scenario replays the same chronological windows, with fresh balances and identical strategy, timing and risk limits. Profit-sensitive decisions and stops can diverge, so this difference is not an isolated fee total. Neither scenario is historical contract pricing or verified commission revenue.</p>
+    </section>;
 }

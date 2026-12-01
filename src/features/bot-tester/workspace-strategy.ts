@@ -1,10 +1,11 @@
 import type { DigitContract, HistoricalOrder, HistoricalStrategy, StrategyContext } from './backtest';
 
 export type TesterCurrency = 'USD' | 'AUD';
+export type TesterSymbol = '1HZ100V' | 'R_100';
 
 export type WorkspaceStrategy = Readonly<{
     currency: TesterCurrency;
-    symbol: '1HZ100V';
+    symbol: TesterSymbol;
     stakeCents: number | null;
     dynamicStake: boolean;
     contract: DigitContract;
@@ -34,7 +35,7 @@ const onlyBlock = (node: Element | undefined): Element | undefined => {
 /** Compile a deliberately narrow, auditable subset. Never execute Blockly-generated
  * JavaScript, call live Bot APIs, or silently substitute the baseline.
  */
-export function compileWorkspace(root: Element): WorkspaceStrategy {
+export function compileWorkspace(root: Element, accountCurrency?: string): WorkspaceStrategy {
     if (root.localName !== 'xml' || root.getAttribute('collection') === 'true') fail('load one bot, not a collection');
     if (root.getElementsByTagName('*').length > 2000) fail('workspace exceeds interpreter size limit');
     const visited = new Set<Element>();
@@ -70,13 +71,19 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
         if (!/^\d+(\.\d+)?$/.test(raw) || !Number.isFinite(Number(raw))) return fail('invalid ' + name);
         return Number(raw);
     };
-    const trade = pick('trade_definition');
-    const market = take(statement(trade, 'TRADE_OPTIONS'), 'trade_definition_market');
-    if (field(market, 'SYMBOL_LIST') !== '1HZ100V') fail('only Volatility 100 (1s) is supported');
-    const tradeType = take(next(market), 'trade_definition_tradetype');
+    // Bundled ready-made bots use the legacy combined trade block. The
+    // workspace exporter uses modern split blocks after import.
+    const legacy = top.some(node => type(node) === 'trade');
+    const trade = pick(legacy ? 'trade' : 'trade_definition');
+    const market = legacy ? trade : take(statement(trade, 'TRADE_OPTIONS'), 'trade_definition_market');
+    const marketCode = field(market, 'SYMBOL_LIST');
+    const symbol: TesterSymbol = marketCode === '1HZ100V' || marketCode === 'R_100'
+        ? marketCode : fail('unsupported market ' + (marketCode || '(missing)') + '; use Volatility 100 or Volatility 100 (1s)');
+    const tradeType = legacy ? trade : take(next(market), 'trade_definition_tradetype');
     if (field(tradeType, 'TRADETYPECAT_LIST') !== 'digits' || field(tradeType, 'TRADETYPE_LIST') !== 'overunder') fail('only Digit Over/Under is supported');
-    const contractType = take(next(tradeType), 'trade_definition_contracttype');
-    let metadata = next(contractType);
+    const contractType = legacy ? trade : take(next(tradeType), 'trade_definition_contracttype');
+    if (legacy && field(trade, 'TIME_MACHINE_ENABLED') === 'TRUE') fail('restart buy/sell is unsupported');
+    let metadata = legacy ? undefined : next(contractType);
     for (const expected of ['trade_definition_candleinterval', 'trade_definition_restartbuysell', 'trade_definition_restartonerror']) {
         if (metadata && type(metadata) === expected) {
             const item = take(metadata, expected);
@@ -85,13 +92,15 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
         }
     }
     if (metadata) fail('unsupported trade definition options');
-    const options = take(statement(trade, 'SUBMARKET'), 'trade_definition_tradeoptions');
+    const options = take(statement(trade, 'SUBMARKET'), legacy ? 'tradeOptions' : 'trade_definition_tradeoptions');
     if (field(options, 'DURATIONTYPE_LIST') !== 't' || number(options, 'DURATION') !== 1) {
         fail('only one-tick contracts are supported');
     }
-    const currencyField = field(options, 'CURRENCY_LIST');
+    // Modern Blockly uses a non-serializable currency label; its actual
+    // generator takes currency from the current account, not the XML label.
+    const currencyField = (accountCurrency?.trim() || field(options, 'CURRENCY_LIST')).toUpperCase();
     const currency: TesterCurrency = currencyField === 'USD' || currencyField === 'AUD'
-        ? currencyField : fail('only USD and AUD stake currencies are supported');
+        ? currencyField : fail('only USD and AUD stake currencies are supported (received ' + (currencyField || 'no currency; select an account first') + ')');
     type Phase = 'initial' | 'before' | 'after' | 'options';
     type Num = (context: StrategyContext) => number;
     type Bool = (context: StrategyContext) => boolean;
@@ -329,7 +338,7 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
     }
     const supportedContracts = Array.from(contracts.values());
     return {
-        symbol: '1HZ100V', currency, stakeCents, dynamicStake, contract: supportedContracts[0], contracts: supportedContracts, dynamicPrediction,
+        symbol, currency, stakeCents, dynamicStake, contract: supportedContracts[0], contracts: supportedContracts, dynamicPrediction,
         initialize: context => { initialization(context); },
         strategy, continueAfterSettlement: context => again(context) === true,
     };

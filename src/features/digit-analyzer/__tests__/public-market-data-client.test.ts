@@ -189,6 +189,17 @@ describe('PublicMarketDataClient (independent unauthenticated transport)', () =>
         expect(sockets[0].sent).toHaveLength(4);
     });
 
+    it('allows supported Volatility symbols only for price proposals', async () => {
+        const client = createClient();
+        const opening = client.connect();
+        sockets[0].open();
+        await opening;
+        const base = { proposal: 1, amount: 1, basis: 'stake', currency: 'USD', contract_type: 'DIGITOVER', barrier: '2', duration: 1, duration_unit: 't' } as const;
+        for (const symbol of ['R_10', 'R_75', '1HZ25V', '1HZ250V'] as const) client.send({ ...base, underlying_symbol: symbol });
+        for (const symbol of ['frxEURUSD', 'BOOM1000', '__proto__']) expect(() => client.send({ ...base, underlying_symbol: symbol } as unknown as PublicMarketRequest)).toThrow('Only read-only');
+        expect(sockets[0].sent).toHaveLength(4);
+    });
+
     it('matches simultaneous requests by req_id and broadcasts streaming updates', async () => {
         const client = createClient();
         const opening = client.connect();

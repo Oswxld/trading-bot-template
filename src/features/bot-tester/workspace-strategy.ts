@@ -5,6 +5,7 @@ export type WorkspaceStrategy = Readonly<{
     stakeCents: number;
     contract: DigitContract;
     contracts: readonly DigitContract[];
+    dynamicPrediction: boolean;
     initialize: (context: StrategyContext) => void;
     continueAfterSettlement: (context: StrategyContext) => boolean;
     strategy: HistoricalStrategy;
@@ -87,9 +88,7 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
     const stake = number(options, 'AMOUNT');
     const stakeCents = Math.round(stake * 100);
     if (!Number.isSafeInteger(stakeCents) || stakeCents < 1 || Math.abs(stake * 100 - stakeCents) > 1e-7) fail('stake must be positive USD cents');
-    const barrier = number(options, 'PREDICTION');
-    if (!Number.isInteger(barrier) || barrier < 0 || barrier > 9) fail('invalid digit prediction');
-    type Phase = 'initial' | 'before' | 'after';
+    type Phase = 'initial' | 'before' | 'after' | 'options';
     type Num = (context: StrategyContext) => number;
     type Bool = (context: StrategyContext) => boolean;
     type Decision<T> = (context: StrategyContext) => T | null;
@@ -152,13 +151,13 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
                 };
             }
             case 'last_digit':
-                if (phase === 'initial') return fail('tick data is unavailable during initialization');
+                if (phase === 'initial' || phase === 'options') return fail('tick data is unavailable during initialization or cycle options');
                 return ctx => ctx.previousTick.digit;
             case 'total_runs':
-                if (phase === 'initial') return fail('run count is unavailable during initialization');
+                if (phase === 'initial' || phase === 'options') return fail('run count is unavailable during initialization or cycle options');
                 return ctx => ctx.completed;
             case 'total_profit':
-                if (phase === 'initial') return fail('profit is unavailable during initialization');
+                if (phase === 'initial' || phase === 'options') return fail('profit is unavailable during initialization or cycle options');
                 return ctx => ctx.profitCents / 100;
             case 'math_arithmetic': {
                 const a = numeric(value(node, 'A'), depth + 1, phase);
@@ -217,16 +216,29 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
             default: return fail('boolean expression ' + type(node));
         }
     };
+    const prediction = value(options, 'PREDICTION');
+    const dynamicPrediction = !['math_number', 'math_number_positive'].includes(type(prediction));
+    const literalBarrier = dynamicPrediction ? null : number(options, 'PREDICTION');
+    if (literalBarrier !== null && (!Number.isInteger(literalBarrier) || literalBarrier < 0 || literalBarrier > 9)) fail('invalid digit prediction');
+    const evaluatePrediction = numeric(prediction, 0, 'options');
     const contracts = new Map<string, DigitContract>();
     const purchaseDecision = (node: Element): Decision<DigitContract> => {
         const purchaseType = field(node, 'PURCHASE_LIST');
         if (!['DIGITOVER', 'DIGITUNDER'].includes(purchaseType)) fail('unsupported purchase contract');
         const selected = field(contractType, 'TYPE_LIST');
         if (selected !== 'both' && selected !== purchaseType) fail('purchase and contract selection do not agree');
-        if ((purchaseType === 'DIGITOVER' && barrier === 9) || (purchaseType === 'DIGITUNDER' && barrier === 0)) fail('impossible contract');
-        const contract: DigitContract = { type: purchaseType === 'DIGITOVER' ? 'over' : 'under', barrier };
-        contracts.set(purchaseType, contract);
-        return () => ({ ...contract });
+        const side = purchaseType === 'DIGITOVER' ? 'over' : 'under';
+        const allowed = (barrier: number) => Number.isInteger(barrier) && barrier >= (side === 'over' ? 0 : 1) && barrier <= (side === 'over' ? 8 : 9);
+        const candidates = literalBarrier === null ? Array.from({ length: 10 }, (_, i) => i).filter(allowed) : [literalBarrier];
+        for (const barrier of candidates) {
+            if (!allowed(barrier)) fail('impossible contract');
+            contracts.set(side + ':' + barrier, { type: side, barrier });
+        }
+        return ctx => {
+            const barrier = ctx.cycleValues.get('prediction');
+            if (barrier === undefined || !allowed(barrier)) return fail('invalid prediction for ' + side + ' contract: ' + barrier);
+            return { type: side, barrier };
+        };
     };
     const decision = <T>(node: Element | undefined, phase: Phase, terminal: string,
         terminalDecision: (node: Element) => Decision<T>, depth = 0): Decision<T> => {
@@ -268,7 +280,18 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
     const initialization = decision<never>(statement(trade, 'INITIALIZATION'), 'initial', '__no_terminal__',
         () => fail('unexpected initialization terminal'));
     const before = pick('before_purchase');
-    const strategy = decision(statement(before, 'BEFOREPURCHASE_STACK'), 'before', 'purchase', purchaseDecision);
+    const purchase = decision(statement(before, 'BEFOREPURCHASE_STACK'), 'before', 'purchase', purchaseDecision);
+    const strategy: HistoricalStrategy = context => {
+        // Trade options are evaluated once at the start of a cycle, before purchase conditions.
+        // A skipped tick does not refresh the prediction until a new trade cycle begins.
+        if (context.cycleValues.get('completed') !== context.completed) {
+            const predictionValue = evaluatePrediction(context);
+            if (!Number.isInteger(predictionValue) || predictionValue < 0 || predictionValue > 9) fail('digit prediction must be an integer from 0 to 9');
+            context.cycleValues.set('prediction', predictionValue);
+            context.cycleValues.set('completed', context.completed);
+        }
+        return purchase(context);
+    };
     if (!contracts.size) fail('no supported purchase action');
     const after = pick('after_purchase');
     const again = decision<boolean>(statement(after, 'AFTERPURCHASE_STACK'), 'after', 'trade_again', () => () => true);
@@ -289,7 +312,7 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
     }
     const supportedContracts = Array.from(contracts.values());
     return {
-        symbol: '1HZ100V', stakeCents, contract: supportedContracts[0], contracts: supportedContracts,
+        symbol: '1HZ100V', stakeCents, contract: supportedContracts[0], contracts: supportedContracts, dynamicPrediction,
         initialize: context => { initialization(context); },
         strategy, continueAfterSettlement: context => again(context) === true,
     };

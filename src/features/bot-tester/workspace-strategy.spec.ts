@@ -56,7 +56,7 @@ describe('workspace strategy adapter', () => {
     });
     it('rejects unsupported markets, durations, dynamic stake and extra instructions', () => {
         for (const source of [
-            xml().replace('1HZ100V', 'R_75'),
+            xml().replace('1HZ100V', 'frxEURUSD'),
             xml().replace('name="DURATIONTYPE_LIST">t', 'name="DURATIONTYPE_LIST">m'),
             xml().replace('type="math_number"><field name="NUM">1.25', 'type="variables_get"><field name="NUM">1.25'),
             xml().replace('<block type="trade_again"/>', '<block type="variables_set"><next><block type="trade_again"/></next></block>'),

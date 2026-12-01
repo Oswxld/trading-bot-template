@@ -4,12 +4,12 @@ import './bot-tester.scss';
 import { PublicMarketDataClient } from '@/features/digit-analyzer/services/public-market-data-client';
 import { collectHistory } from './collect-history';
 import { compileWorkspace } from './workspace-strategy';
-import type { WorkspaceStrategy } from './workspace-strategy';
+import type { WorkspaceStrategy, TesterCurrency } from './workspace-strategy';
 import { scenarioQuote, scaledScenarioQuote } from './scenario-pricing';
 import { backtest, strictOver2 } from './backtest';
 import type { BacktestResult, HistoricalTick, DigitContract } from './backtest';
 
-const money = (cents: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(cents / 100);
+const formatMoney = (cents: number, currency: TesterCurrency) => new Intl.NumberFormat('en-US', { style: 'currency', currency, currencyDisplay: 'code' }).format(cents / 100);
 const cents = (value: string) => /^\d+(\.\d{1,2})?$/.test(value) ? Math.round(Number(value) * 100) : NaN;
 const parseCsv = (source: string): HistoricalTick[] => {
     const lines = source.trim().split(/\r?\n/);
@@ -32,6 +32,9 @@ export default function BotTester() {
     const [open, setOpen] = useState(false);
     const [workspaceBot, setWorkspaceBot] = useState<WorkspaceStrategy | null>(null);
     const [mode, setMode] = useState<'workspace' | 'baseline'>('workspace');
+    const [baselineCurrency, setBaselineCurrency] = useState<TesterCurrency>('USD');
+    const currency = mode === 'workspace' ? workspaceBot?.currency ?? 'USD' : baselineCurrency;
+    const money = (amount: number) => formatMoney(amount, currency);
     const [workspaceError, setWorkspaceError] = useState('');
     const [ticks, setTicks] = useState<HistoricalTick[]>([]);
     const [source, setSource] = useState('');
@@ -180,10 +183,10 @@ export default function BotTester() {
         }
     };
     const fields = [
-        ['Starting balance (USD)', balance, setBalance],
-        [dynamicStake ? 'Reference stake for pricing (USD)' : 'Fixed stake (USD)', stake, setStake],
+        ['Starting balance (' + currency + ')', balance, setBalance],
+        [(dynamicStake ? 'Reference stake for pricing' : 'Fixed stake') + ' (' + currency + ')', stake, setStake],
         ['Scenario markup (%)', markup, setMarkup],
-        ['Session loss limit (USD)', maxLoss, setMaxLoss],
+        ['Session loss limit (' + currency + ')', maxLoss, setMaxLoss],
         ['Maximum trades', maxTrades, setMaxTrades],
     ] as const;
     return <>
@@ -227,14 +230,16 @@ export default function BotTester() {
                             </section>
                             <section className='bt-card'>
                                 <h3><span className='bt-step'>3</span>Simulation settings</h3>
+                                <label className='bt-field'>Account currency<select value={currency} disabled={busy || mode === 'workspace'} onChange={e => { setBaselineCurrency(e.target.value === 'AUD' ? 'AUD' : 'USD'); setPayoutInputs({}); invalidate(); }}><option value='USD'>USD — US dollar</option><option value='AUD'>AUD — Australian dollar</option></select></label>
+                                <p className='bt-muted'>{mode === 'workspace' ? 'Currency is read from the loaded bot.' : 'Choose the denomination for the baseline.'} All monetary inputs and results use this currency; no conversion is applied.</p>
                                 <div className='bt-fields'>{fields.map(([label, value, setter]) => <label className='bt-field' key={label}>{label}
-                                    <input inputMode='decimal' disabled={busy || (mode === 'workspace' && (label === 'Fixed stake (USD)' || label === 'Reference stake for pricing (USD)'))} value={value} onChange={e => { setter(e.target.value); invalidate(); }} />
+                                    <input inputMode='decimal' disabled={busy || (mode === 'workspace' && (label.startsWith('Fixed stake') || label.startsWith('Reference stake for pricing')))} value={value} onChange={e => { setter(e.target.value); invalidate(); }} />
                                 </label>)}</div>
                                 <h4>Payout assumptions</h4>
-                                <p className='bt-muted'>Total winning payout includes stake, before markup. {dynamicStake ? 'Use a $1 reference stake; proportional scaling is assumed.' : ''} {dynamicPrediction ? 'Fill the contracts used by the bot; missing required prices stop the test.' : ''}</p>
+                                <p className='bt-muted'>Total winning payout includes stake, before markup. {dynamicStake ? 'Use a 1 ' + currency + ' reference stake; proportional scaling is assumed.' : ''} {dynamicPrediction ? 'Fill the contracts used by the bot; missing required prices stop the test.' : ''}</p>
                                 <div className='bt-fields'>{activeContracts.map(contract => {
                                     const key = contractKey(contract);
-                                    return <label className='bt-field' key={key}>Digit {contract.type} {contract.barrier} ($)
+                                    return <label className='bt-field' key={key}>Digit {contract.type} {contract.barrier} ({currency})
                                         <input inputMode='decimal' disabled={busy} placeholder='Enter payout' value={payoutInputs[key] ?? ''} onChange={e => {
                                             const value = e.target.value;
                                             setPayoutInputs(previous => ({ ...previous, [key]: value })); invalidate();
@@ -255,7 +260,7 @@ export default function BotTester() {
                                 <Metric label='Estimated markup' value={result ? money(result.estimatedMarkupCents) : '—'}/>
                             </div>
                             {result ? <>
-                                <section className='bt-card'><div className='bt-card-header'><h3>Equity curve</h3><span className='bt-badge'>{result.stopReason.replace(/_/g, ' ')}</span></div><BalanceChart result={result}/></section>
+                                <section className='bt-card'><div className='bt-card-header'><h3>Equity curve</h3><span className='bt-badge'>{result.stopReason.replace(/_/g, ' ')}</span></div><BalanceChart result={result} currency={currency}/></section>
                                 <section className='bt-card' aria-live='polite'><h3>Session statistics</h3><dl className='bt-detail'>
                                     {[
                                         ['Wins / losses', result.wins + ' / ' + result.losses],
@@ -270,7 +275,7 @@ export default function BotTester() {
                                 </dl></section>
                                 {quotes && <section className='bt-card'><h3>Contract breakdown</h3><div className='bt-table'><table><thead><tr><th>Contract</th><th>Trades</th><th>Turnover</th><th>{dynamicStake ? 'Reference net payout' : 'Net payout'}</th><th>Break-even*</th></tr></thead><tbody>
                                     {Object.entries(quotes).map(([key, quote]) => <tr key={key}><td>{key.replace(':', ' ')}</td><td>{result.contractCounts[key] ?? 0}</td><td>{money(result.contractTurnoverCents[key] ?? 0)}</td><td>{money(quote.netPayoutCents)}</td><td>{(quote.breakEvenProbability * 100).toFixed(2)}%</td></tr>)}
-                                </tbody></table></div><p className='bt-muted'>*Scenario-based break-even rate{dynamicStake ? ' at the $1 reference stake' : ''}.</p></section>}
+                                </tbody></table></div><p className='bt-muted'>*Scenario-based break-even rate{dynamicStake ? ' at the 1 ' + currency + ' reference stake' : ''}.</p></section>}
                             </> : <section className='bt-card bt-empty'><h3>Equity curve</h3><p className='bt-muted'>Load a dataset and run a test to see the virtual account balance over time.</p><button type='button' disabled={busy} onClick={() => void loadHistory()}>Download Deriv history</button></section>}
                             {ticks.length > 1 && <section className='bt-card'><div className='bt-card-header'><h3>Digit distribution</h3><span className='bt-badge'>Over 2 frequency: {(100 * distribution.slice(3).reduce((a,b) => a+b,0) / ticks.length).toFixed(2)}%</span></div>
                                 <div className='bt-distribution' role='img' aria-label={'Digit counts: ' + distribution.map((count,digit) => digit + ': ' + count).join(', ')}>
@@ -291,7 +296,8 @@ function Metric({ label, value, tone }: { label: string; value: string; tone?: '
     return <div className='bt-metric'><span>{label}</span><strong className={tone ? 'bt-' + tone : undefined}>{value}</strong></div>;
 }
 
-function BalanceChart({ result }: { result: BacktestResult }) {
+function BalanceChart({ result, currency }: { result: BacktestResult; currency: TesterCurrency }) {
+    const money = (amount: number) => formatMoney(amount, currency);
     const { balanceHistory, highestBalanceCents, lowestBalanceCents, completed } = result;
     const span = Math.max(1, highestBalanceCents - lowestBalanceCents);
     const x = (trade: number) => 12 + trade / Math.max(1, completed) * 576;

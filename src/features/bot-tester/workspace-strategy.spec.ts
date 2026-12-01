@@ -30,6 +30,20 @@ describe('workspace strategy adapter', () => {
         expect(bot.stakeCents).toBe(125);
         expect(bot.contract).toEqual({ type: 'over', barrier: 2 });
     });
+    it('preserves AUD denomination and stake cents without converting to USD', () => {
+        const bot = compile(xml('DIGITOVER', 2, '1.25').replace('name="CURRENCY_LIST">USD', 'name="CURRENCY_LIST">AUD'));
+        expect(bot.currency).toBe('AUD');
+        expect(bot.stakeCents).toBe(125);
+        const result = backtest([9, 3, 2].map((digit, i) => ({ digit, epoch: i + 1 })), {
+            startingBalanceCents: 10000, stakeCents: bot.stakeCents!, maxTrades: 2, maxLossCents: 1000,
+            payoutCents: () => 200,
+        }, bot.strategy);
+        expect(result).toMatchObject({ completed: 2, wins: 1, losses: 1, closingBalanceCents: 9950, profitCents: -50 });
+        expect(compile(xml()).currency).toBe('USD');
+    });
+    it('rejects unsupported currencies rather than silently relabeling them', () => {
+        expect(() => compile(xml().replace('name="CURRENCY_LIST">USD', 'name="CURRENCY_LIST">JPY'))).toThrow('only USD and AUD');
+    });
     it('uses a loaded Under 5 strategy in historical replay without substituting Over 2', () => {
         const bot = compile(xml('DIGITUNDER', 5));
         const result = backtest([9, 2, 5, 0, 8].map((digit, i) => ({ digit, epoch: i + 1 })), {

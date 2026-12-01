@@ -60,7 +60,40 @@ describe('balance trajectory', () => {
     });
     it('retains the final point even when sampling and ending early', () => {
         const result = backtest(history(9, 2, 3, 0), { ...config, maxTrades: 10000 }, strictOver2);
-        expect(result.balanceHistory).toEqual([{ trade: 0, balanceCents: 1000 }, { trade: 3, balanceCents: 831 }]);
+        expect(result.balanceHistory).toEqual([{ trade: 0, balanceCents: 1000 }, { trade: 1, balanceCents: 900 }, { trade: 2, balanceCents: 931 }, { trade: 3, balanceCents: 831 }]);
         expect(result.maxDrawdownCents).toBe(169);
+    });
+});
+
+describe('trade journal and performance analytics', () => {
+    it('records actual executed trades and reconciles journal, contract statistics and balance', () => {
+        const result = backtest(history(9, 2, 3, 0, 9), { ...config, captureJournal: true }, strictOver2);
+        expect(result.journal).toHaveLength(4);
+        expect(result.journal[0]).toEqual({ trade: 1, entryEpoch: 1, settlementEpoch: 2, entryDigit: 9, settlementDigit: 2,
+            contract: 'over:2', stakeCents: 100, quotedPayoutCents: 131, receivedCents: 0, won: false, profitCents: -100, balanceCents: 900 });
+        expect(result.journal[1]).toMatchObject({ receivedCents: 131, won: true, profitCents: 31, balanceCents: 931 });
+        expect(result.journal.reduce((sum, row) => sum + row.profitCents, 0)).toBe(result.profitCents);
+        expect(result.contractPerformance['over:2']).toEqual({ trades: 4, wins: 2, losses: 2, turnoverCents: 400, profitCents: -138 });
+        expect(result).toMatchObject({ grossProfitCents: 62, grossLossCents: 200, profitFactor: .31, averageProfitCents: -34.5,
+            longestWinStreak: 1, firstEntryEpoch: 1, elapsedSeconds: 4 });
+        expect(result.maxDrawdownRatio).toBeCloseTo(.169);
+    });
+    it('counts variable stakes, distinct contract outcomes, winning streaks and skipped time', () => {
+        const result = backtest(history(9, 0, 1, 8, 7), {
+            ...config, dynamicStake: true, captureJournal: true,
+            payoutCents: (_contract, stake) => stake * 2,
+        }, ctx => ctx.previousTick.digit === 9 ? null : ctx.previousTick.digit === 0
+            ? { type: 'under', barrier: 5, stakeCents: 50 }
+            : { type: 'over', barrier: 5, stakeCents: 200 });
+        expect(result.journal.map(row => row.stakeCents)).toEqual([50, 200, 200]);
+        expect(result.contractPerformance).toEqual({
+            'under:5': { trades: 1, wins: 1, losses: 0, turnoverCents: 50, profitCents: 50 },
+            'over:5': { trades: 2, wins: 2, losses: 0, turnoverCents: 400, profitCents: 400 },
+        });
+        expect(result).toMatchObject({ longestWinStreak: 3, grossLossCents: 0, profitFactor: null, firstEntryEpoch: 2, elapsedSeconds: 3 });
+    });
+    it('leaves journal optional and distinguishes no trades from all wins', () => {
+        expect(backtest(history(9, 8), config, strictOver2).journal).toEqual([]);
+        expect(backtest(history(9, 8), config, () => null)).toMatchObject({ elapsedSeconds: null, firstEntryEpoch: null, profitFactor: null, averageProfitCents: null, longestWinStreak: 0 });
     });
 });

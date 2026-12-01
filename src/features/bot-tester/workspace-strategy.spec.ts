@@ -292,3 +292,11 @@ describe('additional digit contract families', () => {
         expect(result).toMatchObject({ completed: 20, wins: 20, stopReason: 'strategy_stop', profitCents: 60 });
     });
 });
+
+describe('fixed multi-tick bot duration', () => {
+    it('reads the literal duration from the actual bot', () => {
+        const source = xml().replace('name="DURATION"><shadow type="math_number_positive"><field name="NUM">1</field>', 'name="DURATION"><shadow type="math_number_positive"><field name="NUM">5</field>');
+        expect(compile(source).durationTicks).toBe(5);
+        expect(() => compile(source.replace('name="DURATION"><shadow type="math_number_positive"><field name="NUM">5</field>', 'name="DURATION"><shadow type="math_number_positive"><field name="NUM">11</field>'))).toThrow('1 to 10');
+    });
+});

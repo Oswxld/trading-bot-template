@@ -2,11 +2,14 @@ import type { PublicMarketDataClient, PublicMarketResponse } from '../digit-anal
 import { normalizeLiveTick } from '../digit-analyzer/utils/normalize-tick';
 import type { HistoricalTick } from './backtest';
 
-const SYMBOL = '1HZ100V';
+import type { TesterSymbol } from './workspace-strategy';
+
+export const tickInterval = (symbol: TesterSymbol) => symbol === 'R_100' ? 2 : 1;
+export const marketName = (symbol: TesterSymbol) => symbol === 'R_100' ? 'Volatility 100' : 'Volatility 100 (1s)';
 const PAGE_SIZE = 5000;
 const MAX_TICKS = 1_000_000;
 
-export function decodeHistory(response: PublicMarketResponse, limit: number, start?: number, end?: number): HistoricalTick[] {
+export function decodeHistory(response: PublicMarketResponse, limit: number, start?: number, end?: number, symbol: TesterSymbol = '1HZ100V'): HistoricalTick[] {
     if (response.msg_type !== 'history' || response.subscription) throw new Error('Expected an unsubscribed history response');
     const history = response.history as { prices?: unknown[]; times?: unknown[] } | undefined;
     if (!history || !Array.isArray(history.prices) || !Array.isArray(history.times) ||
@@ -18,12 +21,12 @@ export function decodeHistory(response: PublicMarketResponse, limit: number, sta
     for (let i = 0; i < history.times.length; i++) {
         const normalized = normalizeLiveTick({
             msg_type: 'tick',
-            tick: { symbol: SYMBOL, epoch: history.times[i], quote: history.prices[i], pip_size: response.pip_size },
-        }, SYMBOL, i + 1);
+            tick: { symbol, epoch: history.times[i], quote: history.prices[i], pip_size: response.pip_size },
+        }, symbol, i + 1);
         if (!normalized || (start !== undefined && normalized.epoch < start) ||
             (end !== undefined && normalized.epoch > end) ||
-            (i > 0 && normalized.epoch !== ticks[i - 1].epoch + 1)) {
-            throw new Error('Invalid, overlapping or missing one-second ticks; cannot safely replay this history');
+            (i > 0 && normalized.epoch !== ticks[i - 1].epoch + tickInterval(symbol))) {
+            throw new Error('Invalid, overlapping or missing ticks; cannot safely replay this history');
         }
         ticks.push({ epoch: normalized.epoch, digit: normalized.digit });
     }
@@ -38,7 +41,8 @@ export async function collectHistory(
     count: number,
     onProgress: (loaded: number) => void = () => undefined,
     cancelled: () => boolean = () => false,
-    pause: () => Promise<void> = () => new Promise(resolve => setTimeout(resolve, 250))
+    pause: () => Promise<void> = () => new Promise(resolve => setTimeout(resolve, 250)),
+    symbol: TesterSymbol = '1HZ100V'
 ): Promise<HistoricalTick[]> {
     if (!Number.isInteger(count) || count < 2 || count > MAX_TICKS) throw new Error('History count must be 2 to 1 million');
     const pages: HistoricalTick[][] = [];
@@ -47,19 +51,19 @@ export async function collectHistory(
     while (loaded < count) {
         if (cancelled()) throw new Error('History download cancelled');
         const size = Math.min(PAGE_SIZE, count - loaded);
-        const start = end === undefined ? undefined : Math.max(1, end - size + 1);
+        const start = end === undefined ? undefined : Math.max(1, end - (size - 1) * tickInterval(symbol));
         const request = end === undefined
-            ? { ticks_history: SYMBOL, count: size, end: 'latest' as const, style: 'ticks' as const }
-            : { ticks_history: SYMBOL, count: size, end: String(end), start: start!, style: 'ticks' as const };
+            ? { ticks_history: symbol, count: size, end: 'latest' as const, style: 'ticks' as const }
+            : { ticks_history: symbol, count: size, end: String(end), start: start!, style: 'ticks' as const };
         const response = await client.request(request);
         if (cancelled()) throw new Error('History download cancelled');
-        const page = decodeHistory(response, size, start, end);
+        const page = decodeHistory(response, size, start, end, symbol);
         if (!page.length || (end !== undefined && page[page.length - 1].epoch !== end)) {
             throw new Error('History incomplete at ' + (end ?? 'latest') + '; no missing data will be fabricated');
         }
         pages.push(page);
         loaded += page.length;
-        end = page[0].epoch - 1;
+        end = page[0].epoch - tickInterval(symbol);
         onProgress(loaded);
         if (loaded < count) {
             if (end < 1) throw new Error('Historical boundary reached before requested count');

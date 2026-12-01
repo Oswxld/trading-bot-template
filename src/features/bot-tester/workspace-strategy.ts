@@ -1,8 +1,9 @@
-import type { DigitContract, HistoricalStrategy, StrategyContext } from './backtest';
+import type { DigitContract, HistoricalOrder, HistoricalStrategy, StrategyContext } from './backtest';
 
 export type WorkspaceStrategy = Readonly<{
     symbol: '1HZ100V';
-    stakeCents: number;
+    stakeCents: number | null;
+    dynamicStake: boolean;
     contract: DigitContract;
     contracts: readonly DigitContract[];
     dynamicPrediction: boolean;
@@ -85,9 +86,6 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
     if (field(options, 'DURATIONTYPE_LIST') !== 't' || number(options, 'DURATION') !== 1 || field(options, 'CURRENCY_LIST') !== 'USD') {
         fail('only one-tick USD stake contracts are supported');
     }
-    const stake = number(options, 'AMOUNT');
-    const stakeCents = Math.round(stake * 100);
-    if (!Number.isSafeInteger(stakeCents) || stakeCents < 1 || Math.abs(stake * 100 - stakeCents) > 1e-7) fail('stake must be positive USD cents');
     type Phase = 'initial' | 'before' | 'after' | 'options';
     type Num = (context: StrategyContext) => number;
     type Bool = (context: StrategyContext) => boolean;
@@ -216,13 +214,23 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
             default: return fail('boolean expression ' + type(node));
         }
     };
+    const stakeExpression = value(options, 'AMOUNT');
+    const dynamicStake = !['math_number', 'math_number_positive'].includes(type(stakeExpression));
+    const toStakeCents = (amount: number): number => {
+        // Match the existing Blockly USD stake rounding to two decimal places.
+        const rounded = Math.round(Number(amount.toFixed(2)) * 100);
+        if (!Number.isSafeInteger(rounded) || rounded < 1) return fail('stake must round to positive USD cents');
+        return rounded;
+    };
+    const stakeCents = dynamicStake ? null : toStakeCents(number(options, 'AMOUNT'));
+    const evaluateStake = numeric(stakeExpression, 0, 'options');
     const prediction = value(options, 'PREDICTION');
     const dynamicPrediction = !['math_number', 'math_number_positive'].includes(type(prediction));
     const literalBarrier = dynamicPrediction ? null : number(options, 'PREDICTION');
     if (literalBarrier !== null && (!Number.isInteger(literalBarrier) || literalBarrier < 0 || literalBarrier > 9)) fail('invalid digit prediction');
     const evaluatePrediction = numeric(prediction, 0, 'options');
     const contracts = new Map<string, DigitContract>();
-    const purchaseDecision = (node: Element): Decision<DigitContract> => {
+    const purchaseDecision = (node: Element): Decision<HistoricalOrder> => {
         const purchaseType = field(node, 'PURCHASE_LIST');
         if (!['DIGITOVER', 'DIGITUNDER'].includes(purchaseType)) fail('unsupported purchase contract');
         const selected = field(contractType, 'TYPE_LIST');
@@ -237,7 +245,9 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
         return ctx => {
             const barrier = ctx.cycleValues.get('prediction');
             if (barrier === undefined || !allowed(barrier)) return fail('invalid prediction for ' + side + ' contract: ' + barrier);
-            return { type: side, barrier };
+            const proposedStake = ctx.cycleValues.get('stake');
+            if (proposedStake === undefined) return fail('missing cycle stake');
+            return { type: side, barrier, ...(dynamicStake ? { stakeCents: proposedStake } : {}) };
         };
     };
     const decision = <T>(node: Element | undefined, phase: Phase, terminal: string,
@@ -285,6 +295,7 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
         // Trade options are evaluated once at the start of a cycle, before purchase conditions.
         // A skipped tick does not refresh the prediction until a new trade cycle begins.
         if (context.cycleValues.get('completed') !== context.completed) {
+            context.cycleValues.set('stake', toStakeCents(evaluateStake(context)));
             const predictionValue = evaluatePrediction(context);
             if (!Number.isInteger(predictionValue) || predictionValue < 0 || predictionValue > 9) fail('digit prediction must be an integer from 0 to 9');
             context.cycleValues.set('prediction', predictionValue);
@@ -312,7 +323,7 @@ export function compileWorkspace(root: Element): WorkspaceStrategy {
     }
     const supportedContracts = Array.from(contracts.values());
     return {
-        symbol: '1HZ100V', stakeCents, contract: supportedContracts[0], contracts: supportedContracts, dynamicPrediction,
+        symbol: '1HZ100V', stakeCents, dynamicStake, contract: supportedContracts[0], contracts: supportedContracts, dynamicPrediction,
         initialize: context => { initialization(context); },
         strategy, continueAfterSettlement: context => again(context) === true,
     };

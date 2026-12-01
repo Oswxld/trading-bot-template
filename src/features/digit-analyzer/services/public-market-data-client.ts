@@ -12,7 +12,7 @@ const READY_STATE_OPEN = 1;
 
 export type PublicDigitProposalRequest = {
     proposal: 1; amount: number; basis: 'stake'; currency: 'USD' | 'AUD';
-    contract_type: 'DIGITOVER' | 'DIGITUNDER'; barrier: string;
+    contract_type: 'DIGITOVER' | 'DIGITUNDER' | 'DIGITMATCH' | 'DIGITDIFF' | 'DIGITEVEN' | 'DIGITODD'; barrier?: string;
     underlying_symbol: 'R_100' | '1HZ100V'; duration: 1; duration_unit: 't';
 };
 
@@ -83,9 +83,13 @@ const isAllowedRequest = (request: unknown): request is PublicMarketRequest => {
             (values.currency === 'USD' || values.currency === 'AUD') &&
             (values.underlying_symbol === 'R_100' || values.underlying_symbol === '1HZ100V') &&
             values.duration === 1 && values.duration_unit === 't' &&
-            typeof values.barrier === 'string' && (
-                (values.contract_type === 'DIGITOVER' && /^[0-8]$/.test(values.barrier)) ||
-                (values.contract_type === 'DIGITUNDER' && /^[1-9]$/.test(values.barrier))
+            (
+                ((values.contract_type === 'DIGITEVEN' || values.contract_type === 'DIGITODD') && !('barrier' in values)) ||
+                (typeof values.barrier === 'string' && (
+                    (values.contract_type === 'DIGITOVER' && /^[0-8]$/.test(values.barrier)) ||
+                    (values.contract_type === 'DIGITUNDER' && /^[1-9]$/.test(values.barrier)) ||
+                    ((values.contract_type === 'DIGITMATCH' || values.contract_type === 'DIGITDIFF') && /^[0-9]$/.test(values.barrier))
+                ))
             );
     }
     if ('forget' in values) {

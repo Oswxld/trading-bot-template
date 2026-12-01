@@ -1,6 +1,31 @@
 /** Historical research only. No account, network or order execution dependencies. */
 export type HistoricalTick = Readonly<{ epoch: number; digit: number }>;
-export type DigitContract = Readonly<{ type: 'over' | 'under'; barrier: number }>;
+export type DigitContract = Readonly<{ type: 'over' | 'under' | 'match' | 'differs' | 'even' | 'odd'; barrier: number }>;
+/** Parity contracts use a canonical internal barrier of zero; it is never sent to Deriv. */
+export const isParityContract = (contract: DigitContract) => contract.type === 'even' || contract.type === 'odd';
+export const validDigitContract = (contract: DigitContract): boolean => {
+    const { type, barrier } = contract;
+    return ['over', 'under', 'match', 'differs', 'even', 'odd'].includes(type) &&
+        Number.isInteger(barrier) && barrier >= 0 && barrier <= 9 &&
+        !(type === 'over' && barrier === 9) && !(type === 'under' && barrier === 0) &&
+        (!isParityContract(contract) || barrier === 0);
+};
+export const digitContractLabel = (contract: DigitContract): string =>
+    'Digit ' + contract.type + (isParityContract(contract) ? '' : ' ' + contract.barrier);
+export const digitContractKeyLabel = (key: string): string => {
+    const [type, barrier] = key.split(':');
+    return type === 'even' || type === 'odd' ? type : type + ' ' + barrier;
+};
+export function digitContractWins(contract: DigitContract, digit: number): boolean {
+    switch (contract.type) {
+        case 'over': return digit > contract.barrier;
+        case 'under': return digit < contract.barrier;
+        case 'match': return digit === contract.barrier;
+        case 'differs': return digit !== contract.barrier;
+        case 'even': return digit % 2 === 0;
+        case 'odd': return digit % 2 === 1;
+    }
+}
 export type StrategyContext = Readonly<{
     previousTick: HistoricalTick;
     lastWon: boolean | null;
@@ -151,9 +176,7 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
         const decisionTick = ticks[i - 1];
         const contract = strategy({ previousTick: { ...decisionTick }, lastWon, completed, balanceCents: balance, profitCents: balance - startingBalanceCents, variables, cycleValues });
         if (contract === null) continue;
-        if (!['over', 'under'].includes(contract.type) || !Number.isInteger(contract.barrier) ||
-            contract.barrier < 0 || contract.barrier > 9 ||
-            (contract.type === 'over' && contract.barrier === 9) || (contract.type === 'under' && contract.barrier === 0)) throw new Error('Unsupported digit contract');
+        if (!validDigitContract(contract)) throw new Error('Unsupported digit contract');
         const actualStake = contract.stakeCents ?? stakeCents;
         if (!positiveInteger(actualStake)) throw new Error('Invalid proposed stake');
         if (!config.dynamicStake && actualStake !== stakeCents) throw new Error('Unexpected variable stake');
@@ -167,7 +190,7 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
         const purchaseTick = ticks[i - 1 + purchaseDelayTicks];
         i += purchaseDelayTicks;
         const digit = ticks[i].digit;
-        lastWon = contract.type === 'over' ? digit > contract.barrier : digit < contract.barrier;
+        lastWon = digitContractWins(contract, digit);
         const tradeProfit = lastWon ? payout - actualStake : -actualStake;
         balance += tradeProfit;
         if (!Number.isSafeInteger(balance)) throw new Error('Balance exceeded safe integer precision');

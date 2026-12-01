@@ -169,6 +169,9 @@ export function compileWorkspace(root: Element, accountCurrency?: string): Works
         if (!id || !declared.has(id) || declared.get(id) !== name) return fail('undeclared or mismatched variable ' + name);
         return id;
     };
+    // MACD array statements may be consumed only via GET LAST. Store the last
+    // value rather than materializing an unbounded historical array each tick.
+    const macdArrayVariables = new Set(Array.from(root.getElementsByTagName('*')).filter(node => node.localName === 'block' && type(node) === 'macda_statement').map(node => variableId(node, true, 'VARIABLE')));
     const indicatorSpecs: IndicatorSpec[] = [];
     const candleInput = (node: Element) => {
         const raw = field(node, 'CANDLEINTERVAL_LIST');
@@ -225,6 +228,7 @@ export function compileWorkspace(root: Element, accountCurrency?: string): Works
             }
             case 'variables_get': {
                 const id = variableId(node);
+                if (macdArrayVariables.has(id)) return fail('MACD array variable must be read using GET LAST');
                 return ctx => {
                     const n = ctx.variables.get(id);
                     if (n === undefined) return fail('variable is read before assignment: ' + declared.get(id));
@@ -248,8 +252,14 @@ export function compileWorkspace(root: Element, accountCurrency?: string): Works
                 return scalarIndicator(node, type(node) as 'sma' | 'ema' | 'rsi' | 'bb', phase);
             case 'lists_getIndex': {
                 if (field(node, 'MODE') !== 'GET' || field(node, 'WHERE') !== 'LAST') return fail('only read-only last MACD array value is supported');
-                const array = take(value(node, 'VALUE'), 'macda');
-                return scalarIndicator(array, 'macd', phase);
+                const input = value(node, 'VALUE');
+                if (type(input) === 'variables_get') {
+                    take(input, 'variables_get');
+                    const id = variableId(input);
+                    if (!macdArrayVariables.has(id) || phase !== 'before') return fail('only before-purchase last MACD array values are supported');
+                    return ctx => ctx.variables.get(id) ?? fail('MACD array read before assignment');
+                }
+                return scalarIndicator(take(input, 'macda'), 'macd', phase);
             }
             case 'math_arithmetic': {
                 const a = numeric(value(node, 'A'), depth + 1, phase);
@@ -354,15 +364,16 @@ export function compileWorkspace(root: Element, accountCurrency?: string): Works
             if (next(node)) fail('instructions after terminal action');
             return terminalDecision(node);
         }
-        if (['sma_statement','ema_statement','rsi_statement','bb_statement'].includes(type(node))) {
+        if (['sma_statement','ema_statement','rsi_statement','bb_statement','macda_statement'].includes(type(node))) {
             const id = variableId(node, true, 'VARIABLE');
             const parts = new Map<string, Element>();
             for (let child = statement(node, 'STATEMENT'); child; child = next(child)) {
                 if (parts.has(type(child)) || parts.size >= 8) return fail('invalid indicator parts');
                 parts.set(type(child), take(child, type(child)));
             }
-            const kind = type(node).replace('_statement', '') as 'sma' | 'ema' | 'rsi' | 'bb';
-            const required = kind === 'bb' ? ['input_list','period','std_dev_multiplier_up','std_dev_multiplier_down'] : ['input_list','period'];
+            const kind = type(node) === 'macda_statement' ? 'macd' : type(node).replace('_statement', '') as 'sma' | 'ema' | 'rsi' | 'bb';
+            if (kind !== 'macd' && macdArrayVariables.has(id)) return fail('MACD array variable cannot hold scalar indicator');
+            const required = kind === 'bb' ? ['input_list','period','std_dev_multiplier_up','std_dev_multiplier_down'] : kind === 'macd' ? ['input_list','fast_ema_period','slow_ema_period','signal_ema_period'] : ['input_list','period'];
             if (parts.size !== required.length || !required.every(part => parts.has(part))) return fail('unsupported indicator statement parts');
             const evaluate = scalarIndicator(node, kind, phase, parts);
             const following = decision(next(node), phase, terminal, terminalDecision, depth + 1);
@@ -370,6 +381,7 @@ export function compileWorkspace(root: Element, accountCurrency?: string): Works
         }
         if (type(node) === 'variables_set' || type(node) === 'math_change') {
             const id = variableId(node, type(node) === 'variables_set');
+            if (macdArrayVariables.has(id)) return fail('MACD array variable cannot be assigned a scalar');
             const change = type(node) === 'math_change';
             const evaluate = numeric(value(node, change ? 'DELTA' : 'VALUE'), depth + 1, phase);
             const following = decision(next(node), phase, terminal, terminalDecision, depth + 1);

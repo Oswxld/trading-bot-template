@@ -6,6 +6,8 @@ import { collectHistory, marketName, tickInterval } from './collect-history';
 import { fetchCurrentQuotes } from './current-quotes';
 import { saveDownloadedHistory, loadSavedHistory, clearSavedHistory } from './history-cache';
 import TradeJournal from './trade-journal';
+import { compareStrategies, validateComparisonBot, MAX_COMPARISON_BOTS } from './strategy-comparison';
+import type { ComparisonBot, StrategyComparisonRow } from './strategy-comparison';
 import { compareTradingCosts } from './cost-comparison';
 import type { CostComparison } from './cost-comparison';
 import MultiSessionReport from './multi-session-report';
@@ -42,6 +44,8 @@ export default function BotTester() {
     const [open, setOpen] = useState(false);
     const [workspaceBot, setWorkspaceBot] = useState<WorkspaceStrategy | null>(null);
     const [workspaceXml, setWorkspaceXml] = useState<string | null>(null);
+    const [comparisonBots, setComparisonBots] = useState<ComparisonBot[]>([]);
+    const [strategyComparison, setStrategyComparison] = useState<StrategyComparisonRow[] | null>(null);
     const [mode, setMode] = useState<'workspace' | 'baseline'>('workspace');
     const [baselineCurrency, setBaselineCurrency] = useState<TesterCurrency>('USD');
     const currency = mode === 'workspace' ? workspaceBot?.currency ?? 'USD' : baselineCurrency;
@@ -66,9 +70,10 @@ export default function BotTester() {
     const [compareCosts, setCompareCosts] = useState(false);
     const [costComparison, setCostComparison] = useState<CostComparison | null>(null);
     const [quotes, setQuotes] = useState<Record<string, ReturnType<typeof scenarioQuote>> | null>(null);
-    const activeContracts: readonly DigitContract[] = mode === 'workspace' && workspaceBot ? workspaceBot.contracts : [{ type: 'over', barrier: 2 }];
+    const primaryContracts: readonly DigitContract[] = mode === 'workspace' && workspaceBot ? workspaceBot.contracts : [{ type: 'over', barrier: 2 }];
+    const activeContracts = Array.from(new Map([...primaryContracts, ...comparisonBots.flatMap(item => item.bot.contracts)].map(contract => [contract.type + ':' + contract.barrier, contract])).values());
     const dynamicStake = mode === 'workspace' && !!workspaceBot?.dynamicStake;
-    const dynamicPrediction = mode === 'workspace' && !!workspaceBot?.dynamicPrediction;
+    const dynamicPrediction = !comparisonBots.length && mode === 'workspace' && !!workspaceBot?.dynamicPrediction;
     const contractKey = (contract: DigitContract) => contract.type + ':' + contract.barrier;
     const [maxLoss, setMaxLoss] = useState('5');
     const [maxTrades, setMaxTrades] = useState('1000');
@@ -78,7 +83,7 @@ export default function BotTester() {
     const [runMode, setRunMode] = useState<'single' | 'multi'>('single');
     const [windowTicks, setWindowTicks] = useState('1000');
     const [multiResult, setMultiResult] = useState<MultiSessionResult | null>(null);
-    const [snapshot, setSnapshot] = useState<{ settings: Record<string, string>; workspaceXml: string | null } | null>(null);
+    const [snapshot, setSnapshot] = useState<{ settings: Record<string, string>; workspaceXml: string | null; comparisonBots?: { name: string; xml: string }[] } | null>(null);
     const [busy, setBusy] = useState(false);
     const [historyCount, setHistoryCount] = useState(10000);
     const [loadedCount, setLoadedCount] = useState(0);
@@ -88,7 +93,7 @@ export default function BotTester() {
     const dialog = useRef<HTMLDialogElement>(null);
     const client = useRef<PublicMarketDataClient | null>(null);
     const generation = useRef(0);
-    const invalidate = () => { setCostComparison(null); setMultiResult(null); setResult(null); setQuotes(null); setSnapshot(null); setError(''); };
+    const invalidate = () => { setStrategyComparison(null); setCostComparison(null); setMultiResult(null); setResult(null); setQuotes(null); setSnapshot(null); setError(''); };
 
     useEffect(() => {
         if (open && dialog.current && !dialog.current.open) dialog.current.showModal();
@@ -198,7 +203,7 @@ export default function BotTester() {
         setTimeout(() => URL.revokeObjectURL(url), 1000);
     };
     const captureWorkspace = () => {
-        invalidate(); setWorkspaceError(''); setWorkspaceBot(null); setWorkspaceXml(null); setPayoutInputs({}); setQuoteTime(null);
+        invalidate(); setComparisonBots([]); setWorkspaceError(''); setWorkspaceBot(null); setWorkspaceXml(null); setPayoutInputs({}); setQuoteTime(null);
         try {
             const blockly = window.Blockly;
             if (!blockly?.derivWorkspace) throw new Error('Load a bot into Bot Builder first');
@@ -213,6 +218,33 @@ export default function BotTester() {
     };
     const openTester = () => { setMode('workspace'); captureWorkspace(); setOpen(true); };
     const referenceStake = mode === 'workspace' && workspaceBot ? (workspaceBot.stakeCents ?? 100) : cents(stake);
+    const importComparisonBot = async (file: File) => {
+        const ticket = ++generation.current;
+        setBusy(true); setError('');
+        try {
+            if (comparisonBots.length >= MAX_COMPARISON_BOTS) throw new Error('Maximum four additional bots');
+            if (file.size > 1000000) throw new Error('Bot XML exceeds 1 MB');
+            const xml = await file.text();
+            if (ticket !== generation.current) return;
+            if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Error('XML document types and entities are not supported');
+            const doc = new DOMParser().parseFromString(xml, 'application/xml');
+            if (doc.getElementsByTagName('parsererror').length) throw new Error('Invalid bot XML');
+            const bot = compileWorkspace(doc.documentElement, currency);
+            validateComparisonBot(bot, symbol, currency, referenceStake, dynamicStake);
+            if (comparisonBots.some(item => item.xml === xml) || workspaceXml === xml) throw new Error('This bot is already selected');
+            invalidate();
+            setComparisonBots(previous => [...previous, { name: file.name, xml, bot }]);
+            setPayoutInputs({}); setQuoteTime(null);
+        } catch (reason) {
+            if (ticket === generation.current) setError(reason instanceof Error ? reason.message : 'Bot import failed');
+        } finally {
+            if (ticket === generation.current) setBusy(false);
+        }
+    };
+    const removeComparisonBot = (index: number) => {
+        invalidate(); setComparisonBots(previous => previous.filter((_, i) => i !== index));
+        setPayoutInputs({}); setQuoteTime(null);
+    };
     const loadQuotes = async () => {
         const ticket = ++generation.current;
         invalidate(); setBusy(true); setQuoteLoading(true); setQuoteTime(null); setPayoutInputs({});
@@ -230,6 +262,7 @@ export default function BotTester() {
             setQuoteTime(new Date().toISOString());
             // Public quotes may already reflect provider pricing. Do not automatically deduct another fee.
             setMarkup('0');
+            setCompareCosts(false);
         } catch (reason) {
             if (ticket === generation.current) setError(reason instanceof Error ? reason.message : 'Current quotes unavailable');
         } finally {
@@ -245,6 +278,10 @@ export default function BotTester() {
         if (mode === 'workspace' && !workspaceBot) return workspaceError || 'Load a supported bot and reload the workspace.';
         if (!matchingData || ticks.length < 2) return 'Download ' + marketName(symbol) + ' historical ticks first.';
         if (!Number.isSafeInteger(referenceStake) || referenceStake < 1) return 'Enter a positive stake in ' + currency + '.';
+        for (const item of comparisonBots) {
+            try { validateComparisonBot(item.bot, symbol, currency, referenceStake, dynamicStake); }
+            catch (reason) { return item.name + ': ' + (reason instanceof Error ? reason.message : 'Incompatible comparison bot'); }
+        }
         if (runMode === 'multi') {
             const size = Number(windowTicks), count = Math.floor(ticks.length / size);
             if (!Number.isSafeInteger(size) || size < 2 || count < 2 || count > 10000) return 'Choose a window size producing 2 to 10,000 complete sessions.';
@@ -314,7 +351,8 @@ export default function BotTester() {
             const report = runMode === 'single' ? backtest(ticks, config, strategy) : null;
             const batch = runMode === 'multi' ? backtestSessions(ticks, config, strategy, Number(windowTicks)) : null;
             const comparison = compareCosts ? compareTradingCosts(ticks, config, strategy, grossInputs, markupBps, (report ?? batch)!, runMode === 'multi' ? Number(windowTicks) : undefined) : null;
-            setSnapshot({ workspaceXml: mode === 'workspace' ? workspaceXml : null, settings: {
+            const strategyRows = comparisonBots.length ? compareStrategies(ticks, config, (report ?? batch)!, mode === 'workspace' ? 'Current workspace' : 'Baseline Over 2', comparisonBots, symbol, currency, runMode === 'multi' ? Number(windowTicks) : undefined) : null;
+            setSnapshot({ workspaceXml: mode === 'workspace' ? workspaceXml : null, comparisonBots: comparisonBots.map(({ name, xml }) => ({ name, xml })), settings: {
                 'Test mode': runMode === 'multi' ? 'Disjoint fixed-window sessions' : 'Single session',
                 ...(batch ? { 'Ticks per session window': String(batch.windowTicks), 'Complete sessions': String(batch.sessions.length), 'Excluded tail ticks': String(batch.excludedTailTicks) } : {}),
                 'Strategy source': mode === 'workspace' ? 'Captured Bot Builder workspace' : 'Baseline: strict Over 2',
@@ -327,6 +365,7 @@ export default function BotTester() {
                 'Post-settlement cooldown (ticks)': settlementCooldown,
                 'Execution model': 'Frozen decision, delayed purchase, next observed tick settlement; sequential trades',
                 'Additional modeled markup': markup + '%',
+                'Compared strategies': strategyRows ? String(strategyRows.length) : 'Disabled',
                 'Cost comparison': comparison ? 'Reference quote versus ' + markup + '% additional modeled payout deduction' : 'Disabled',
                 'Pricing source': quoteTime ? 'Current Deriv quotes at ' + quoteTime : 'Manual scenario assumptions',
                 'Dataset': source, 'Ticks': ticks.length.toLocaleString(),
@@ -337,6 +376,7 @@ export default function BotTester() {
             setResult(report);
             setMultiResult(batch);
             setCostComparison(comparison);
+            setStrategyComparison(strategyRows);
             setQuotes(pricing);
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : 'Backtest failed');
@@ -373,7 +413,7 @@ export default function BotTester() {
                                 <h3><span className='bt-step'>1</span>Strategy</h3>
                                 <label className='bt-field'>Bot source <select value={mode} disabled={busy} onChange={e => {
                                     const selected = e.target.value === 'workspace' ? 'workspace' : 'baseline';
-                                    setMode(selected); invalidate(); setPayoutInputs({}); setQuoteTime(null);
+                                    setMode(selected); invalidate(); setComparisonBots([]); setPayoutInputs({}); setQuoteTime(null);
                                     if (selected === 'workspace') captureWorkspace(); else setStake('1');
                                 }}><option value='workspace'>Current Bot Builder workspace</option><option value='baseline'>Baseline: strict Over 2</option></select></label>
                                 {mode === 'workspace' && <>
@@ -411,13 +451,18 @@ export default function BotTester() {
                                     <label className='bt-field'>Post-settlement cooldown (ticks)<input type='number' min='0' max='100' step='1' value={settlementCooldown} disabled={busy} onChange={e => { setSettlementCooldown(e.target.value); invalidate(); }}/></label>
                                 </div>
                                 <p className='bt-muted'>Zero delays reproduce the original replay. One tick on this market is normally {tickInterval(symbol)} second(s). The original decision is frozen until modeled purchase, then settled one tick later. These are deterministic latency scenarios, not measured live execution times.</p>
-                                <label className='bt-field'>Account currency<select value={currency} disabled={busy || mode === 'workspace'} onChange={e => { setBaselineCurrency(e.target.value === 'AUD' ? 'AUD' : 'USD'); setPayoutInputs({}); setQuoteTime(null); invalidate(); }}><option value='USD'>USD — US dollar</option><option value='AUD'>AUD — Australian dollar</option></select></label>
+                                <label className='bt-field'>Account currency<select value={currency} disabled={busy || mode === 'workspace'} onChange={e => { setBaselineCurrency(e.target.value === 'AUD' ? 'AUD' : 'USD'); setComparisonBots([]); setPayoutInputs({}); setQuoteTime(null); invalidate(); }}><option value='USD'>USD — US dollar</option><option value='AUD'>AUD — Australian dollar</option></select></label>
                                 <p className='bt-muted'>{mode === 'workspace' ? 'Currency follows the current account used by the Bot Builder.' : 'Choose the denomination for the baseline.'} All monetary inputs and results use this currency; no conversion is applied.</p>
                                 <div className='bt-fields'>{fields.map(([label, value, setter]) => <label className='bt-field' key={label}>{label}
-                                    <input inputMode='decimal' disabled={busy || (mode === 'workspace' && (label.startsWith('Fixed stake') || label.startsWith('Reference stake for pricing')))} value={value} onChange={e => { setter(e.target.value); if (label.startsWith('Fixed stake') || label.startsWith('Reference stake for pricing')) { setPayoutInputs({}); setQuoteTime(null); } invalidate(); }} />
+                                    <input inputMode='decimal' disabled={busy || (mode === 'workspace' && (label.startsWith('Fixed stake') || label.startsWith('Reference stake for pricing')))} value={value} onChange={e => { setter(e.target.value); if (label.startsWith('Fixed stake') || label.startsWith('Reference stake for pricing')) { setComparisonBots([]); setPayoutInputs({}); setQuoteTime(null); } invalidate(); }} />
                                 </label>)}</div>
                                 <label className='bt-actions'><input type='checkbox' checked={compareCosts} disabled={busy} onChange={e => { setCompareCosts(e.target.checked); invalidate(); }}/> Compare customer returns against 0% additional markup</label>
                                 <p className='bt-muted'>Optional: rerun with the same history and risk settings using the reference payouts without an extra modeled deduction. Reference quotes may already include trading costs.</p>
+                                <h4>Strategy comparison (optional)</h4>
+                                <p className='bt-muted'>Compare the primary bot with up to four additional XML bots using the same history, currency, stake mode, pricing and external risk settings. Each bot retains its own internal rules.</p>
+                                <label className='bt-file'>Add comparison bot XML<input aria-label='Add comparison bot XML' type='file' accept='.xml,text/xml,application/xml' disabled={busy || comparisonBots.length >= MAX_COMPARISON_BOTS || (mode === 'workspace' && !workspaceBot)} onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void importComparisonBot(file); }}/></label>
+                                {comparisonBots.map((item, index) => <div key={index} className='bt-card-header'><span>{item.name}</span><button type='button' disabled={busy} onClick={() => removeComparisonBot(index)}>Remove</button></div>)}
+                                {comparisonBots.length > 0 && <p className='bt-muted'>Fetch payouts again for all required contracts. Full trade journal remains available for the primary bot only.</p>}
                                 <h4>Payout references · required</h4>
                                 <button type='button' disabled={busy || (mode === 'workspace' && !workspaceBot) || !Number.isSafeInteger(referenceStake) || referenceStake < 1} onClick={() => void loadQuotes()}>{quoteLoading ? 'Retrieving prices…' : 'Fetch current Deriv payouts'}</button>
                                 {quoteLoading && <button type='button' onClick={cancel}>Cancel quote request</button>}
@@ -474,6 +519,7 @@ export default function BotTester() {
                                 </tbody></table></div><p className='bt-muted'>*Scenario-based break-even rate{dynamicStake ? ' at the 1 ' + currency + ' reference stake' : ''}.</p></section>}
                                 <TradeJournal rows={result.journal} currency={currency}/>
                             </> : multiResult ? null : <section className='bt-card bt-empty'><h3>Equity curve</h3><p className='bt-muted'>{setupIssue || 'Configuration ready. Run a test to see the virtual account balance over time.'}</p>{(!matchingData || ticks.length < 2) && <button type='button' disabled={busy} onClick={() => void loadHistory()}>Download Deriv history</button>}</section>}
+                            {strategyComparison && <StrategyComparisonReport rows={strategyComparison} currency={currency}/>}
                             {costComparison && <CostComparisonReport comparison={costComparison} currency={currency}/>}
                             {snapshot && <section className='bt-card'><div className='bt-card-header'><h3>Test configuration snapshot</h3><button type='button' onClick={exportSnapshot}>Export configuration</button></div><dl className='bt-detail'>{Object.entries(snapshot.settings).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl><p className='bt-muted'>Captured at run time; the export includes the captured bot XML when applicable. Prices are reference estimates.</p></section>}
                             {matchingData && ticks.length > 1 && <section className='bt-card'><div className='bt-card-header'><h3>Digit distribution</h3><span className='bt-badge'>Over 2 frequency: {(100 * distribution.slice(3).reduce((a,b) => a+b,0) / ticks.length).toFixed(2)}%</span></div>
@@ -540,5 +586,26 @@ function CostComparisonReport({ comparison, currency }: { comparison: CostCompar
         <div className='bt-table'><table><thead><tr><th>Metric</th><th>Reference (0% extra)</th><th>{additionalBasisPoints / 100}% additional modeled markup</th></tr></thead>
             <tbody>{rows.map(([label, base, selected]) => <tr key={label}><td>{label}</td><td>{base}</td><td>{selected}</td></tr>)}</tbody></table></div>
         <p className='bt-muted'>Difference in average session P/L (configured minus reference): {money(configured.averageSessionProfitCents - baseline.averageSessionProfitCents)}. Each scenario replays the same chronological windows, with fresh balances and identical strategy, timing and risk limits. Profit-sensitive decisions and stops can diverge, so this difference is not an isolated fee total. Neither scenario is historical contract pricing or verified commission revenue.</p>
+    </section>;
+}
+
+function StrategyComparisonReport({ rows, currency }: { rows: StrategyComparisonRow[]; currency: TesterCurrency }) {
+    const money = (cents: number) => formatMoney(cents, currency);
+    const pct = (value: number | null) => value === null ? '—' : (value * 100).toFixed(2) + '%';
+    const exportRows = () => {
+        const columns = ['strategy', 'currency', 'sessions', 'trades', 'wins', 'losses', 'net_pl', 'average_session_pl', 'average_trade_pl', 'win_rate_pct', 'profitable_sessions', 'worst_drawdown_pct', 'loss_limit_stops', 'insufficient_balance_stops'];
+        // Spreadsheet-safe strategy names, including user-supplied file names.
+        const safeName = (name: string) => '"' + ("'" + name).replace(/"/g, '""') + '"';
+        const lines = rows.map(row => [safeName(row.name), currency, row.sessions, row.trades, row.wins, row.losses, (row.profitCents / 100).toFixed(2), (row.averageSessionProfitCents / 100).toFixed(4), row.averageTradeProfitCents === null ? '' : (row.averageTradeProfitCents / 100).toFixed(4), row.winRate === null ? '' : (row.winRate * 100).toFixed(4), row.profitableSessions, (row.worstDrawdownRatio * 100).toFixed(4), row.lossLimitStops, row.insufficientBalanceStops].join(','));
+        const url = URL.createObjectURL(new Blob([columns.join(',') + '\n' + lines.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' }));
+        const anchor = document.createElement('a');
+        anchor.href = url; anchor.download = 'bot-tester-strategy-comparison.csv'; anchor.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    return <section className='bt-card'>
+        <div className='bt-card-header'><h3>Strategy comparison</h3><button type='button' onClick={exportRows}>Export comparison CSV</button></div>
+        <div className='bt-table'><table><thead><tr><th>Strategy</th><th>Sessions</th><th>Trades</th><th>Win rate</th><th>Net P/L</th><th>Average session P/L</th><th>P/L per trade</th><th>Profitable sessions</th><th>Worst drawdown</th><th>Loss-limit stops</th><th>Insufficient-balance stops</th></tr></thead>
+        <tbody>{rows.map((row, index) => <tr key={index}><td>{row.name}</td><td>{row.sessions}</td><td>{row.trades}</td><td>{pct(row.winRate)}</td><td className={row.profitCents < 0 ? 'bt-negative' : row.profitCents > 0 ? 'bt-positive' : undefined}>{money(row.profitCents)}</td><td>{money(row.averageSessionProfitCents)}</td><td>{row.averageTradeProfitCents === null ? '—' : (row.averageTradeProfitCents / 100).toFixed(4) + ' ' + currency}</td><td>{pct(row.profitableSessions / row.sessions)}</td><td>{pct(row.worstDrawdownRatio)}</td><td>{row.lossLimitStops}</td><td>{row.insufficientBalanceStops}</td></tr>)}</tbody></table></div>
+        <p className='bt-muted'>Each strategy is independently replayed on the same chronological data and external risk limits. Internal rules can produce different trade counts and stopping times. Variable-stake prices use the existing reference scaling assumption. These historical outcomes do not establish future profitability.</p>
     </section>;
 }

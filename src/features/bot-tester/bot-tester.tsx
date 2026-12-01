@@ -4,6 +4,7 @@ import './bot-tester.scss';
 import { PublicMarketDataClient } from '@/features/digit-analyzer/services/public-market-data-client';
 import { collectHistory, marketName, tickInterval } from './collect-history';
 import { fetchCurrentQuotes } from './current-quotes';
+import { saveDownloadedHistory, loadSavedHistory, clearSavedHistory } from './history-cache';
 import TradeJournal from './trade-journal';
 import MultiSessionReport from './multi-session-report';
 import { backtestSessions } from './multi-session';
@@ -75,6 +76,8 @@ export default function BotTester() {
     const [busy, setBusy] = useState(false);
     const [historyCount, setHistoryCount] = useState(10000);
     const [loadedCount, setLoadedCount] = useState(0);
+    const [cacheBusy, setCacheBusy] = useState(false);
+    const [cacheStatus, setCacheStatus] = useState('');
     const [error, setError] = useState('');
     const dialog = useRef<HTMLDialogElement>(null);
     const client = useRef<PublicMarketDataClient | null>(null);
@@ -90,11 +93,11 @@ export default function BotTester() {
         };
     }, [open]);
 
-    const cancel = () => { generation.current++; client.current?.dispose(); client.current = null; setBusy(false); setQuoteLoading(false); setLoadedCount(0); };
+    const cancel = () => { generation.current++; client.current?.dispose(); client.current = null; setBusy(false); setQuoteLoading(false); setCacheBusy(false); setLoadedCount(0); };
     const close = () => { cancel(); setOpen(false); };
     const loadHistory = async () => {
         const ticket = ++generation.current;
-        setBusy(true); invalidate(); setTicks([]); setSource(''); setDataSymbol(null);
+        setBusy(true); invalidate(); setCacheStatus(''); setTicks([]); setSource(''); setDataSymbol(null);
         setLoadedCount(0);
         const connection = new PublicMarketDataClient();
         client.current = connection;
@@ -114,6 +117,12 @@ export default function BotTester() {
             setTicks(history);
             setDataSymbol(symbol);
             setSource('Deriv public history: ' + marketName(symbol));
+            try {
+                await saveDownloadedHistory(symbol, history);
+                if (ticket === generation.current) setCacheStatus('Saved ' + history.length.toLocaleString() + ' ticks locally for reuse.');
+            } catch (reason) {
+                if (ticket === generation.current) setCacheStatus('Download usable, but local cache failed: ' + (reason instanceof Error ? reason.message : 'Storage unavailable'));
+            }
         } catch (reason) {
             if (ticket === generation.current) setError(reason instanceof Error ? reason.message : 'History unavailable');
         } finally {
@@ -123,9 +132,42 @@ export default function BotTester() {
             if (ticket === generation.current) { setBusy(false); setLoadedCount(0); }
         }
     };
+    const restoreHistory = async () => {
+        const ticket = ++generation.current;
+        setBusy(true); setCacheBusy(true); setCacheStatus('');
+        try {
+            const cached = await loadSavedHistory(symbol, historyCount);
+            if (ticket !== generation.current) return;
+            if (!cached) {
+                setCacheStatus('No saved dataset for ' + marketName(symbol) + ' with ' + historyCount.toLocaleString() + ' ticks. Download it first.');
+                return;
+            }
+            invalidate();
+            setTicks(cached.ticks); setDataSymbol(symbol);
+            setSource('Deriv public history (local cache): ' + marketName(symbol) + ' · saved ' + new Date(cached.savedAt).toISOString());
+            setCacheStatus('Restored ' + cached.ticks.length.toLocaleString() + ' saved ticks. These are not newly downloaded ticks.');
+        } catch (reason) {
+            if (ticket === generation.current) setCacheStatus(reason instanceof Error ? reason.message : 'Local history unavailable');
+        } finally {
+            if (ticket === generation.current) { setBusy(false); setCacheBusy(false); }
+        }
+    };
+    const clearHistoryCache = async () => {
+        if (!window.confirm('Delete all saved Bot Tester history on this browser? The currently loaded dataset stays in memory.')) return;
+        const ticket = ++generation.current;
+        setBusy(true); setCacheBusy(true); setCacheStatus('');
+        try {
+            await clearSavedHistory();
+            if (ticket === generation.current) setCacheStatus('All locally saved Bot Tester history cleared. Loaded ticks are unchanged.');
+        } catch (reason) {
+            if (ticket === generation.current) setCacheStatus(reason instanceof Error ? reason.message : 'Unable to clear cache');
+        } finally {
+            if (ticket === generation.current) { setBusy(false); setCacheBusy(false); }
+        }
+    };
     const importFile = async (file: File) => {
         const ticket = ++generation.current;
-        invalidate(); setTicks([]); setSource(''); setDataSymbol(null); setBusy(true);
+        invalidate(); setCacheStatus(''); setTicks([]); setSource(''); setDataSymbol(null); setBusy(true);
         try {
             if (file.size > 40_000_000) throw new Error('CSV exceeds 40 MB');
             const history = parseCsv(await file.text(), symbol);
@@ -193,7 +235,7 @@ export default function BotTester() {
     const missingContracts = activeContracts.filter(contract => !(payoutInputs[contractKey(contract)] ?? '').trim());
     const contractLabel = (contract: DigitContract) => 'Digit ' + (contract.type === 'over' ? 'Over' : 'Under') + ' ' + contract.barrier;
     const setupIssue = (() => {
-        if (busy) return quoteLoading ? 'Retrieving current Deriv payout quotes.' : 'Wait for the historical data to finish loading.';
+        if (busy) return quoteLoading ? 'Retrieving current Deriv payout quotes.' : cacheBusy ? 'Local history storage operation in progress.' : 'Wait for the historical data to finish loading.';
         if (mode === 'workspace' && !workspaceBot) return workspaceError || 'Load a supported bot and reload the workspace.';
         if (!matchingData || ticks.length < 2) return 'Download ' + marketName(symbol) + ' historical ticks first.';
         if (!Number.isSafeInteger(referenceStake) || referenceStake < 1) return 'Enter a positive stake in ' + currency + '.';
@@ -333,12 +375,16 @@ export default function BotTester() {
                                     {[1000, 10000, 100000, 1000000].map(count => <option key={count} value={count}>{count.toLocaleString()} ticks</option>)}
                                 </select></label>
                                 <button type='button' disabled={busy} onClick={() => void loadHistory()}>Download Deriv history</button>
+                                <div className='bt-actions'><button type='button' disabled={busy} onClick={() => void restoreHistory()}>Load saved history</button><button type='button' disabled={busy} onClick={() => void clearHistoryCache()}>Clear saved history</button></div>
+                                <p className='bt-muted'>Completed direct downloads are saved locally by market and tick count. Choose the same history size to restore it after refreshing. Download again for fresh data.</p>
+                                {cacheStatus && <p className='bt-muted' role='status'>{cacheStatus}</p>}
+                                {cacheBusy && <p className='bt-muted' role='status'>Working with local history storage…</p>}
                                 <div className='bt-actions'>
                                     <label className='bt-file'>Import CSV<input aria-label='Import historical tick CSV' type='file' accept='.csv,text/csv' disabled={busy} onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void importFile(file); }} /></label>
                                     <button type='button' disabled={busy || ticks.length < 2} onClick={exportCsv}>Export CSV</button>
                                 </div>
                                 <p className='bt-muted'>Download actual {marketName(symbol)} ticks directly from Deriv, or import a previously exported dataset. CSV format: epoch,digit.</p>
-                                {busy && !quoteLoading && <><progress className='bt-progress' value={loadedCount} max={historyCount}/><p role='status' className='bt-muted'>Loading data… {loadedCount.toLocaleString()} / {historyCount.toLocaleString()}</p><button type='button' onClick={cancel}>Cancel</button></>}
+                                {busy && !quoteLoading && !cacheBusy && <><progress className='bt-progress' value={loadedCount} max={historyCount}/><p role='status' className='bt-muted'>Loading data… {loadedCount.toLocaleString()} / {historyCount.toLocaleString()}</p><button type='button' onClick={cancel}>Cancel</button></>}
                             </section>
                             <section className='bt-card'>
                                 <h3><span className='bt-step'>3</span>Simulation settings</h3>
@@ -410,7 +456,7 @@ export default function BotTester() {
                                 </div>
                                 <p className='bt-muted'>{new Date(ticks[0].epoch * 1000).toISOString()} – {new Date(ticks[ticks.length-1].epoch * 1000).toISOString()}. Observed frequencies are not trade win rates or predictions.</p>
                             </section>}
-                            <p className='bt-muted'>Historical replay uses virtual funds and next-tick settlement. Financial results use {quoteTime ? 'current Deriv reference quotes' : 'manual scenario quotes'} and optional additional modeled markup, not historical contract pricing or actual paid commissions. Imported CSV provenance is not verified. Only directly downloaded Deriv history is identified as market data.</p>
+                            <p className='bt-muted'>Historical replay uses virtual funds and next-tick settlement. Financial results use {quoteTime ? 'current Deriv reference quotes' : 'manual scenario quotes'} and optional additional modeled markup, not historical contract pricing or actual paid commissions. Imported CSV provenance is not verified. Direct downloads and locally restored copies of those downloads are identified separately from imported CSV.</p>
                         </main>
                     </div>
                     <footer className='bt-footer'><div role='status' style={{minWidth:0}}><p className='bt-muted'>{ticks.length.toLocaleString()} ticks loaded · No live orders</p><p className={setupIssue || error ? 'bt-error' : 'bt-muted'}>{error || setupIssue || 'Ready to run historical test'}</p></div><button className='bt-primary' type='button' disabled={busy} onClick={run}>{runMode === 'multi' ? 'Run multi-session test' : 'Run historical test'}</button></footer>

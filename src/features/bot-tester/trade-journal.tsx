@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { digitContractKeyLabel } from './backtest';
 import type { JournalTrade } from './backtest';
 import type { TesterCurrency } from './workspace-strategy';
 
@@ -45,12 +46,12 @@ export default function TradeJournal({ rows, currency }: { rows: readonly Journa
                 <option value='all'>All outcomes</option><option value='win'>Wins</option><option value='loss'>Losses</option>
             </select></label>
             <label className='bt-field'>Contract<select value={contract} onChange={e => { setContract(e.target.value); setPage(0); }}>
-                <option value='all'>All contracts</option>{contracts.map(key => <option key={key} value={key}>{key.replace(':', ' ')}</option>)}
+                <option value='all'>All contracts</option>{contracts.map(key => <option key={key} value={key}>{digitContractKeyLabel(key)}</option>)}
             </select></label>
         </div>
         <div className='bt-table'><table><thead><tr><th>#</th><th>Decision UTC</th><th>Modeled purchase UTC</th><th>Settlement UTC</th><th>Digits (decision → purchase → exit)</th><th>Contract</th><th>Stake</th><th>Net quote</th><th>Received</th><th>Outcome</th><th>P/L</th><th>Balance</th></tr></thead>
             <tbody>{filtered.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE).map(row => <tr key={row.trade}>
-                <td>{row.trade}</td><td>{utc(row.entryEpoch)}</td><td>{utc(row.purchaseEpoch)}</td><td>{utc(row.settlementEpoch)}</td><td>{row.entryDigit} → {row.purchaseDigit} → {row.settlementDigit}</td><td>{row.contract.replace(':', ' ')}</td>
+                <td>{row.trade}</td><td>{utc(row.entryEpoch)}</td><td>{utc(row.purchaseEpoch)}</td><td>{utc(row.settlementEpoch)}</td><td>{row.entryDigit} → {row.purchaseDigit} → {row.settlementDigit}</td><td>{digitContractKeyLabel(row.contract)}</td>
                 <td>{money(row.stakeCents)}</td><td>{money(row.quotedPayoutCents)}</td><td>{money(row.receivedCents)}</td><td className={row.won ? 'bt-positive' : 'bt-negative'}>{row.won ? 'Win' : 'Loss'}</td>
                 <td className={row.won ? 'bt-positive' : 'bt-negative'}>{money(row.profitCents)}</td><td>{money(row.balanceCents)}</td>
             </tr>)}</tbody></table></div>

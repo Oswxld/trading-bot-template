@@ -4,7 +4,7 @@ import { PublicMarketDataClient } from '@/features/digit-analyzer/services/publi
 import { collectHistory } from './collect-history';
 import { compileWorkspace } from './workspace-strategy';
 import type { WorkspaceStrategy } from './workspace-strategy';
-import { scenarioQuote } from './scenario-pricing';
+import { scenarioQuote, scaledScenarioQuote } from './scenario-pricing';
 import { backtest, strictOver2 } from './backtest';
 import type { BacktestResult, HistoricalTick, DigitContract } from './backtest';
 
@@ -45,6 +45,7 @@ export default function BotTester() {
     const [markup, setMarkup] = useState('3');
     const [quotes, setQuotes] = useState<Record<string, ReturnType<typeof scenarioQuote>> | null>(null);
     const activeContracts: readonly DigitContract[] = mode === 'workspace' && workspaceBot ? workspaceBot.contracts : [{ type: 'over', barrier: 2 }];
+    const dynamicStake = mode === 'workspace' && !!workspaceBot?.dynamicStake;
     const dynamicPrediction = mode === 'workspace' && !!workspaceBot?.dynamicPrediction;
     const contractKey = (contract: DigitContract) => contract.type + ':' + contract.barrier;
     const [maxLoss, setMaxLoss] = useState('5');
@@ -124,7 +125,7 @@ export default function BotTester() {
             const xml = blockly.Xml.workspaceToDom(blockly.derivWorkspace);
             const compiled = compileWorkspace(xml);
             setWorkspaceBot(compiled);
-            setStake((compiled.stakeCents / 100).toFixed(2));
+            setStake(compiled.stakeCents === null ? '1' : (compiled.stakeCents / 100).toFixed(2));
         } catch (reason) {
             setWorkspaceError(reason instanceof Error ? reason.message : 'Unable to read workspace');
         }
@@ -134,25 +135,32 @@ export default function BotTester() {
         invalidate();
         try {
             if (mode === 'workspace' && !workspaceBot) throw new Error('Load a supported workspace strategy first');
-            const fixedStake = mode === 'workspace' && workspaceBot ? workspaceBot.stakeCents : cents(stake);
+            const referenceStake = mode === 'workspace' && workspaceBot ? (workspaceBot.stakeCents ?? 100) : cents(stake);
+            const grossInputs: Record<string, number> = {};
+            const markupBps = cents(markup);
             const pricing: Record<string, ReturnType<typeof scenarioQuote>> = {};
             for (const contract of activeContracts) {
                 const key = contractKey(contract);
                 const input = payoutInputs[key]?.trim() ?? '';
                 if (dynamicPrediction && !input) continue;
-                pricing[key] = scenarioQuote(fixedStake, cents(input), cents(markup));
+                grossInputs[key] = cents(input);
+                pricing[key] = scenarioQuote(referenceStake, grossInputs[key], markupBps);
             }
             if (!Object.keys(pricing).length) throw new Error('Enter at least one contract payout assumption');
+            const priceFor = (contract: DigitContract, actualStake: number) => {
+                const key = contractKey(contract);
+                const price = pricing[key];
+                if (!price) throw new Error('Missing payout assumption for Digit ' + contract.type + ' ' + contract.barrier + '. Enter its gross payout before rerunning. No partial financial results are reported.');
+                return dynamicStake ? scaledScenarioQuote(actualStake, referenceStake, grossInputs[key], markupBps) : price;
+            };
             setResult(backtest(ticks, {
                 startingBalanceCents: cents(balance),
-                stakeCents: mode === 'workspace' && workspaceBot ? workspaceBot.stakeCents : cents(stake),
+                stakeCents: referenceStake,
+                dynamicStake,
                 maxTrades: Number(maxTrades),
                 maxLossCents: cents(maxLoss),
-                payoutCents: contract => {
-                    const price = pricing[contractKey(contract)];
-                    if (!price) throw new Error('Missing payout assumption for Digit ' + contract.type + ' ' + contract.barrier + '. Enter its gross payout before rerunning. No partial financial results are reported.');
-                    return price.netPayoutCents;
-                },
+                payoutCents: (contract, actualStake) => priceFor(contract, actualStake).netPayoutCents,
+                markupCents: (contract, actualStake) => priceFor(contract, actualStake).estimatedMarkupCents,
                 initialize: mode === 'workspace' ? workspaceBot?.initialize : undefined,
                 continueAfterSettlement: mode === 'workspace' ? workspaceBot?.continueAfterSettlement : undefined,
             }, mode === 'workspace' && workspaceBot ? workspaceBot.strategy : strictOver2));
@@ -163,7 +171,7 @@ export default function BotTester() {
     };
     const fields = [
         ['Starting balance (USD)', balance, setBalance],
-        ['Fixed stake (USD)', stake, setStake],
+        [dynamicStake ? 'Reference stake for pricing (USD)' : 'Fixed stake (USD)', stake, setStake],
         ['Scenario markup (%)', markup, setMarkup],
         ['Session loss limit (USD)', maxLoss, setMaxLoss],
         ['Maximum trades', maxTrades, setMaxTrades],
@@ -173,7 +181,7 @@ export default function BotTester() {
         {open && createPortal(
             <dialog ref={dialog} onClose={close} onCancel={close} style={{ maxWidth: 'min(92vw, 680px)', maxHeight: '88vh', overflow: 'auto', padding: 24, color: 'var(--text-general, #222)', background: 'var(--general-main-1, white)', border: '1px solid #888', borderRadius: 12 }}>
                 <h2>Bot Tester — historical research</h2>
-                <p>Virtual funds only. No live orders. One-tick settlement. Financial results are estimates using a constant gross payout and markup you supply, not historical contract quotes.</p>
+                <p>Virtual funds only. No live orders. One-tick settlement. Financial results are estimates using gross payout assumptions and markup you supply, not historical contract quotes.</p>
                 <label>Strategy <select value={mode} disabled={busy} onChange={e => {
                     const selected = e.target.value === 'workspace' ? 'workspace' : 'baseline';
                     setMode(selected); invalidate(); setPayoutInputs({});
@@ -181,8 +189,8 @@ export default function BotTester() {
                 }}><option value='workspace'>Current Bot Builder workspace</option><option value='baseline'>Baseline: strict Over 2</option></select></label>
                 {mode === 'workspace' && <section>
                     <button type='button' disabled={busy} onClick={captureWorkspace}>Reload workspace snapshot</button>
-                    {workspaceBot && <p>Loaded snapshot: Volatility 100 (1s), {workspaceBot.dynamicPrediction ? 'Variable-driven digit prediction' : workspaceBot.contracts.map(c => 'Digit ' + c.type + ' ' + c.barrier).join(' / ')}, stake {money(workspaceBot.stakeCents)}, duration 1 tick. Edits in the builder require reloading the snapshot.</p>}
-                    {workspaceError && <p role='alert'>{workspaceError}. Supported: fixed-stake one-tick Over/Under, literal stake, literal or variable-driven digit prediction, supported conditional purchases and repeat rules. Dynamic stake is not supported yet.</p>}
+                    {workspaceBot && <p>Loaded snapshot: Volatility 100 (1s), {workspaceBot.dynamicPrediction ? 'Variable-driven digit prediction' : workspaceBot.contracts.map(c => 'Digit ' + c.type + ' ' + c.barrier).join(' / ')}, stake {workspaceBot.stakeCents === null ? 'variable-driven' : money(workspaceBot.stakeCents)}, duration 1 tick. Edits in the builder require reloading the snapshot.</p>}
+                    {workspaceError && <p role='alert'>{workspaceError}. Supported: one-tick Over/Under, literal or variable-driven stake and prediction, supported conditional purchases and repeat rules.</p>}
                     <p>To test an XML bot, import it into the existing Bot Builder first.</p>
                 </section>}
                 <p>Load public history or import a chronological CSV with header epoch,digit (up to 1 million ticks).</p>
@@ -202,11 +210,12 @@ export default function BotTester() {
                     </tbody></table>
                 </section>}
                 {fields.map(([label, value, setter]) => <label key={label} style={{ display: 'block', margin: '10px 0' }}>
-                    {label} <input style={{ display: 'block', width: '100%' }} inputMode='decimal' disabled={mode === 'workspace' && label === 'Fixed stake (USD)'} value={value} onChange={e => { setter(e.target.value); invalidate(); }} />
+                    {label} <input style={{ display: 'block', width: '100%' }} inputMode='decimal' disabled={mode === 'workspace' && (label === 'Fixed stake (USD)' || label === 'Reference stake for pricing (USD)')} value={value} onChange={e => { setter(e.target.value); invalidate(); }} />
                 </label>)}
                 <fieldset style={{ margin: '12px 0', padding: 12 }}>
                     <legend>Gross winning payout per contract (USD)</legend>
                     <p>{dynamicPrediction ? 'Enter estimates for the contracts your bot may select. Blank contracts are allowed, but a test stops with an error if it encounters a missing quote.' : 'Enter the total payout including stake, before modeled markup.'}</p>
+                    {dynamicStake && <p>Enter each gross payout for a reference $1 stake. The model assumes proportional scaling to the actual stake and rounds to cents; real prices may differ.</p>}
                     {activeContracts.map(contract => {
                         const key = contractKey(contract);
                         return <label key={key} style={{ display: 'block', margin: '8px 0' }}>
@@ -232,6 +241,7 @@ export default function BotTester() {
                         <dt>Closing balance</dt><dd>{money(result.closingBalanceCents)}</dd>
                         <dt>Profit / loss</dt><dd>{money(result.profitCents)}</dd>
                         <dt>Turnover</dt><dd>{money(result.turnoverCents)}</dd>
+                        <dt>Largest executed stake</dt><dd>{money(result.largestStakeCents)}</dd>
                         <dt>Highest / lowest balance</dt><dd>{money(result.highestBalanceCents)} / {money(result.lowestBalanceCents)}</dd>
                         <dt>Maximum drawdown</dt><dd>{money(result.maxDrawdownCents)}</dd>
                         <dt>Longest losing streak</dt><dd>{result.longestLossStreak}</dd>
@@ -244,10 +254,11 @@ export default function BotTester() {
                         {Object.entries(quotes).map(([key, quote]) => <dl key={key}>
                             <dt>Contract</dt><dd>{key.replace(':', ' ')}</dd>
                             <dt>Completed trades</dt><dd>{result.contractCounts[key] ?? 0}</dd>
-                            <dt>Winning payout after modeled markup</dt><dd>{money(quote.netPayoutCents)}</dd>
-                            <dt>Contract break-even win rate</dt><dd>{(quote.breakEvenProbability * 100).toFixed(2)}%</dd>
+                            <dt>Contract turnover</dt><dd>{money(result.contractTurnoverCents[key] ?? 0)}</dd>
+                            <dt>{dynamicStake ? 'Reference winning payout after modeled markup ($1 stake)' : 'Winning payout after modeled markup'}</dt><dd>{money(quote.netPayoutCents)}</dd>
+                            <dt>{dynamicStake ? 'Reference break-even win rate' : 'Contract break-even win rate'}</dt><dd>{(quote.breakEvenProbability * 100).toFixed(2)}%</dd>
                         </dl>)}
-                        <p>Estimated app markup on modeled contracts: {money(Object.entries(quotes).reduce((sum, [key, quote]) => sum + (result.contractCounts[key] ?? 0) * quote.estimatedMarkupCents, 0))}</p>
+                        <p>Estimated app markup on modeled contracts: {money(result.estimatedMarkupCents)}</p>
                     </section>}
                     <p>Markup estimate assumes rounding to the nearest cent per contract. Historical quotes and actual commission credits are not available from ticks alone. This is not a forecast or proof of future returns.</p>
                 </section>}

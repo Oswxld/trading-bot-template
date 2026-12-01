@@ -2,7 +2,10 @@ import { validDigitContract } from './backtest';
 import type { DigitContract, HistoricalOrder, HistoricalStrategy, StrategyContext } from './backtest';
 
 export type TesterCurrency = 'USD' | 'AUD';
-import { isTesterSymbol } from './markets';
+import { isTesterSymbol, tickInterval } from './markets';
+import { CANDLE_INTERVALS, prepareIndicators } from './indicators';
+import type { IndicatorSpec, CandleField, IndicatorReader } from './indicators';
+import type { HistoricalTick } from './backtest';
 import type { TesterSymbol } from './markets';
 export type { TesterSymbol } from './markets';
 
@@ -11,6 +14,8 @@ export type WorkspaceStrategy = Readonly<{
     symbol: TesterSymbol;
     stakeCents: number | null;
     durationTicks: number;
+    indicatorSpecs?: readonly IndicatorSpec[];
+    prepareHistory?: (ticks: readonly HistoricalTick[]) => IndicatorReader;
     dynamicStake: boolean;
     contract: DigitContract;
     contracts: readonly DigitContract[];
@@ -95,10 +100,12 @@ export function compileWorkspace(root: Element, accountCurrency?: string): Works
     const parity = family === 'evenodd' || family === 'callput';
     const contractType = legacy ? trade : take(next(tradeType), 'trade_definition_contracttype');
     if (legacy && field(trade, 'TIME_MACHINE_ENABLED') === 'TRUE') fail('restart buy/sell is unsupported');
+    let candleInterval = legacy ? Number(field(trade, 'CANDLEINTERVAL_LIST') || '60') : 60;
     let metadata = legacy ? undefined : next(contractType);
     for (const expected of ['trade_definition_candleinterval', 'trade_definition_restartbuysell', 'trade_definition_restartonerror']) {
         if (metadata && type(metadata) === expected) {
             const item = take(metadata, expected);
+            if (expected === 'trade_definition_candleinterval') candleInterval = Number(field(item, 'CANDLEINTERVAL_LIST') || '60');
             if (expected === 'trade_definition_restartbuysell' && field(item, 'TIME_MACHINE_ENABLED') === 'TRUE') fail('restart buy/sell is unsupported');
             metadata = next(item);
         }
@@ -148,13 +155,62 @@ export function compileWorkspace(root: Element, accountCurrency?: string): Works
         declared.set(id, name);
         names.set(name, id);
     }
-    const variableId = (node: Element): string => {
-        const variable = named(node, 'field', 'VAR');
+    const variableId = (node: Element, assignment = false, fieldName = 'VAR'): string => {
+        const variable = named(node, 'field', fieldName);
         if (!variable) return fail('missing variable reference');
         const name = variable.textContent?.trim() || '';
+        // Legacy bundled XML can declare a named variable implicitly on first assignment.
+        if (legacy && assignment && name && !variable.getAttribute('id') && !names.has(name)) {
+            const generated = 'legacy:' + name;
+            if (declared.has(generated)) return fail('conflicting variable declaration');
+            names.set(name, generated); declared.set(generated, name);
+        }
         const id = variable.getAttribute('id') || names.get(name);
         if (!id || !declared.has(id) || declared.get(id) !== name) return fail('undeclared or mismatched variable ' + name);
         return id;
+    };
+    const indicatorSpecs: IndicatorSpec[] = [];
+    const candleInput = (node: Element) => {
+        const raw = field(node, 'CANDLEINTERVAL_LIST');
+        const interval = raw && raw !== 'default' ? Number(raw) : candleInterval;
+        const selected = field(node, 'OHLCFIELD_LIST');
+        if (!CANDLE_INTERVALS.includes(interval) || !['open', 'high', 'low', 'close', 'epoch'].includes(selected)) return fail('unsupported candle field or interval');
+        return { interval, field: selected as CandleField };
+    };
+    const registerIndicator = (spec: IndicatorSpec, phase: Phase): Num => {
+        if (phase !== 'before') return fail('candle indicators are supported only before purchase');
+        if (!Number.isInteger(spec.period) || spec.period < 1 || spec.period > 500) return fail('indicator period must be 1 to 500');
+        let index = indicatorSpecs.findIndex(item => JSON.stringify(item) === JSON.stringify(spec));
+        if (index < 0) {
+            if (indicatorSpecs.length >= 20) return fail('too many indicator expressions');
+            index = indicatorSpecs.length; indicatorSpecs.push(spec);
+        }
+        return ctx => {
+            const value = ctx.indicatorValues?.[index];
+            if (value === undefined) return fail('indicator history was not prepared or warmed up');
+            return finite(value);
+        };
+    };
+    const scalarIndicator = (node: Element, kind: 'sma' | 'ema' | 'rsi' | 'bb' | 'macd', phase: Phase, parts?: Map<string, Element>): Num => {
+        const param = (name: string, part: string) => number(parts ? (parts.get(part) ?? fail('missing indicator part ' + part)) : node, name);
+        const input = take(parts ? value(parts.get('input_list') ?? fail('missing input list'), 'INPUT_LIST') : value(node, 'INPUT'), 'ohlc_values');
+        const base = candleInput(input);
+        if (kind === 'macd') {
+            const period = param('FAST_EMA_PERIOD', 'fast_ema_period');
+            const slow = param('SLOW_EMA_PERIOD', 'slow_ema_period');
+            const signal = param(parts ? 'SIGNAL_EMA_PERIOD' : (named(node, 'value', 'SIGNAL_EMA_PERIOD') ? 'SIGNAL_EMA_PERIOD' : 'SMA_PERIOD'), 'signal_ema_period');
+            const result = field(node, 'MACDFIELDS_LIST');
+            if (![slow, signal].every(n => Number.isInteger(n) && n >= 1 && n <= 500) || slow <= period || !['0','1','2'].includes(result)) return fail('invalid MACD parameters');
+            return registerIndicator({ ...base, kind, period, slow, signal, result: Number(result) }, phase);
+        }
+        const period = param('PERIOD', 'period');
+        if (kind === 'bb') {
+            const result = field(node, 'BBRESULT_LIST');
+            const up = param('UPMULTIPLIER', 'std_dev_multiplier_up'), down = param('DOWNMULTIPLIER', 'std_dev_multiplier_down');
+            if (!['0','1','2'].includes(result) || up > 100 || down > 100) return fail('invalid Bollinger parameters');
+            return registerIndicator({ ...base, kind, period, up, down, result: Number(result) }, phase);
+        }
+        return registerIndicator({ ...base, kind, period }, phase);
     };
     const numeric = (node: Element, depth: number, phase: Phase): Num => {
         if (depth > 32) return fail('expression nesting exceeds limit');
@@ -184,6 +240,17 @@ export function compileWorkspace(root: Element, accountCurrency?: string): Works
             case 'total_profit':
                 if (phase === 'initial' || phase === 'options') return fail('profit is unavailable during initialization or cycle options');
                 return ctx => ctx.profitCents / 100;
+            case 'read_ohlc': {
+                const period = named(node, 'value', 'CANDLEINDEX') ? number(node, 'CANDLEINDEX') : 1;
+                return registerIndicator({ ...candleInput(node), kind: 'read', period }, phase);
+            }
+            case 'sma': case 'ema': case 'rsi': case 'bb':
+                return scalarIndicator(node, type(node) as 'sma' | 'ema' | 'rsi' | 'bb', phase);
+            case 'lists_getIndex': {
+                if (field(node, 'MODE') !== 'GET' || field(node, 'WHERE') !== 'LAST') return fail('only read-only last MACD array value is supported');
+                const array = take(value(node, 'VALUE'), 'macda');
+                return scalarIndicator(array, 'macd', phase);
+            }
             case 'math_arithmetic': {
                 const a = numeric(value(node, 'A'), depth + 1, phase);
                 const b = numeric(value(node, 'B'), depth + 1, phase);
@@ -287,8 +354,22 @@ export function compileWorkspace(root: Element, accountCurrency?: string): Works
             if (next(node)) fail('instructions after terminal action');
             return terminalDecision(node);
         }
+        if (['sma_statement','ema_statement','rsi_statement','bb_statement'].includes(type(node))) {
+            const id = variableId(node, true, 'VARIABLE');
+            const parts = new Map<string, Element>();
+            for (let child = statement(node, 'STATEMENT'); child; child = next(child)) {
+                if (parts.has(type(child)) || parts.size >= 8) return fail('invalid indicator parts');
+                parts.set(type(child), take(child, type(child)));
+            }
+            const kind = type(node).replace('_statement', '') as 'sma' | 'ema' | 'rsi' | 'bb';
+            const required = kind === 'bb' ? ['input_list','period','std_dev_multiplier_up','std_dev_multiplier_down'] : ['input_list','period'];
+            if (parts.size !== required.length || !required.every(part => parts.has(part))) return fail('unsupported indicator statement parts');
+            const evaluate = scalarIndicator(node, kind, phase, parts);
+            const following = decision(next(node), phase, terminal, terminalDecision, depth + 1);
+            return ctx => { ctx.variables.set(id, evaluate(ctx)); return following(ctx); };
+        }
         if (type(node) === 'variables_set' || type(node) === 'math_change') {
-            const id = variableId(node);
+            const id = variableId(node, type(node) === 'variables_set');
             const change = type(node) === 'math_change';
             const evaluate = numeric(value(node, change ? 'DELTA' : 'VALUE'), depth + 1, phase);
             const following = decision(next(node), phase, terminal, terminalDecision, depth + 1);
@@ -320,6 +401,10 @@ export function compileWorkspace(root: Element, accountCurrency?: string): Works
     const before = pick('before_purchase');
     const purchase = decision(statement(before, 'BEFOREPURCHASE_STACK'), 'before', 'purchase', purchaseDecision);
     const strategy: HistoricalStrategy = context => {
+        if (indicatorSpecs.length) {
+            if (!context.indicatorValues || context.indicatorValues.length !== indicatorSpecs.length) return fail('indicator history must be prepared before replay');
+            if (context.indicatorValues.some(value => value === undefined)) return null;
+        }
         // Trade options are evaluated once at the start of a cycle, before purchase conditions.
         // A skipped tick does not refresh the prediction until a new trade cycle begins.
         if (context.cycleValues.get('completed') !== context.completed) {
@@ -352,6 +437,7 @@ export function compileWorkspace(root: Element, accountCurrency?: string): Works
     const supportedContracts = Array.from(contracts.values());
     return {
         symbol, currency, stakeCents, durationTicks, dynamicStake, contract: supportedContracts[0], contracts: supportedContracts, dynamicPrediction,
+        ...(indicatorSpecs.length ? { indicatorSpecs, prepareHistory: (ticks: readonly HistoricalTick[]) => prepareIndicators(ticks, indicatorSpecs, tickInterval(symbol)) } : {}),
         initialize: context => { initialization(context); },
         strategy, continueAfterSettlement: context => again(context) === true,
     };

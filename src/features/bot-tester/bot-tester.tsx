@@ -292,6 +292,7 @@ export default function BotTester() {
         if (busy) return quoteLoading ? 'Retrieving current Deriv payout quotes.' : cacheBusy ? 'Local history storage operation in progress.' : 'Wait for the historical data to finish loading.';
         if (mode === 'workspace' && !workspaceBot) return workspaceError || 'Load a supported bot and reload the workspace.';
         if (!matchingData || ticks.length < 2) return 'Download ' + marketName(symbol) + ' historical ticks first.';
+        if ((workspaceBot?.prepareHistory && mode === 'workspace' || comparisonBots.some(item => item.bot.prepareHistory)) && !hasPrices) return 'Candle indicators require full historical prices. Download fresh Deriv history.';
         if (directionalEntry && !hasPrices) return 'Rise/Fall requires full historical prices. Download fresh Deriv history or import a price-bearing CSV.';
         if (!Number.isSafeInteger(referenceStake) || referenceStake < 1) return 'Enter a positive stake in ' + currency + '.';
         for (const item of comparisonBots) {
@@ -372,6 +373,7 @@ export default function BotTester() {
                 maxLossCents: cents(maxLoss),
                 payoutCents: (contract, actualStake) => priceFor(contract, actualStake).netPayoutCents,
                 markupCents: (contract, actualStake) => priceFor(contract, actualStake).estimatedMarkupCents,
+                prepareHistory: mode === 'workspace' ? workspaceBot?.prepareHistory : undefined,
                 initialize: mode === 'workspace' ? workspaceBot?.initialize : undefined,
                 continueAfterSettlement: mode === 'workspace' ? workspaceBot?.continueAfterSettlement : undefined,
             };
@@ -395,6 +397,8 @@ export default function BotTester() {
                 'Post-settlement cooldown (ticks)': settlementCooldown,
                 'Execution model': directionalEntry ? 'Modeled entry spot next observed tick after purchase; expiry duration ticks after entry spot; strict price comparison' : 'Frozen decision, delayed purchase, final tick settlement; sequential trades',
                 'Full market prices': hasPrices ? 'Available' : 'Unavailable (digit-only dataset)',
+                'Candle indicators': mode === 'workspace' && workspaceBot?.indicatorSpecs?.length ? JSON.stringify(workspaceBot.indicatorSpecs) : 'None for primary bot',
+                'Candle model': 'Completed UTC-aligned candles only; no incomplete or future candles; each period/session warms up independently',
                 'Additional modeled markup': markup + '%',
                 'Holdout validation': validation ? validation.holdoutPercent + '% latest chronological ticks; primary bot only' : 'Disabled',
                 ...(validation ? { 'Development ticks': String(validation.development.tickCount), 'Holdout ticks': String(validation.holdout.tickCount), 'Holdout start (UTC)': new Date(validation.holdout.firstEpoch * 1000).toISOString() } : {}),
@@ -452,9 +456,10 @@ export default function BotTester() {
                                 }}><option value='workspace'>Current Bot Builder workspace</option><option value='baseline'>Baseline: strict Over 2</option></select></label>
                                 {mode === 'workspace' && <>
                                     <button type='button' disabled={busy} onClick={captureWorkspace}>Reload workspace</button>
+                                    {workspaceBot?.indicatorSpecs?.length ? <p className='bt-muted'>Candle analysis: {workspaceBot.indicatorSpecs.map(spec => spec.kind.toUpperCase() + ' (' + spec.interval + 's)').join(', ')}. Requires full market prices and enough complete candles in every session; trading waits for all indicators to warm up.</p> : null}
                                     {workspaceBot && <p className='bt-muted'>Loaded: {marketName(workspaceBot.symbol)} · {workspaceBot.dynamicPrediction ? 'Variable prediction' : workspaceBot.contracts.map(digitContractLabel).join(' / ')} · {workspaceBot.stakeCents === null ? 'Variable stake' : money(workspaceBot.stakeCents) + ' stake'} · {workspaceBot.durationTicks} tick(s)</p>}
                                     {workspaceError && <p className='bt-error' role='alert'>{workspaceError}</p>}
-                                    <p className='bt-muted'>Import XML bots in Bot Builder first, then reload the workspace here. Supported: 1–10 tick digit contracts and strict Rise/Fall with supported numeric variables and conditions. Technical indicators, candle analysis and Allow Equals are not yet supported.</p>
+                                    <p className='bt-muted'>Import XML bots in Bot Builder first, then reload the workspace here. Supported: 1–10 tick digit contracts and strict Rise/Fall with supported numeric variables and conditions. Supports completed-candle SMA, EMA, RSI, Bollinger Bands and legacy last MACD array value. Other indicator blocks and Allow Equals remain unsupported.</p>
                                 </>}
                             </section>
                             <section className='bt-card'>

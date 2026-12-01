@@ -2,7 +2,9 @@ import { validDigitContract } from './backtest';
 import type { DigitContract, HistoricalOrder, HistoricalStrategy, StrategyContext } from './backtest';
 
 export type TesterCurrency = 'USD' | 'AUD';
-export type TesterSymbol = '1HZ100V' | 'R_100';
+import { isTesterSymbol } from './markets';
+import type { TesterSymbol } from './markets';
+export type { TesterSymbol } from './markets';
 
 export type WorkspaceStrategy = Readonly<{
     currency: TesterCurrency;
@@ -78,8 +80,8 @@ export function compileWorkspace(root: Element, accountCurrency?: string): Works
     const trade = pick(legacy ? 'trade' : 'trade_definition');
     const market = legacy ? trade : take(statement(trade, 'TRADE_OPTIONS'), 'trade_definition_market');
     const marketCode = field(market, 'SYMBOL_LIST');
-    const symbol: TesterSymbol = marketCode === '1HZ100V' || marketCode === 'R_100'
-        ? marketCode : fail('unsupported market ' + (marketCode || '(missing)') + '; use Volatility 100 or Volatility 100 (1s)');
+    const symbol: TesterSymbol = isTesterSymbol(marketCode)
+        ? marketCode : fail('unsupported market ' + (marketCode || '(missing)') + '; use a supported fixed-cadence Volatility index');
     const tradeType = legacy ? trade : take(next(market), 'trade_definition_tradetype');
     const family = field(tradeType, 'TRADETYPE_LIST');
     const familyContracts: Record<string, Record<string, DigitContract['type']>> = {

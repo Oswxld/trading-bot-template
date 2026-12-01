@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import './bot-tester.scss';
 import { PublicMarketDataClient } from '@/features/digit-analyzer/services/public-market-data-client';
 import { collectHistory, marketName, tickInterval } from './collect-history';
+import { fetchCurrentQuotes } from './current-quotes';
 import { useStore } from '@/hooks/useStore';
 import { compileWorkspace } from './workspace-strategy';
 import type { WorkspaceStrategy, TesterCurrency, TesterSymbol } from './workspace-strategy';
@@ -51,6 +52,8 @@ export default function BotTester() {
     const [balance, setBalance] = useState('100');
     const [stake, setStake] = useState('1');
     const [payoutInputs, setPayoutInputs] = useState<Record<string, string>>({});
+    const [quoteTime, setQuoteTime] = useState<string | null>(null);
+    const [quoteLoading, setQuoteLoading] = useState(false);
     const [markup, setMarkup] = useState('3');
     const [quotes, setQuotes] = useState<Record<string, ReturnType<typeof scenarioQuote>> | null>(null);
     const activeContracts: readonly DigitContract[] = mode === 'workspace' && workspaceBot ? workspaceBot.contracts : [{ type: 'over', barrier: 2 }];
@@ -78,7 +81,7 @@ export default function BotTester() {
         };
     }, [open]);
 
-    const cancel = () => { generation.current++; client.current?.dispose(); client.current = null; setBusy(false); setLoadedCount(0); };
+    const cancel = () => { generation.current++; client.current?.dispose(); client.current = null; setBusy(false); setQuoteLoading(false); setLoadedCount(0); };
     const close = () => { cancel(); setOpen(false); };
     const loadHistory = async () => {
         const ticket = ++generation.current;
@@ -138,7 +141,7 @@ export default function BotTester() {
         setTimeout(() => URL.revokeObjectURL(url), 1000);
     };
     const captureWorkspace = () => {
-        invalidate(); setWorkspaceError(''); setWorkspaceBot(null); setPayoutInputs({});
+        invalidate(); setWorkspaceError(''); setWorkspaceBot(null); setPayoutInputs({}); setQuoteTime(null);
         try {
             const blockly = window.Blockly;
             if (!blockly?.derivWorkspace) throw new Error('Load a bot into Bot Builder first');
@@ -152,10 +155,35 @@ export default function BotTester() {
     };
     const openTester = () => { setMode('workspace'); captureWorkspace(); setOpen(true); };
     const referenceStake = mode === 'workspace' && workspaceBot ? (workspaceBot.stakeCents ?? 100) : cents(stake);
+    const loadQuotes = async () => {
+        const ticket = ++generation.current;
+        invalidate(); setBusy(true); setQuoteLoading(true); setQuoteTime(null); setPayoutInputs({});
+        const connection = new PublicMarketDataClient();
+        client.current = connection;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            await Promise.race([
+                connection.connect(),
+                new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Deriv quote connection timed out')), 15000); }),
+            ]);
+            const prices = await fetchCurrentQuotes(connection, activeContracts, symbol, currency, referenceStake, () => ticket !== generation.current);
+            if (ticket !== generation.current) return;
+            setPayoutInputs(prices);
+            setQuoteTime(new Date().toISOString());
+            // Public quotes may already reflect provider pricing. Do not automatically deduct another fee.
+            setMarkup('0');
+        } catch (reason) {
+            if (ticket === generation.current) setError(reason instanceof Error ? reason.message : 'Current quotes unavailable');
+        } finally {
+            clearTimeout(timer); connection.dispose();
+            if (client.current === connection) client.current = null;
+            if (ticket === generation.current) { setBusy(false); setQuoteLoading(false); }
+        }
+    };
     const missingContracts = activeContracts.filter(contract => !(payoutInputs[contractKey(contract)] ?? '').trim());
     const contractLabel = (contract: DigitContract) => 'Digit ' + (contract.type === 'over' ? 'Over' : 'Under') + ' ' + contract.barrier;
     const setupIssue = (() => {
-        if (busy) return 'Wait for the historical data to finish loading.';
+        if (busy) return quoteLoading ? 'Retrieving current Deriv payout quotes.' : 'Wait for the historical data to finish loading.';
         if (mode === 'workspace' && !workspaceBot) return workspaceError || 'Load a supported bot and reload the workspace.';
         if (!matchingData || ticks.length < 2) return 'Download ' + marketName(symbol) + ' historical ticks first.';
         if (!Number.isSafeInteger(referenceStake) || referenceStake < 1) return 'Enter a positive stake in ' + currency + '.';
@@ -223,7 +251,7 @@ export default function BotTester() {
     const fields = [
         ['Starting balance (' + currency + ')', balance, setBalance],
         [(dynamicStake ? 'Reference stake for pricing' : 'Fixed stake') + ' (' + currency + ')', stake, setStake],
-        ['Scenario markup (%)', markup, setMarkup],
+        ['Additional scenario markup (%)', markup, setMarkup],
         ['Session loss limit (' + currency + ')', maxLoss, setMaxLoss],
         ['Maximum trades', maxTrades, setMaxTrades],
     ] as const;
@@ -265,23 +293,26 @@ export default function BotTester() {
                                     <button type='button' disabled={busy || ticks.length < 2} onClick={exportCsv}>Export CSV</button>
                                 </div>
                                 <p className='bt-muted'>Download actual {marketName(symbol)} ticks directly from Deriv, or import a previously exported dataset. CSV format: epoch,digit.</p>
-                                {busy && <><progress className='bt-progress' value={loadedCount} max={historyCount}/><p role='status' className='bt-muted'>Loading data… {loadedCount.toLocaleString()} / {historyCount.toLocaleString()}</p><button type='button' onClick={cancel}>Cancel</button></>}
+                                {busy && !quoteLoading && <><progress className='bt-progress' value={loadedCount} max={historyCount}/><p role='status' className='bt-muted'>Loading data… {loadedCount.toLocaleString()} / {historyCount.toLocaleString()}</p><button type='button' onClick={cancel}>Cancel</button></>}
                             </section>
                             <section className='bt-card'>
                                 <h3><span className='bt-step'>3</span>Simulation settings</h3>
                                 <label className='bt-field'>Account currency<select value={currency} disabled={busy || mode === 'workspace'} onChange={e => { setBaselineCurrency(e.target.value === 'AUD' ? 'AUD' : 'USD'); setPayoutInputs({}); invalidate(); }}><option value='USD'>USD — US dollar</option><option value='AUD'>AUD — Australian dollar</option></select></label>
                                 <p className='bt-muted'>{mode === 'workspace' ? 'Currency follows the current account used by the Bot Builder.' : 'Choose the denomination for the baseline.'} All monetary inputs and results use this currency; no conversion is applied.</p>
                                 <div className='bt-fields'>{fields.map(([label, value, setter]) => <label className='bt-field' key={label}>{label}
-                                    <input inputMode='decimal' disabled={busy || (mode === 'workspace' && (label.startsWith('Fixed stake') || label.startsWith('Reference stake for pricing')))} value={value} onChange={e => { setter(e.target.value); invalidate(); }} />
+                                    <input inputMode='decimal' disabled={busy || (mode === 'workspace' && (label.startsWith('Fixed stake') || label.startsWith('Reference stake for pricing')))} value={value} onChange={e => { setter(e.target.value); if (label.startsWith('Fixed stake') || label.startsWith('Reference stake for pricing')) { setPayoutInputs({}); setQuoteTime(null); } invalidate(); }} />
                                 </label>)}</div>
-                                <h4>Payout assumptions · required</h4>
-                                <p className='bt-muted'>Enter the contract's full winning payout (stake included), before modeled markup. Tick history does not contain contract prices. {dynamicStake ? 'Use a 1 ' + currency + ' reference stake; proportional scaling is assumed.' : ''} {dynamicPrediction ? 'Fill the contracts used by the bot; missing required prices stop the test.' : ''}</p>
+                                <h4>Payout references · required</h4>
+                                <button type='button' disabled={busy || (mode === 'workspace' && !workspaceBot) || !Number.isSafeInteger(referenceStake) || referenceStake < 1} onClick={() => void loadQuotes()}>{quoteLoading ? 'Retrieving prices…' : 'Fetch current Deriv payouts'}</button>
+                                {quoteLoading && <button type='button' onClick={cancel}>Cancel quote request</button>}
+                                {quoteTime && <p className='bt-muted' role='status'>Current Deriv reference quotes retrieved {quoteTime}. Additional markup reset to 0% to avoid automatically double-counting fees.</p>}
+                                <p className='bt-muted'>Fetch current quotes or manually enter full winning payouts (stake included). Tick history does not contain historical contract prices. Additional scenario markup is hypothetical, not a verified commission. {dynamicStake ? 'Use a 1 ' + currency + ' reference stake; proportional scaling is assumed.' : ''} {dynamicPrediction ? 'Fill the contracts used by the bot; missing required prices stop the test.' : ''}</p>
                                 <div className='bt-fields'>{activeContracts.map(contract => {
                                     const key = contractKey(contract);
                                     return <label className='bt-field' key={key}>Digit {contract.type} {contract.barrier} ({currency})
                                         <input inputMode='decimal' disabled={busy} placeholder={'Gross payout (' + currency + ')'} value={payoutInputs[key] ?? ''} onChange={e => {
                                             const value = e.target.value;
-                                            setPayoutInputs(previous => ({ ...previous, [key]: value })); invalidate();
+                                            setPayoutInputs(previous => ({ ...previous, [key]: value })); setQuoteTime(null); invalidate();
                                         }}/>
                                     </label>;
                                 })}</div>
@@ -322,7 +353,7 @@ export default function BotTester() {
                                 </div>
                                 <p className='bt-muted'>{new Date(ticks[0].epoch * 1000).toISOString()} – {new Date(ticks[ticks.length-1].epoch * 1000).toISOString()}. Observed frequencies are not trade win rates or predictions.</p>
                             </section>}
-                            <p className='bt-muted'>Historical replay uses virtual funds and next-tick settlement. Financial results use supplied scenario quotes and rounded markup, not actual historical pricing or paid commissions. Imported CSV provenance is not verified. Only directly downloaded Deriv history is identified as market data.</p>
+                            <p className='bt-muted'>Historical replay uses virtual funds and next-tick settlement. Financial results use {quoteTime ? 'current Deriv reference quotes' : 'manual scenario quotes'} and optional additional modeled markup, not historical contract pricing or actual paid commissions. Imported CSV provenance is not verified. Only directly downloaded Deriv history is identified as market data.</p>
                         </main>
                     </div>
                     <footer className='bt-footer'><div role='status' style={{minWidth:0}}><p className='bt-muted'>{ticks.length.toLocaleString()} ticks loaded · No live orders</p><p className={setupIssue || error ? 'bt-error' : 'bt-muted'}>{error || setupIssue || 'Ready to run historical test'}</p></div><button className='bt-primary' type='button' disabled={busy} onClick={run}>Run historical test</button></footer>

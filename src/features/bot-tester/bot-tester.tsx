@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PublicMarketDataClient } from '@/features/digit-analyzer/services/public-market-data-client';
 import { collectHistory } from './collect-history';
+import { compileWorkspace } from './workspace-strategy';
+import type { WorkspaceStrategy } from './workspace-strategy';
 import { scenarioQuote } from './scenario-pricing';
 import { backtest, strictOver2 } from './backtest';
 import type { BacktestResult, HistoricalTick } from './backtest';
@@ -27,6 +29,9 @@ const parseCsv = (source: string): HistoricalTick[] => {
 
 export default function BotTester() {
     const [open, setOpen] = useState(false);
+    const [workspaceBot, setWorkspaceBot] = useState<WorkspaceStrategy | null>(null);
+    const [mode, setMode] = useState<'workspace' | 'baseline'>('workspace');
+    const [workspaceError, setWorkspaceError] = useState('');
     const [ticks, setTicks] = useState<HistoricalTick[]>([]);
     const [source, setSource] = useState('');
     const distribution = useMemo(() => {
@@ -108,17 +113,32 @@ export default function BotTester() {
             if (ticket === generation.current) setBusy(false);
         }
     };
+    const captureWorkspace = () => {
+        invalidate(); setWorkspaceError(''); setWorkspaceBot(null); setPayout('');
+        try {
+            const blockly = window.Blockly;
+            if (!blockly?.derivWorkspace) throw new Error('Load a bot into Bot Builder first');
+            const xml = blockly.Xml.workspaceToDom(blockly.derivWorkspace);
+            const compiled = compileWorkspace(xml);
+            setWorkspaceBot(compiled);
+            setStake((compiled.stakeCents / 100).toFixed(2));
+        } catch (reason) {
+            setWorkspaceError(reason instanceof Error ? reason.message : 'Unable to read workspace');
+        }
+    };
+    const openTester = () => { setMode('workspace'); captureWorkspace(); setOpen(true); };
     const run = () => {
         invalidate();
         try {
-            const pricing = scenarioQuote(cents(stake), cents(payout), cents(markup));
+            if (mode === 'workspace' && !workspaceBot) throw new Error('Load a supported workspace strategy first');
+            const pricing = scenarioQuote(mode === 'workspace' && workspaceBot ? workspaceBot.stakeCents : cents(stake), cents(payout), cents(markup));
             setResult(backtest(ticks, {
                 startingBalanceCents: cents(balance),
-                stakeCents: cents(stake),
+                stakeCents: mode === 'workspace' && workspaceBot ? workspaceBot.stakeCents : cents(stake),
                 maxTrades: Number(maxTrades),
                 maxLossCents: cents(maxLoss),
                 payoutCents: () => pricing.netPayoutCents,
-            }, strictOver2));
+            }, mode === 'workspace' && workspaceBot ? workspaceBot.strategy : strictOver2));
             setQuote(pricing);
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : 'Backtest failed');
@@ -133,11 +153,22 @@ export default function BotTester() {
         ['Maximum trades', maxTrades, setMaxTrades],
     ] as const;
     return <>
-        <button type='button' className='toolbar__btn' onClick={() => setOpen(true)}>Bot Tester</button>
+        <button type='button' className='toolbar__btn' onClick={openTester}>Test Bot</button>
         {open && createPortal(
             <dialog ref={dialog} onClose={close} onCancel={close} style={{ maxWidth: 'min(92vw, 680px)', maxHeight: '88vh', overflow: 'auto', padding: 24, color: 'var(--text-general, #222)', background: 'var(--general-main-1, white)', border: '1px solid #888', borderRadius: 12 }}>
                 <h2>Bot Tester — historical research</h2>
-                <p>Virtual funds only. No live orders. Baseline: strict Digit Over 2, one-tick settlement. Financial results are estimates using a constant gross payout and markup you supply, not historical contract quotes.</p>
+                <p>Virtual funds only. No live orders. One-tick settlement. Financial results are estimates using a constant gross payout and markup you supply, not historical contract quotes.</p>
+                <label>Strategy <select value={mode} disabled={busy} onChange={e => {
+                    const selected = e.target.value === 'workspace' ? 'workspace' : 'baseline';
+                    setMode(selected); invalidate(); setPayout('');
+                    if (selected === 'workspace') captureWorkspace(); else setStake('1');
+                }}><option value='workspace'>Current Bot Builder workspace</option><option value='baseline'>Baseline: strict Over 2</option></select></label>
+                {mode === 'workspace' && <section>
+                    <button type='button' disabled={busy} onClick={captureWorkspace}>Reload workspace snapshot</button>
+                    {workspaceBot && <p>Loaded snapshot: Volatility 100 (1s), Digit {workspaceBot.contract.type} {workspaceBot.contract.barrier}, stake {money(workspaceBot.stakeCents)}, duration 1 tick. Edits in the builder require reloading the snapshot.</p>}
+                    {workspaceError && <p role='alert'>{workspaceError}. Supported: fixed-stake one-tick Over/Under, unconditional purchase and trade again, no other strategy logic.</p>}
+                    <p>To test an XML bot, import it into the existing Bot Builder first.</p>
+                </section>}
                 <p>Load public history or import a chronological CSV with header epoch,digit (up to 1 million ticks).</p>
                 <label>Historical sample <select disabled={busy} value={historyCount} onChange={e => setHistoryCount(Number(e.target.value))}>
                     {[1000, 10000, 100000, 1000000].map(count => <option key={count} value={count}>{count.toLocaleString()} ticks</option>)}
@@ -155,9 +186,9 @@ export default function BotTester() {
                     </tbody></table>
                 </section>}
                 {fields.map(([label, value, setter]) => <label key={label} style={{ display: 'block', margin: '10px 0' }}>
-                    {label} <input style={{ display: 'block', width: '100%' }} inputMode='decimal' value={value} onChange={e => { setter(e.target.value); invalidate(); }} />
+                    {label} <input style={{ display: 'block', width: '100%' }} inputMode='decimal' disabled={mode === 'workspace' && label === 'Fixed stake (USD)'} value={value} onChange={e => { setter(e.target.value); invalidate(); }} />
                 </label>)}
-                <button type='button' disabled={busy || ticks.length < 2} onClick={run}>Run historical test</button>{' '}
+                <button type='button' disabled={busy || ticks.length < 2 || (mode === 'workspace' && !workspaceBot)} onClick={run}>Run historical test</button>{' '}
                 <button type='button' onClick={close}>Close</button>
                 {busy && <p role='status'>Loading historical data… {loadedCount > 0 && loadedCount.toLocaleString() + ' / ' + historyCount.toLocaleString()}</p>}
                 {error && <p role='alert'>{error}</p>}

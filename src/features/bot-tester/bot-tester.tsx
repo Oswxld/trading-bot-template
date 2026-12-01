@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import './bot-tester.scss';
 import { PublicMarketDataClient } from '@/features/digit-analyzer/services/public-market-data-client';
 import { collectHistory, marketName, tickInterval } from './collect-history';
+import { TESTER_MARKETS, isTesterSymbol } from './markets';
 import { fetchCurrentQuotes } from './current-quotes';
 import { saveDownloadedHistory, loadSavedHistory, clearSavedHistory } from './history-cache';
 import TradeJournal from './trade-journal';
@@ -49,10 +50,11 @@ export default function BotTester() {
     const [comparisonBots, setComparisonBots] = useState<ComparisonBot[]>([]);
     const [strategyComparison, setStrategyComparison] = useState<StrategyComparisonRow[] | null>(null);
     const [mode, setMode] = useState<'workspace' | 'baseline'>('workspace');
+    const [baselineSymbol, setBaselineSymbol] = useState<TesterSymbol>('1HZ100V');
     const [baselineCurrency, setBaselineCurrency] = useState<TesterCurrency>('USD');
     const currency = mode === 'workspace' ? workspaceBot?.currency ?? 'USD' : baselineCurrency;
     const money = (amount: number) => formatMoney(amount, currency);
-    const symbol: TesterSymbol = mode === 'workspace' ? workspaceBot?.symbol ?? '1HZ100V' : '1HZ100V';
+    const symbol: TesterSymbol = mode === 'workspace' ? workspaceBot?.symbol ?? '1HZ100V' : baselineSymbol;
     const [dataSymbol, setDataSymbol] = useState<TesterSymbol | null>(null);
     const [workspaceError, setWorkspaceError] = useState('');
     const [ticks, setTicks] = useState<HistoricalTick[]>([]);
@@ -467,6 +469,8 @@ export default function BotTester() {
                                     <label className='bt-field'>Post-settlement cooldown (ticks)<input type='number' min='0' max='100' step='1' value={settlementCooldown} disabled={busy} onChange={e => { setSettlementCooldown(e.target.value); invalidate(); }}/></label>
                                 </div>
                                 <p className='bt-muted'>Zero delays reproduce the original replay. One tick on this market is normally {tickInterval(symbol)} second(s). The original decision is frozen until modeled purchase, then settled one tick later. These are deterministic latency scenarios, not measured live execution times.</p>
+                                <label className='bt-field'>Market<select value={symbol} disabled={busy || mode === 'workspace'} onChange={e => { if (isTesterSymbol(e.target.value)) { setBaselineSymbol(e.target.value); setComparisonBots([]); setPayoutInputs({}); setQuoteTime(null); invalidate(); } }}>{Object.entries(TESTER_MARKETS).map(([code, market]) => <option key={code} value={code}>{market.name}</option>)}</select></label>
+                                <p className='bt-muted'>Workspace mode follows the bot market. Quote and history availability depends on Deriv; unavailable contracts are reported rather than substituted.</p>
                                 <label className='bt-field'>Account currency<select value={currency} disabled={busy || mode === 'workspace'} onChange={e => { setBaselineCurrency(e.target.value === 'AUD' ? 'AUD' : 'USD'); setComparisonBots([]); setPayoutInputs({}); setQuoteTime(null); invalidate(); }}><option value='USD'>USD — US dollar</option><option value='AUD'>AUD — Australian dollar</option></select></label>
                                 <p className='bt-muted'>{mode === 'workspace' ? 'Currency follows the current account used by the Bot Builder.' : 'Choose the denomination for the baseline.'} All monetary inputs and results use this currency; no conversion is applied.</p>
                                 <div className='bt-fields'>{fields.map(([label, value, setter]) => <label className='bt-field' key={label}>{label}

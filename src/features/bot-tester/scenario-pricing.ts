@@ -12,3 +12,15 @@ export function scenarioQuote(stakeCents: number, grossPayoutCents: number, mark
     if (netPayoutCents <= stakeCents) throw new Error('Net payout must exceed stake for this model');
     return { netPayoutCents, estimatedMarkupCents, breakEvenProbability: stakeCents / netPayoutCents };
 }
+
+/** Linear scaling of a reference quote is a scenario assumption, not a historical or live quote. */
+export function scaledScenarioQuote(actualStakeCents: number, referenceStakeCents: number,
+    referenceGrossPayoutCents: number, markupBasisPoints: number) {
+    scenarioQuote(referenceStakeCents, referenceGrossPayoutCents, markupBasisPoints);
+    if (!Number.isSafeInteger(actualStakeCents) || actualStakeCents < 1 ||
+        !Number.isSafeInteger(actualStakeCents * referenceGrossPayoutCents)) {
+        throw new Error('Invalid stake or payout scaling overflow');
+    }
+    const gross = Math.round(actualStakeCents * referenceGrossPayoutCents / referenceStakeCents);
+    return scenarioQuote(actualStakeCents, gross, markupBasisPoints);
+}

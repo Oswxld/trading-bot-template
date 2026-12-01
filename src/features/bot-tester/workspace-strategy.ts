@@ -89,9 +89,10 @@ export function compileWorkspace(root: Element, accountCurrency?: string): Works
         overunder: { DIGITOVER: 'over', DIGITUNDER: 'under' },
         matchesdiffers: { DIGITMATCH: 'match', DIGITDIFF: 'differs' },
         evenodd: { DIGITEVEN: 'even', DIGITODD: 'odd' },
+        callput: { CALL: 'rise', PUT: 'fall' },
     };
-    if (field(tradeType, 'TRADETYPECAT_LIST') !== 'digits' || !Object.prototype.hasOwnProperty.call(familyContracts, family)) fail('only digit Over/Under, Matches/Differs and Even/Odd are supported');
-    const parity = family === 'evenodd';
+    if (field(tradeType, 'TRADETYPECAT_LIST') !== (family === 'callput' ? 'callput' : 'digits') || !Object.prototype.hasOwnProperty.call(familyContracts, family)) fail('only digit contracts and strict Rise/Fall are supported');
+    const parity = family === 'evenodd' || family === 'callput';
     const contractType = legacy ? trade : take(next(tradeType), 'trade_definition_contracttype');
     if (legacy && field(trade, 'TIME_MACHINE_ENABLED') === 'TRUE') fail('restart buy/sell is unsupported');
     let metadata = legacy ? undefined : next(contractType);
@@ -250,7 +251,7 @@ export function compileWorkspace(root: Element, accountCurrency?: string): Works
     };
     const stakeCents = dynamicStake ? null : toStakeCents(number(options, 'AMOUNT'));
     const evaluateStake = numeric(stakeExpression, 0, 'options');
-    if (parity && named(options, 'value', 'PREDICTION')) fail('Even/Odd must not contain a prediction');
+    if (parity && named(options, 'value', 'PREDICTION')) fail('Even/Odd or Rise/Fall must not contain a prediction');
     const prediction = parity ? null : value(options, 'PREDICTION');
     const dynamicPrediction = prediction !== null && !['math_number', 'math_number_positive'].includes(type(prediction));
     const literalBarrier = parity ? 0 : dynamicPrediction ? null : number(options, 'PREDICTION');

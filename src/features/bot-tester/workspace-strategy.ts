@@ -1,3 +1,4 @@
+import { validDigitContract } from './backtest';
 import type { DigitContract, HistoricalOrder, HistoricalStrategy, StrategyContext } from './backtest';
 
 export type TesterCurrency = 'USD' | 'AUD';
@@ -80,7 +81,14 @@ export function compileWorkspace(root: Element, accountCurrency?: string): Works
     const symbol: TesterSymbol = marketCode === '1HZ100V' || marketCode === 'R_100'
         ? marketCode : fail('unsupported market ' + (marketCode || '(missing)') + '; use Volatility 100 or Volatility 100 (1s)');
     const tradeType = legacy ? trade : take(next(market), 'trade_definition_tradetype');
-    if (field(tradeType, 'TRADETYPECAT_LIST') !== 'digits' || field(tradeType, 'TRADETYPE_LIST') !== 'overunder') fail('only Digit Over/Under is supported');
+    const family = field(tradeType, 'TRADETYPE_LIST');
+    const familyContracts: Record<string, Record<string, DigitContract['type']>> = {
+        overunder: { DIGITOVER: 'over', DIGITUNDER: 'under' },
+        matchesdiffers: { DIGITMATCH: 'match', DIGITDIFF: 'differs' },
+        evenodd: { DIGITEVEN: 'even', DIGITODD: 'odd' },
+    };
+    if (field(tradeType, 'TRADETYPECAT_LIST') !== 'digits' || !Object.prototype.hasOwnProperty.call(familyContracts, family)) fail('only digit Over/Under, Matches/Differs and Even/Odd are supported');
+    const parity = family === 'evenodd';
     const contractType = legacy ? trade : take(next(tradeType), 'trade_definition_contracttype');
     if (legacy && field(trade, 'TIME_MACHINE_ENABLED') === 'TRUE') fail('restart buy/sell is unsupported');
     let metadata = legacy ? undefined : next(contractType);
@@ -239,19 +247,20 @@ export function compileWorkspace(root: Element, accountCurrency?: string): Works
     };
     const stakeCents = dynamicStake ? null : toStakeCents(number(options, 'AMOUNT'));
     const evaluateStake = numeric(stakeExpression, 0, 'options');
-    const prediction = value(options, 'PREDICTION');
-    const dynamicPrediction = !['math_number', 'math_number_positive'].includes(type(prediction));
-    const literalBarrier = dynamicPrediction ? null : number(options, 'PREDICTION');
+    if (parity && named(options, 'value', 'PREDICTION')) fail('Even/Odd must not contain a prediction');
+    const prediction = parity ? null : value(options, 'PREDICTION');
+    const dynamicPrediction = prediction !== null && !['math_number', 'math_number_positive'].includes(type(prediction));
+    const literalBarrier = parity ? 0 : dynamicPrediction ? null : number(options, 'PREDICTION');
     if (literalBarrier !== null && (!Number.isInteger(literalBarrier) || literalBarrier < 0 || literalBarrier > 9)) fail('invalid digit prediction');
-    const evaluatePrediction = numeric(prediction, 0, 'options');
+    const evaluatePrediction = prediction === null ? () => 0 : numeric(prediction, 0, 'options');
     const contracts = new Map<string, DigitContract>();
     const purchaseDecision = (node: Element): Decision<HistoricalOrder> => {
         const purchaseType = field(node, 'PURCHASE_LIST');
-        if (!['DIGITOVER', 'DIGITUNDER'].includes(purchaseType)) fail('unsupported purchase contract');
+        if (!Object.prototype.hasOwnProperty.call(familyContracts[family], purchaseType)) fail('unsupported purchase contract for ' + family);
         const selected = field(contractType, 'TYPE_LIST');
         if (selected !== 'both' && selected !== purchaseType) fail('purchase and contract selection do not agree');
-        const side = purchaseType === 'DIGITOVER' ? 'over' : 'under';
-        const allowed = (barrier: number) => Number.isInteger(barrier) && barrier >= (side === 'over' ? 0 : 1) && barrier <= (side === 'over' ? 8 : 9);
+        const side = familyContracts[family][purchaseType];
+        const allowed = (barrier: number) => validDigitContract({ type: side, barrier });
         const candidates = literalBarrier === null ? Array.from({ length: 10 }, (_, i) => i).filter(allowed) : [literalBarrier];
         for (const barrier of candidates) {
             if (!allowed(barrier)) fail('impossible contract');

@@ -5,12 +5,15 @@ import { PublicMarketDataClient } from '@/features/digit-analyzer/services/publi
 import { collectHistory, marketName, tickInterval } from './collect-history';
 import { fetchCurrentQuotes } from './current-quotes';
 import TradeJournal from './trade-journal';
+import MultiSessionReport from './multi-session-report';
+import { backtestSessions } from './multi-session';
+import type { MultiSessionResult } from './multi-session';
 import { useStore } from '@/hooks/useStore';
 import { compileWorkspace } from './workspace-strategy';
 import type { WorkspaceStrategy, TesterCurrency, TesterSymbol } from './workspace-strategy';
 import { scenarioQuote, scaledScenarioQuote } from './scenario-pricing';
 import { backtest, strictOver2 } from './backtest';
-import type { BacktestResult, HistoricalTick, DigitContract } from './backtest';
+import type { BacktestResult, BacktestConfig, HistoricalTick, DigitContract } from './backtest';
 
 const formatMoney = (cents: number, currency: TesterCurrency) => new Intl.NumberFormat('en-US', { style: 'currency', currency, currencyDisplay: 'code' }).format(cents / 100);
 const cents = (value: string) => /^\d+(\.\d{1,2})?$/.test(value) ? Math.round(Number(value) * 100) : NaN;
@@ -65,6 +68,9 @@ export default function BotTester() {
     const [maxLoss, setMaxLoss] = useState('5');
     const [maxTrades, setMaxTrades] = useState('1000');
     const [result, setResult] = useState<BacktestResult | null>(null);
+    const [runMode, setRunMode] = useState<'single' | 'multi'>('single');
+    const [windowTicks, setWindowTicks] = useState('1000');
+    const [multiResult, setMultiResult] = useState<MultiSessionResult | null>(null);
     const [snapshot, setSnapshot] = useState<{ settings: Record<string, string>; workspaceXml: string | null } | null>(null);
     const [busy, setBusy] = useState(false);
     const [historyCount, setHistoryCount] = useState(10000);
@@ -73,7 +79,7 @@ export default function BotTester() {
     const dialog = useRef<HTMLDialogElement>(null);
     const client = useRef<PublicMarketDataClient | null>(null);
     const generation = useRef(0);
-    const invalidate = () => { setResult(null); setQuotes(null); setSnapshot(null); setError(''); };
+    const invalidate = () => { setMultiResult(null); setResult(null); setQuotes(null); setSnapshot(null); setError(''); };
 
     useEffect(() => {
         if (open && dialog.current && !dialog.current.open) dialog.current.showModal();
@@ -191,6 +197,10 @@ export default function BotTester() {
         if (mode === 'workspace' && !workspaceBot) return workspaceError || 'Load a supported bot and reload the workspace.';
         if (!matchingData || ticks.length < 2) return 'Download ' + marketName(symbol) + ' historical ticks first.';
         if (!Number.isSafeInteger(referenceStake) || referenceStake < 1) return 'Enter a positive stake in ' + currency + '.';
+        if (runMode === 'multi') {
+            const size = Number(windowTicks), count = Math.floor(ticks.length / size);
+            if (!Number.isSafeInteger(size) || size < 2 || count < 2 || count > 10000) return 'Choose a window size producing 2 to 10,000 complete sessions.';
+        }
         const opening = cents(balance), limit = cents(maxLoss), trades = Number(maxTrades);
         if (!Number.isSafeInteger(opening) || opening < 1) return 'Enter a positive starting balance.';
         if (!Number.isSafeInteger(limit) || limit < 1 || limit > opening) return 'Enter a positive session loss limit no greater than the starting balance.';
@@ -236,19 +246,24 @@ export default function BotTester() {
                 if (!price) throw new Error('Missing payout assumption for Digit ' + contract.type + ' ' + contract.barrier + '. Enter its gross payout before rerunning. No partial financial results are reported.');
                 return dynamicStake ? scaledScenarioQuote(actualStake, referenceStake, grossInputs[key], markupBps) : price;
             };
-            const report = backtest(ticks, {
+            const config: BacktestConfig = {
                 startingBalanceCents: cents(balance),
                 stakeCents: referenceStake,
                 dynamicStake,
-                captureJournal: true,
+                captureJournal: runMode === 'single',
                 maxTrades: Number(maxTrades),
                 maxLossCents: cents(maxLoss),
                 payoutCents: (contract, actualStake) => priceFor(contract, actualStake).netPayoutCents,
                 markupCents: (contract, actualStake) => priceFor(contract, actualStake).estimatedMarkupCents,
                 initialize: mode === 'workspace' ? workspaceBot?.initialize : undefined,
                 continueAfterSettlement: mode === 'workspace' ? workspaceBot?.continueAfterSettlement : undefined,
-            }, mode === 'workspace' && workspaceBot ? workspaceBot.strategy : strictOver2);
+            };
+            const strategy = mode === 'workspace' && workspaceBot ? workspaceBot.strategy : strictOver2;
+            const report = runMode === 'single' ? backtest(ticks, config, strategy) : null;
+            const batch = runMode === 'multi' ? backtestSessions(ticks, config, strategy, Number(windowTicks)) : null;
             setSnapshot({ workspaceXml: mode === 'workspace' ? workspaceXml : null, settings: {
+                'Test mode': runMode === 'multi' ? 'Disjoint fixed-window sessions' : 'Single session',
+                ...(batch ? { 'Ticks per session window': String(batch.windowTicks), 'Complete sessions': String(batch.sessions.length), 'Excluded tail ticks': String(batch.excludedTailTicks) } : {}),
                 'Strategy source': mode === 'workspace' ? 'Captured Bot Builder workspace' : 'Baseline: strict Over 2',
                 'Market': marketName(symbol), 'Currency': currency,
                 'Starting balance': money(cents(balance)),
@@ -263,6 +278,7 @@ export default function BotTester() {
                 ...Object.fromEntries(Object.entries(grossInputs).map(([key, value]) => ['Gross reference payout ' + key, money(value)])),
             } });
             setResult(report);
+            setMultiResult(batch);
             setQuotes(pricing);
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : 'Backtest failed');
@@ -282,7 +298,7 @@ export default function BotTester() {
         [(dynamicStake ? 'Reference stake for pricing' : 'Fixed stake') + ' (' + currency + ')', stake, setStake],
         ['Additional scenario markup (%)', markup, setMarkup],
         ['Session loss limit (' + currency + ')', maxLoss, setMaxLoss],
-        ['Maximum trades', maxTrades, setMaxTrades],
+        [runMode === 'multi' ? 'Maximum trades per session' : 'Maximum trades', maxTrades, setMaxTrades],
     ] as const;
     return <>
         <button type='button' className='toolbar__btn' onClick={openTester}>Test Bot</button>
@@ -326,6 +342,8 @@ export default function BotTester() {
                             </section>
                             <section className='bt-card'>
                                 <h3><span className='bt-step'>3</span>Simulation settings</h3>
+                                <label className='bt-field'>Test mode<select value={runMode} disabled={busy} onChange={e => { setRunMode(e.target.value === 'multi' ? 'multi' : 'single'); invalidate(); }}><option value='single'>Single session</option><option value='multi'>Multiple sessions</option></select></label>
+                                {runMode === 'multi' && <><label className='bt-field'>Ticks per session window<input inputMode='numeric' value={windowTicks} disabled={busy} onChange={e => { setWindowTicks(e.target.value); invalidate(); }}/></label><p className='bt-muted'>{Number.isSafeInteger(Number(windowTicks)) && Number(windowTicks) >= 2 ? Math.floor(ticks.length / Number(windowTicks)).toLocaleString() : '—'} complete chronological windows. Starting balance, variables, loss limit and trade cap reset each session. Internal bot rules still apply.</p></>}
                                 <label className='bt-field'>Account currency<select value={currency} disabled={busy || mode === 'workspace'} onChange={e => { setBaselineCurrency(e.target.value === 'AUD' ? 'AUD' : 'USD'); setPayoutInputs({}); setQuoteTime(null); invalidate(); }}><option value='USD'>USD — US dollar</option><option value='AUD'>AUD — Australian dollar</option></select></label>
                                 <p className='bt-muted'>{mode === 'workspace' ? 'Currency follows the current account used by the Bot Builder.' : 'Choose the denomination for the baseline.'} All monetary inputs and results use this currency; no conversion is applied.</p>
                                 <div className='bt-fields'>{fields.map(([label, value, setter]) => <label className='bt-field' key={label}>{label}
@@ -348,16 +366,16 @@ export default function BotTester() {
                             </section>
                         </aside>
                         <main className='bt-results' aria-label='Historical test results'>
-                            <div className='bt-card-header'><div><p className='bt-eyebrow'>Performance overview</p><h3>Historical simulation</h3></div><span className='bt-badge'>{result ? 'Test complete' : setupIssue ? 'Setup required' : 'Ready to run'}</span></div>
+                            <div className='bt-card-header'><div><p className='bt-eyebrow'>Performance overview</p><h3>Historical simulation</h3></div><span className='bt-badge'>{result || multiResult ? 'Test complete' : setupIssue ? 'Setup required' : 'Ready to run'}</span></div>
                             {error && <p role='alert' className='bt-error'>{error}</p>}
-                            <div className='bt-metrics'>
+                            {multiResult ? <MultiSessionReport report={multiResult} currency={currency}/> : <div className='bt-metrics'>
                                 <Metric label='Closing balance' value={result ? money(result.closingBalanceCents) : '—'}/>
                                 <Metric label='Net profit / loss' value={result ? money(result.profitCents) : '—'} tone={result ? result.profitCents >= 0 ? 'positive' : 'negative' : undefined}/>
                                 <Metric label='Win rate' value={result?.winRate != null ? (result.winRate * 100).toFixed(2) + '%' : '—'}/>
                                 <Metric label='Completed trades' value={result ? result.completed.toLocaleString() : '—'}/>
                                 <Metric label='Maximum drawdown' value={result ? money(result.maxDrawdownCents) : '—'}/>
                                 <Metric label='Estimated markup' value={result ? money(result.estimatedMarkupCents) : '—'}/>
-                            </div>
+                            </div>}
                             {result ? <>
                                 <section className='bt-card'><div className='bt-card-header'><h3>Equity curve</h3><span className='bt-badge'>{result.stopReason.replace(/_/g, ' ')}</span></div><BalanceChart result={result} currency={currency}/></section>
                                 <section className='bt-card' aria-live='polite'><h3>Session statistics</h3><dl className='bt-detail'>
@@ -384,8 +402,8 @@ export default function BotTester() {
                                     {Object.entries(quotes).map(([key, quote]) => <tr key={key}><td>{key.replace(':', ' ')}</td><td>{result.contractCounts[key] ?? 0}</td><td>{result.contractPerformance[key]?.wins ?? 0}</td><td>{result.contractPerformance[key]?.losses ?? 0}</td><td>{result.contractPerformance[key]?.trades ? (100 * result.contractPerformance[key].wins / result.contractPerformance[key].trades).toFixed(2) + '%' : '—'}</td><td>{money(result.contractPerformance[key]?.profitCents ?? 0)}</td><td>{money(result.contractTurnoverCents[key] ?? 0)}</td><td>{money(quote.netPayoutCents)}</td><td>{(quote.breakEvenProbability * 100).toFixed(2)}%</td></tr>)}
                                 </tbody></table></div><p className='bt-muted'>*Scenario-based break-even rate{dynamicStake ? ' at the 1 ' + currency + ' reference stake' : ''}.</p></section>}
                                 <TradeJournal rows={result.journal} currency={currency}/>
-                                {snapshot && <section className='bt-card'><div className='bt-card-header'><h3>Test configuration snapshot</h3><button type='button' onClick={exportSnapshot}>Export configuration</button></div><dl className='bt-detail'>{Object.entries(snapshot.settings).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl><p className='bt-muted'>Captured at run time; the export includes the captured bot XML when applicable. Prices are reference estimates.</p></section>}
-                            </> : <section className='bt-card bt-empty'><h3>Equity curve</h3><p className='bt-muted'>{setupIssue || 'Configuration ready. Run a test to see the virtual account balance over time.'}</p>{(!matchingData || ticks.length < 2) && <button type='button' disabled={busy} onClick={() => void loadHistory()}>Download Deriv history</button>}</section>}
+                            </> : multiResult ? null : <section className='bt-card bt-empty'><h3>Equity curve</h3><p className='bt-muted'>{setupIssue || 'Configuration ready. Run a test to see the virtual account balance over time.'}</p>{(!matchingData || ticks.length < 2) && <button type='button' disabled={busy} onClick={() => void loadHistory()}>Download Deriv history</button>}</section>}
+                            {snapshot && <section className='bt-card'><div className='bt-card-header'><h3>Test configuration snapshot</h3><button type='button' onClick={exportSnapshot}>Export configuration</button></div><dl className='bt-detail'>{Object.entries(snapshot.settings).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl><p className='bt-muted'>Captured at run time; the export includes the captured bot XML when applicable. Prices are reference estimates.</p></section>}
                             {matchingData && ticks.length > 1 && <section className='bt-card'><div className='bt-card-header'><h3>Digit distribution</h3><span className='bt-badge'>Over 2 frequency: {(100 * distribution.slice(3).reduce((a,b) => a+b,0) / ticks.length).toFixed(2)}%</span></div>
                                 <div className='bt-distribution' role='img' aria-label={'Digit counts: ' + distribution.map((count,digit) => digit + ': ' + count).join(', ')}>
                                     {distribution.map((count,digit) => <div className='bt-bar' key={digit}><span>{(100*count/ticks.length).toFixed(1)}%</span><div className='bt-bar-track'><div className='bt-bar-fill' style={{ height: (100 * count / Math.max(1,...distribution)) + '%' }}/></div><strong>{digit}</strong></div>)}
@@ -395,7 +413,7 @@ export default function BotTester() {
                             <p className='bt-muted'>Historical replay uses virtual funds and next-tick settlement. Financial results use {quoteTime ? 'current Deriv reference quotes' : 'manual scenario quotes'} and optional additional modeled markup, not historical contract pricing or actual paid commissions. Imported CSV provenance is not verified. Only directly downloaded Deriv history is identified as market data.</p>
                         </main>
                     </div>
-                    <footer className='bt-footer'><div role='status' style={{minWidth:0}}><p className='bt-muted'>{ticks.length.toLocaleString()} ticks loaded · No live orders</p><p className={setupIssue || error ? 'bt-error' : 'bt-muted'}>{error || setupIssue || 'Ready to run historical test'}</p></div><button className='bt-primary' type='button' disabled={busy} onClick={run}>Run historical test</button></footer>
+                    <footer className='bt-footer'><div role='status' style={{minWidth:0}}><p className='bt-muted'>{ticks.length.toLocaleString()} ticks loaded · No live orders</p><p className={setupIssue || error ? 'bt-error' : 'bt-muted'}>{error || setupIssue || 'Ready to run historical test'}</p></div><button className='bt-primary' type='button' disabled={busy} onClick={run}>{runMode === 'multi' ? 'Run multi-session test' : 'Run historical test'}</button></footer>
                 </div>
             </dialog>, document.body)}
     </>;

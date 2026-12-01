@@ -10,6 +10,7 @@ export type WorkspaceStrategy = Readonly<{
     currency: TesterCurrency;
     symbol: TesterSymbol;
     stakeCents: number | null;
+    durationTicks: number;
     dynamicStake: boolean;
     contract: DigitContract;
     contracts: readonly DigitContract[];
@@ -103,9 +104,9 @@ export function compileWorkspace(root: Element, accountCurrency?: string): Works
     }
     if (metadata) fail('unsupported trade definition options');
     const options = take(statement(trade, 'SUBMARKET'), legacy ? 'tradeOptions' : 'trade_definition_tradeoptions');
-    if (field(options, 'DURATIONTYPE_LIST') !== 't' || number(options, 'DURATION') !== 1) {
-        fail('only one-tick contracts are supported');
-    }
+    if (field(options, 'DURATIONTYPE_LIST') !== 't') fail('only tick-based durations are supported');
+    const durationTicks = number(options, 'DURATION');
+    if (!Number.isInteger(durationTicks) || durationTicks < 1 || durationTicks > 10) fail('duration must be 1 to 10 whole ticks');
     // Modern Blockly uses a non-serializable currency label; its actual
     // generator takes currency from the current account, not the XML label.
     const currencyField = (accountCurrency?.trim() || field(options, 'CURRENCY_LIST')).toUpperCase();
@@ -349,7 +350,7 @@ export function compileWorkspace(root: Element, accountCurrency?: string): Works
     }
     const supportedContracts = Array.from(contracts.values());
     return {
-        symbol, currency, stakeCents, dynamicStake, contract: supportedContracts[0], contracts: supportedContracts, dynamicPrediction,
+        symbol, currency, stakeCents, durationTicks, dynamicStake, contract: supportedContracts[0], contracts: supportedContracts, dynamicPrediction,
         initialize: context => { initialization(context); },
         strategy, continueAfterSettlement: context => again(context) === true,
     };

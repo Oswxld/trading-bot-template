@@ -4,8 +4,8 @@ import type { HistoricalTick } from './backtest';
 
 import type { TesterSymbol } from './workspace-strategy';
 
-export const tickInterval = (symbol: TesterSymbol) => symbol === 'R_100' ? 2 : 1;
-export const marketName = (symbol: TesterSymbol) => symbol === 'R_100' ? 'Volatility 100' : 'Volatility 100 (1s)';
+import { tickInterval } from './markets';
+export { marketName, tickInterval } from './markets';
 const PAGE_SIZE = 5000;
 const MAX_TICKS = 1_000_000;
 

@@ -1,20 +1,23 @@
 /** Historical research only. No account, network or order execution dependencies. */
-export type HistoricalTick = Readonly<{ epoch: number; digit: number }>;
-export type DigitContract = Readonly<{ type: 'over' | 'under' | 'match' | 'differs' | 'even' | 'odd'; barrier: number }>;
+import { comparePrices, validPrice } from './market-prices';
+export type HistoricalTick = Readonly<{ epoch: number; digit: number; price?: string }>;
+export type DigitContract = Readonly<{ type: 'over' | 'under' | 'match' | 'differs' | 'even' | 'odd' | 'rise' | 'fall'; barrier: number }>;
 /** Parity contracts use a canonical internal barrier of zero; it is never sent to Deriv. */
 export const isParityContract = (contract: DigitContract) => contract.type === 'even' || contract.type === 'odd';
+export const isDirectionalContract = (contract: DigitContract) => contract.type === 'rise' || contract.type === 'fall';
+export const isBarrierlessContract = (contract: DigitContract) => isParityContract(contract) || isDirectionalContract(contract);
 export const validDigitContract = (contract: DigitContract): boolean => {
     const { type, barrier } = contract;
-    return ['over', 'under', 'match', 'differs', 'even', 'odd'].includes(type) &&
+    return ['over', 'under', 'match', 'differs', 'even', 'odd', 'rise', 'fall'].includes(type) &&
         Number.isInteger(barrier) && barrier >= 0 && barrier <= 9 &&
         !(type === 'over' && barrier === 9) && !(type === 'under' && barrier === 0) &&
-        (!isParityContract(contract) || barrier === 0);
+        (!isBarrierlessContract(contract) || barrier === 0);
 };
 export const digitContractLabel = (contract: DigitContract): string =>
-    'Digit ' + contract.type + (isParityContract(contract) ? '' : ' ' + contract.barrier);
+    isDirectionalContract(contract) ? (contract.type === 'rise' ? 'Rise' : 'Fall') : 'Digit ' + contract.type + (isParityContract(contract) ? '' : ' ' + contract.barrier);
 export const digitContractKeyLabel = (key: string): string => {
     const [type, barrier] = key.split(':');
-    return type === 'even' || type === 'odd' ? type : type + ' ' + barrier;
+    return ['even', 'odd', 'rise', 'fall'].includes(type) ? type : type + ' ' + barrier;
 };
 export function digitContractWins(contract: DigitContract, digit: number): boolean {
     switch (contract.type) {
@@ -24,6 +27,7 @@ export function digitContractWins(contract: DigitContract, digit: number): boole
         case 'differs': return digit !== contract.barrier;
         case 'even': return digit % 2 === 0;
         case 'odd': return digit % 2 === 1;
+        default: throw new Error('Directional contracts require full historical prices');
     }
 }
 export type StrategyContext = Readonly<{
@@ -50,6 +54,8 @@ export type BacktestConfig = Readonly<{
     dynamicStake?: boolean;
     /** Fixed contract duration in observed ticks, independent of purchase delay. */
     durationTicks?: number;
+    /** Directional settlement uses the next observed tick as entry spot. */
+    directionalEntry?: boolean;
     /** Extra market ticks between decision and modeled purchase, then the configured duration to settle. */
     purchaseDelayTicks?: number;
     /** Market ticks to wait after settlement before evaluating the next decision. */
@@ -69,6 +75,9 @@ export type JournalTrade = Readonly<{
     purchaseEpoch: number;
     purchaseDigit: number;
     settlementEpoch: number;
+    entrySpotEpoch?: number;
+    entrySpotPrice?: string;
+    settlementPrice?: string;
     entryDigit: number;
     settlementDigit: number;
     contract: string;
@@ -124,7 +133,7 @@ export type BacktestResult = {
 
 const positiveInteger = (value: number) => Number.isSafeInteger(value) && value > 0;
 export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfig, strategy: HistoricalStrategy): BacktestResult {
-    const { startingBalanceCents, stakeCents, maxTrades, maxLossCents, durationTicks = 1, purchaseDelayTicks = 0, settlementCooldownTicks = 0 } = config;
+    const { startingBalanceCents, stakeCents, maxTrades, maxLossCents, durationTicks = 1, directionalEntry = false, purchaseDelayTicks = 0, settlementCooldownTicks = 0 } = config;
     if (!Number.isSafeInteger(durationTicks) || durationTicks < 1 || durationTicks > 10) throw new Error('Contract duration must be 1 to 10 whole ticks');
     if (![purchaseDelayTicks, settlementCooldownTicks].every(value => Number.isSafeInteger(value) && value >= 0 && value <= 100)) {
         throw new Error('Execution delays must be whole ticks between 0 and 100');
@@ -136,6 +145,7 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
     }
     for (let i = 0; i < ticks.length; i++) {
         const tick = ticks[i];
+        if (directionalEntry && !validPrice(tick.price, tick.digit)) throw new Error('Rise/Fall requires complete historical prices. Download fresh Deriv history.');
         if (!positiveInteger(tick.epoch) || !Number.isInteger(tick.digit) || tick.digit < 0 || tick.digit > 9 ||
             (i > 0 && tick.epoch <= ticks[i - 1].epoch)) {
             throw new Error('Ticks must be valid and strictly chronological');
@@ -176,10 +186,11 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
     // The contract settles on the last tick of its configured duration after modeled purchase.
     for (let i = 1; i < ticks.length; i++) {
         if (completed >= maxTrades) { stopReason = 'trade_limit'; break; }
-        if (i + purchaseDelayTicks + durationTicks - 1 >= ticks.length) break; // No complete contract fits in this window.
+        if (i + purchaseDelayTicks + durationTicks - 1 + Number(directionalEntry) >= ticks.length) break; // No complete contract fits in this window.
         const decisionTick = ticks[i - 1];
         const contract = strategy({ previousTick: { ...decisionTick }, lastWon, completed, balanceCents: balance, profitCents: balance - startingBalanceCents, variables, cycleValues });
         if (contract === null) continue;
+        if (isDirectionalContract(contract) !== directionalEntry) throw new Error('Contract family does not match configured settlement model');
         if (!validDigitContract(contract)) throw new Error('Unsupported digit contract');
         const actualStake = contract.stakeCents ?? stakeCents;
         if (!positiveInteger(actualStake)) throw new Error('Invalid proposed stake');
@@ -192,9 +203,10 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
         if (!Number.isSafeInteger(markup) || markup < 0) throw new Error('Invalid estimated markup');
         if (!Number.isSafeInteger(turnoverCents + actualStake) || !Number.isSafeInteger(estimatedMarkupCents + markup)) throw new Error('Totals exceeded safe integer precision');
         const purchaseTick = ticks[i - 1 + purchaseDelayTicks];
-        i += purchaseDelayTicks + durationTicks - 1;
+        const entrySpot = directionalEntry ? ticks[i + purchaseDelayTicks] : undefined;
+        i += purchaseDelayTicks + durationTicks - 1 + Number(directionalEntry);
         const digit = ticks[i].digit;
-        lastWon = digitContractWins(contract, digit);
+        lastWon = entrySpot ? (contract.type === 'rise' ? comparePrices(ticks[i].price!, entrySpot.price!) > 0 : comparePrices(ticks[i].price!, entrySpot.price!) < 0) : digitContractWins(contract, digit);
         const tradeProfit = lastWon ? payout - actualStake : -actualStake;
         balance += tradeProfit;
         if (!Number.isSafeInteger(balance)) throw new Error('Balance exceeded safe integer precision');
@@ -224,6 +236,7 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
         if (config.captureJournal) journal.push({
             trade: completed, entryEpoch: decisionTick.epoch, purchaseEpoch: purchaseTick.epoch, purchaseDigit: purchaseTick.digit,
             settlementEpoch: ticks[i].epoch, entryDigit: decisionTick.digit, settlementDigit: digit, contract: key,
+            ...(entrySpot ? { entrySpotEpoch: entrySpot.epoch, entrySpotPrice: entrySpot.price, settlementPrice: ticks[i].price } : {}),
             stakeCents: actualStake, quotedPayoutCents: payout, receivedCents: lastWon ? payout : 0,
             won: lastWon, profitCents: tradeProfit, balanceCents: balance,
         });

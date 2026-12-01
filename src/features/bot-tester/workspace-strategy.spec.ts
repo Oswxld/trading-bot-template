@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
 import { compileWorkspace } from './workspace-strategy';
 import { backtest } from './backtest';
 
@@ -54,7 +56,7 @@ describe('workspace strategy adapter', () => {
     });
     it('rejects unsupported markets, durations, dynamic stake and extra instructions', () => {
         for (const source of [
-            xml().replace('1HZ100V', 'R_100'),
+            xml().replace('1HZ100V', 'R_75'),
             xml().replace('name="DURATIONTYPE_LIST">t', 'name="DURATIONTYPE_LIST">m'),
             xml().replace('type="math_number"><field name="NUM">1.25', 'type="variables_get"><field name="NUM">1.25'),
             xml().replace('<block type="trade_again"/>', '<block type="variables_set"><next><block type="trade_again"/></next></block>'),
@@ -229,5 +231,32 @@ describe('variable stake replay', () => {
         const bot = compile(botXml(1, 10));
         expect(backtest(ticks, { ...config, initialize: bot.initialize, continueAfterSettlement: bot.continueAfterSettlement }, bot.strategy))
             .toMatchObject({ completed: 1, stopReason: 'insufficient_balance', turnoverCents: 100 });
+    });
+});
+
+describe('bundled Digit Over/Under bot', () => {
+    const source = readFileSync(resolve(process.cwd(), 'src/xml/ready-bots/digit-over-under.xml'), 'utf8');
+    const loaded = (accountCurrency?: string, input = source) =>
+        compileWorkspace(new DOMParser().parseFromString(input, 'application/xml').documentElement, accountCurrency);
+    const config = { startingBalanceCents: 10000, stakeCents: 35, maxTrades: 100, maxLossCents: 1000, payoutCents: () => 70 };
+    const history = (digits: number[]) => digits.map((digit, i) => ({ digit, epoch: 100 + i * 2 }));
+
+    it('reads actual XML and uses account AUD instead of the stored USD label', () => {
+        const bot = loaded('AUD');
+        expect(bot).toMatchObject({ currency: 'AUD', symbol: 'R_100', stakeCents: 35, dynamicStake: false });
+        expect(bot.contracts).toEqual([{ type: 'under', barrier: 5 }, { type: 'over', barrier: 5 }]);
+        const result = backtest(history([6, 3, 9, 5, 8]), { ...config, initialize: bot.initialize, continueAfterSettlement: bot.continueAfterSettlement }, bot.strategy);
+        expect(result).toMatchObject({ completed: 4, wins: 2, losses: 2, profitCents: 0, contractCounts: { 'under:5': 3, 'over:5': 1 } });
+    });
+    it('reads AUD from the account when the non-serializable currency label is missing', () => {
+        expect(loaded('AUD', source.replace('<field name="CURRENCY_LIST">USD</field>', '')).currency).toBe('AUD');
+        expect(compileWorkspace(new DOMParser().parseFromString(xml().replace('<field name="CURRENCY_LIST">USD</field>', ''), 'application/xml').documentElement, 'AUD').currency).toBe('AUD');
+    });
+    it('honors the original 20-trade limit, profit target and loss cutoff', () => {
+        const bot = loaded('AUD');
+        const run = (digits: number[], payout: number) => backtest(history(digits), { ...config, payoutCents: () => payout, initialize: bot.initialize, continueAfterSettlement: bot.continueAfterSettlement }, bot.strategy);
+        expect(run(Array.from({ length: 30 }, (_, i) => i % 4 < 2 ? 6 : 3), 70)).toMatchObject({ completed: 20, stopReason: 'strategy_stop' });
+        expect(run(Array(30).fill(8), 70)).toMatchObject({ completed: 9, profitCents: -315, stopReason: 'strategy_stop' });
+        expect(run(Array.from({ length: 30 }, (_, i) => i % 2 ? 3 : 8), 135)).toMatchObject({ completed: 5, profitCents: 500, stopReason: 'strategy_stop' });
     });
 });

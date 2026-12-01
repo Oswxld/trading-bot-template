@@ -7,6 +7,7 @@ export type StrategyContext = Readonly<{
     completed: number;
     balanceCents: number;
     profitCents: number;
+    variables: Map<string, number>;
 }>;
 export type HistoricalStrategy = (context: StrategyContext) => DigitContract | null;
 
@@ -19,6 +20,7 @@ export type BacktestConfig = Readonly<{
     maxLossCents: number;
     /** Explicit scenario quote, inclusive of stake, AFTER all customer trading costs. */
     payoutCents: (contract: DigitContract) => number;
+    initialize?: (context: StrategyContext) => void;
     continueAfterSettlement?: (context: StrategyContext) => boolean;
 }>;
 
@@ -70,6 +72,10 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
     let longestLossStreak = 0;
     let lastWon: boolean | null = null;
     let lastSettlementEpoch: number | null = null;
+    const variables = new Map<string, number>();
+    if (ticks.length && config.initialize) config.initialize({
+        previousTick: { ...ticks[0] }, lastWon: null, completed: 0, balanceCents: balance, profitCents: 0, variables,
+    });
     let stopReason: BacktestResult['stopReason'] = 'history_exhausted';
     // Decide from the previous tick only; settle on the next observed tick.
     for (let i = 1; i < ticks.length; i++) {
@@ -77,7 +83,7 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
         if (balance < stakeCents) { stopReason = 'insufficient_balance'; break; }
         // Do not open a contract whose maximum loss would exceed the session budget.
         if (startingBalanceCents - balance + stakeCents > maxLossCents) { stopReason = 'loss_limit'; break; }
-        const contract = strategy({ previousTick: { ...ticks[i - 1] }, lastWon, completed, balanceCents: balance, profitCents: balance - startingBalanceCents });
+        const contract = strategy({ previousTick: { ...ticks[i - 1] }, lastWon, completed, balanceCents: balance, profitCents: balance - startingBalanceCents, variables });
         if (contract === null) continue;
         if (!['over', 'under'].includes(contract.type) || !Number.isInteger(contract.barrier) ||
             contract.barrier < 0 || contract.barrier > 9) throw new Error('Unsupported digit contract');
@@ -98,7 +104,7 @@ export function backtest(ticks: readonly HistoricalTick[], config: BacktestConfi
         if (completed % stride === 0) balanceHistory.push({ trade: completed, balanceCents: balance });
         maxDrawdownCents = Math.max(maxDrawdownCents, peak - balance);
         if (config.continueAfterSettlement && !config.continueAfterSettlement({
-            previousTick: { ...ticks[i] }, lastWon, completed, balanceCents: balance, profitCents: balance - startingBalanceCents,
+            previousTick: { ...ticks[i] }, lastWon, completed, balanceCents: balance, profitCents: balance - startingBalanceCents, variables,
         })) { stopReason = 'strategy_stop'; break; }
     }
     if (stopReason === 'strategy_stop') { /* preserve explicit bot stop */ }

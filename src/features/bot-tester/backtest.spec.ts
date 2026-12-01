@@ -69,7 +69,7 @@ describe('trade journal and performance analytics', () => {
     it('records actual executed trades and reconciles journal, contract statistics and balance', () => {
         const result = backtest(history(9, 2, 3, 0, 9), { ...config, captureJournal: true }, strictOver2);
         expect(result.journal).toHaveLength(4);
-        expect(result.journal[0]).toEqual({ trade: 1, entryEpoch: 1, settlementEpoch: 2, entryDigit: 9, settlementDigit: 2,
+        expect(result.journal[0]).toEqual({ trade: 1, entryEpoch: 1, purchaseEpoch: 1, purchaseDigit: 9, settlementEpoch: 2, entryDigit: 9, settlementDigit: 2,
             contract: 'over:2', stakeCents: 100, quotedPayoutCents: 131, receivedCents: 0, won: false, profitCents: -100, balanceCents: 900 });
         expect(result.journal[1]).toMatchObject({ receivedCents: 131, won: true, profitCents: 31, balanceCents: 931 });
         expect(result.journal.reduce((sum, row) => sum + row.profitCents, 0)).toBe(result.profitCents);
@@ -95,5 +95,43 @@ describe('trade journal and performance analytics', () => {
     it('leaves journal optional and distinguishes no trades from all wins', () => {
         expect(backtest(history(9, 8), config, strictOver2).journal).toEqual([]);
         expect(backtest(history(9, 8), config, () => null)).toMatchObject({ elapsedSeconds: null, firstEntryEpoch: null, profitFactor: null, averageProfitCents: null, longestWinStreak: 0 });
+    });
+});
+
+describe('execution delay scenarios', () => {
+    it('freezes the original decision across purchase delay and settles one tick after modeled purchase', () => {
+        const seen: number[] = [];
+        const result = backtest(history(9, 0, 8, 7, 2), { ...config, purchaseDelayTicks: 1, captureJournal: true }, ctx => {
+            seen.push(ctx.previousTick.digit);
+            return ctx.previousTick.digit >= 5 ? { type: 'over', barrier: 2 } : { type: 'under', barrier: 5 };
+        });
+        expect(seen).toEqual([9, 8]);
+        expect(result.journal.map(row => [row.entryEpoch, row.purchaseEpoch, row.settlementEpoch, row.entryDigit, row.purchaseDigit, row.settlementDigit, row.contract, row.won])).toEqual([
+            [1, 2, 3, 9, 0, 8, 'over:2', true], [3, 4, 5, 8, 7, 2, 'over:2', false],
+        ]);
+        expect(result).toMatchObject({ completed: 2, elapsedSeconds: 4, purchaseDelayTicks: 1, settlementCooldownTicks: 0 });
+    });
+    it('waits between settlements and decisions and never executes a partially observed contract', () => {
+        const result = backtest(history(9, 8, 7, 6, 5, 4, 3, 2), {
+            ...config, purchaseDelayTicks: 1, settlementCooldownTicks: 2, captureJournal: true,
+        }, strictOver2);
+        expect(result.journal.map(row => [row.entryEpoch, row.purchaseEpoch, row.settlementEpoch])).toEqual([[1, 2, 3], [5, 6, 7]]);
+        expect(result).toMatchObject({ completed: 2, elapsedSeconds: 6, stopReason: 'history_exhausted' });
+    });
+    it('preserves actual settlement information in after-purchase rules and honors their stop', () => {
+        const result = backtest(history(9, 0, 8, 7, 2), {
+            ...config, purchaseDelayTicks: 1, settlementCooldownTicks: 2,
+            continueAfterSettlement: ctx => { expect(ctx.previousTick.digit).toBe(8); return false; },
+        }, strictOver2);
+        expect(result).toMatchObject({ completed: 1, stopReason: 'strategy_stop', lastSettlementEpoch: 3 });
+    });
+    it('does not call strategy when a settlement cannot fit; rejects malformed delays', () => {
+        const strategy = jest.fn(strictOver2);
+        expect(backtest(history(9, 8), { ...config, purchaseDelayTicks: 1 }, strategy).completed).toBe(0);
+        expect(strategy).not.toHaveBeenCalled();
+        for (const delay of [-1, .5, 101, NaN]) {
+            expect(() => backtest(history(9, 8), { ...config, purchaseDelayTicks: delay }, strictOver2)).toThrow('whole ticks');
+            expect(() => backtest(history(9, 8), { ...config, settlementCooldownTicks: delay }, strictOver2)).toThrow('whole ticks');
+        }
     });
 });

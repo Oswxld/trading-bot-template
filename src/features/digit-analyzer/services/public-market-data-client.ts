@@ -10,7 +10,14 @@ const DEFAULT_KEEPALIVE_MS = 45_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 const READY_STATE_OPEN = 1;
 
+export type PublicDigitProposalRequest = {
+    proposal: 1; amount: number; basis: 'stake'; currency: 'USD' | 'AUD';
+    contract_type: 'DIGITOVER' | 'DIGITUNDER'; barrier: string;
+    underlying_symbol: 'R_100' | '1HZ100V'; duration: 1; duration_unit: 't';
+};
+
 export type PublicMarketRequest =
+    | PublicDigitProposalRequest
     | { ping: 1 }
     | { active_symbols: 'brief' | 'full' }
     | { ticks: string; subscribe: 1 }
@@ -64,6 +71,21 @@ const isAllowedRequest = (request: unknown): request is PublicMarketRequest => {
                 (typeof values.end === 'string' && /^[1-9]\d{0,9}$/.test(values.end) &&
                     typeof values.start === 'number' && Number.isSafeInteger(values.start) &&
                     values.start >= 1 && values.start <= Number(values.end) && values.subscribe === undefined)
+            );
+    }
+    // Quotes only: no buy, login, subscription, token, or arbitrary parameters.
+    if ('proposal' in values) {
+        return only(['proposal', 'amount', 'basis', 'currency', 'contract_type', 'barrier', 'underlying_symbol', 'duration', 'duration_unit']) &&
+            values.proposal === 1 && values.basis === 'stake' &&
+            typeof values.amount === 'number' && Number.isSafeInteger(Math.round(values.amount * 100)) &&
+            values.amount > 0 && values.amount <= 1000000 &&
+            Number(values.amount.toFixed(2)) === values.amount &&
+            (values.currency === 'USD' || values.currency === 'AUD') &&
+            (values.underlying_symbol === 'R_100' || values.underlying_symbol === '1HZ100V') &&
+            values.duration === 1 && values.duration_unit === 't' &&
+            typeof values.barrier === 'string' && (
+                (values.contract_type === 'DIGITOVER' && /^[0-8]$/.test(values.barrier)) ||
+                (values.contract_type === 'DIGITUNDER' && /^[1-9]$/.test(values.barrier))
             );
     }
     if ('forget' in values) {

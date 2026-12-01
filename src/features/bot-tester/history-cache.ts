@@ -1,5 +1,6 @@
 import type { HistoricalTick } from './backtest';
 import type { TesterSymbol } from './workspace-strategy';
+import { validPrice } from './market-prices';
 import { isTesterSymbol, tickInterval } from './markets';
 
 const DB_NAME = 'bot-tester-public-history-v1';
@@ -15,6 +16,7 @@ type CacheEntry = {
     lastEpoch: number;
     savedAt: number;
     digits: Uint8Array;
+    prices?: string[];
 };
 
 const keyFor = (symbol: TesterSymbol, count: number) => symbol + ':' + count;
@@ -34,13 +36,19 @@ export function encodeHistory(symbol: TesterSymbol, ticks: readonly HistoricalTi
     const firstEpoch = ticks[0].epoch;
     if (!Number.isSafeInteger(firstEpoch) || firstEpoch < 1 || firstEpoch > 9999999999) throw new Error('Invalid historical timestamp');
     const digits = new Uint8Array(ticks.length);
+    const hasPrices = ticks.some(tick => tick.price !== undefined);
+    const prices = hasPrices ? new Array<string>(ticks.length) : undefined;
     for (let i = 0; i < ticks.length; i++) {
         const tick = ticks[i];
         if (tick.epoch !== firstEpoch + i * tickInterval(symbol) || tick.epoch > 9999999999 ||
             !Number.isInteger(tick.digit) || tick.digit < 0 || tick.digit > 9) throw new Error('Invalid or nonconsecutive cache ticks');
         digits[i] = tick.digit;
+        if (prices) {
+            if (!validPrice(tick.price, tick.digit)) throw new Error('Invalid or incomplete historical prices');
+            prices[i] = tick.price;
+        }
     }
-    return { version: VERSION, symbol, count: ticks.length, firstEpoch, lastEpoch: ticks[ticks.length - 1].epoch, savedAt, digits };
+    return { version: VERSION, symbol, count: ticks.length, firstEpoch, lastEpoch: ticks[ticks.length - 1].epoch, savedAt, digits, ...(prices ? { prices } : {}) };
 }
 
 export function decodeCachedHistory(value: unknown, symbol: TesterSymbol, count: number): { ticks: HistoricalTick[]; savedAt: number } {
@@ -52,12 +60,15 @@ export function decodeCachedHistory(value: unknown, symbol: TesterSymbol, count:
         entry.lastEpoch !== entry.firstEpoch + (count - 1) * tickInterval(symbol) || entry.lastEpoch > 9999999999 ||
         typeof entry.savedAt !== 'number' || !Number.isSafeInteger(entry.savedAt) || entry.savedAt <= 0 ||
         entry.savedAt > 8640000000000000) throw new Error('Cached history is invalid; download it again');
+    if (entry.prices !== undefined && (!Array.isArray(entry.prices) || entry.prices.length !== count)) throw new Error('Cached prices are incomplete');
     const start = entry.firstEpoch;
     const ticks = new Array<HistoricalTick>(count);
     for (let i = 0; i < count; i++) {
         const digit = entry.digits[i];
         if (digit > 9) throw new Error('Cached history contains an invalid digit; download it again');
-        ticks[i] = { epoch: start + i * tickInterval(symbol), digit };
+        const price = entry.prices?.[i];
+        if (entry.prices && !validPrice(price, digit)) throw new Error('Cached price is invalid');
+        ticks[i] = { epoch: start + i * tickInterval(symbol), digit, ...(price !== undefined ? { price } : {}) };
     }
     return { ticks, savedAt: entry.savedAt };
 }

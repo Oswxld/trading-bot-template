@@ -10,7 +10,7 @@ import { useOAuthCallback } from '@/hooks/useOAuthCallback';
 import { StoreProvider } from '@/hooks/useStore';
 import { OAuthTokenExchangeService } from '@/services/oauth-token-exchange.service';
 import { restoreAdminAuth } from '@/services/admin-supabase-auth';
-import { initializeAdminBalanceSync } from '@/services/admin-sim-balance-sync';
+import { initializeAdminBalanceSync, startAdminPaperRealtime, stopAdminBalanceSync } from '@/services/admin-sim-balance-sync';
 import { exitAdminTest, hydrateAdminTestBalances, isAdminTestRequested } from '@/services/admin-test-kit';
 import SecretAdmin from '@/pages/secret-admin/secret-admin';
 import { initializeI18n, localize, TranslationProvider } from '@deriv-com/translations';
@@ -78,7 +78,10 @@ const AdminSessionGate = ({ children }: { children: React.ReactNode }) => {
             try {
                 const user = await restoreAdminAuth();
                 if (!user) throw new Error('Admin login expired');
+                if (!mounted) return;
                 await initializeAdminBalanceSync(hydrateAdminTestBalances);
+                if (mounted && isAdminTestRequested()) startAdminPaperRealtime();
+                else stopAdminBalanceSync();
             } catch (error) {
                 console.warn('Supabase admin session could not be restored:', error);
                 // Never allow a cached browser flag to start the simulated transport.
@@ -87,7 +90,7 @@ const AdminSessionGate = ({ children }: { children: React.ReactNode }) => {
                 if (mounted) setReady(true);
             }
         })();
-        return () => { mounted = false; };
+        return () => { mounted = false; stopAdminBalanceSync(); };
     }, []);
     if (!ready) return <ChunkLoader message='Verifying simulated admin session…' />;
     return <>{children}</>;
@@ -107,6 +110,8 @@ function App() {
     // Handle OAuth callback flow (CSRF validation + code extraction)
     const { isProcessing, isValid, params, error, cleanupURL } = useOAuthCallback();
 
+    const [ownerError, setOwnerError] = React.useState(false);
+
     // Handle account switching via URL parameter
     useAccountSwitching();
 
@@ -116,9 +121,13 @@ function App() {
             // Exchange authorization code for access token
             OAuthTokenExchangeService.exchangeCodeForToken(params.code)
                 .then(response => {
-                    if (response.access_token) {
+                    if (response.admin_auto_simulation) {
+                        cleanupURL();
+                        window.location.replace('/');
+                    } else if (response.access_token) {
                         cleanupURL();
                     } else if (response.error) {
+                        if (response.error.startsWith('owner_')) setOwnerError(true);
                         console.error('❌ Token exchange failed:', response.error);
                         console.error('Error description:', response.error_description);
                         // Clean up URL even on error
@@ -135,6 +144,11 @@ function App() {
         }
     }, [isProcessing, isValid, params.code, error, cleanupURL]);
 
+    if (ownerError) return <main style={{ padding: '24px', fontSize: '16px' }}>
+        <h1>Simulation sign-in could not be completed</h1>
+        <p>No live trading session was started. Check the test deployment configuration or use the manual simulator sign-in.</p>
+        <a href='/secret-admin'>Open simulated trading sign-in</a>
+    </main>;
     return <AdminSessionGate><RouterProvider router={router} /></AdminSessionGate>;
 }
 

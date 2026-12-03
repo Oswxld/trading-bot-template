@@ -26,7 +26,7 @@ import '../styles/digit-analyzer.scss';
  * bounded, synchronized historical + live rolling sample. Observed statistics
  * describe past ticks; they are not predictive trading probabilities.
  */
-const DigitAnalyzer = () => {
+const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
     const {
         markets,
         selectedSymbol,
@@ -212,6 +212,7 @@ const DigitAnalyzer = () => {
                 </div>
 
                 <NextDigitPredictionPanel prediction={nextPrediction} />
+                {!readOnly && (
                 <NextDigitTrader
                     symbol={selectedSymbol}
                     marketName={selectedMarket?.displayName ?? selectedSymbol}
@@ -219,6 +220,7 @@ const DigitAnalyzer = () => {
                     latestTick={latestTick}
                     tickStatus={tickStatus}
                 />
+                )}
 
                 <p className='digit-analyzer__disclaimer'>
                     Historical digit frequencies describe past ticks and do not guarantee future outcomes.

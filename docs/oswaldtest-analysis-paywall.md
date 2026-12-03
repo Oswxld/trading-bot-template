@@ -1,0 +1,5 @@
+# OswaldTest analysis paywall pilot
+
+Uses the existing verified same-origin identity endpoint to retrieve current access on opening the Analysis tab. Only a validated positive response renders the read-only historical and live analytics. Missing credentials, simulated identities, unavailable responses and inactive sites fail closed. Price and currency come from Supabase; no new tables, licenses or payment channels.
+
+This is a UI pilot, not a strong server-side entitlement boundary for the existing browser-calculated statistics. Move proprietary paid calculations to a server endpoint enforcing the same entitlement before accepting money. The checkout control is disabled and explicitly indicates that no money is collected. No simulated identity bypass or paid trading automation is included. Other sites retain their existing behavior. Test genuine login, denied and granted access, disabled paywall, account change, deep link, inactive site and failed API responses before enabling checkout.

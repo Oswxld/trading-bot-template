@@ -1,0 +1,28 @@
+.analysis-paywall {
+    display: grid;
+    place-items: start center;
+    min-height: 60vh;
+    padding: 32px 16px;
+    overflow: auto;
+    color: var(--text-general);
+    &__card {
+        width: min(100%, 480px);
+        box-sizing: border-box;
+        padding: 28px;
+        border: 1px solid var(--border-normal);
+        border-radius: 16px;
+        background: var(--general-main-1);
+        display: grid;
+        gap: 14px;
+        font-size: 14px;
+        line-height: 1.6;
+    }
+    &__eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .12em; }
+    h2 { font-size: 24px; line-height: 1.3; margin: 0; }
+    p { margin: 0; }
+    &__price { font-size: 32px; font-weight: 700; }
+    &__disclaimer { font-size: 12px; }
+    button { padding: 12px; border-radius: 8px; border: 1px solid var(--border-normal); background: var(--general-section-1); color: var(--text-general); cursor: pointer; font: inherit; font-weight: 600; }
+    button:disabled { cursor: not-allowed; opacity: .65; }
+    button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+}

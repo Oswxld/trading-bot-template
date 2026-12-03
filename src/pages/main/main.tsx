@@ -15,6 +15,7 @@ import { api_base, updateWorkspaceName } from '@/external/bot-skeleton';
 import { CONNECTION_STATUS } from '@/external/bot-skeleton/services/api/observables/connection-status-stream';
 import { isDbotRTL } from '@/external/bot-skeleton/utils/workspace';
 import { useApiBase } from '@/hooks/useApiBase';
+import AnalysisPaywall from '@/features/digit-analyzer/components/analysis-paywall';
 import { useStore } from '@/hooks/useStore';
 import {
     disableUrlParameterApplication,
@@ -52,7 +53,7 @@ const TradingBots = lazy(() => import('../trading-bots'));
 const Tutorial = lazy(() => import('../tutorials'));
 
 const AppWrapper = observer(() => {
-    const { connectionStatus } = useApiBase();
+    const { connectionStatus, isAuthorized, activeLoginid } = useApiBase();
     const { dashboard, load_modal, run_panel, quick_strategy, summary_card, blockly_store } = useStore();
     const { is_loading } = blockly_store;
     const {
@@ -428,7 +429,13 @@ const AppWrapper = observer(() => {
                                 id='id-analysis'
                             >
                                 <Suspense fallback={<ChunkLoader message={localize('Loading Digit Analyzer...')} />}>
-                                    <DigitAnalyzer />
+                                    {window.location.origin === 'https://oswaldtest.vercel.app' ? (
+                                        active_tab === DBOT_TABS.ANALYSIS && (
+                                            <AnalysisPaywall accountId={activeLoginid} authorized={isAuthorized} onLogin={handleLoginGeneration}>
+                                                <DigitAnalyzer readOnly />
+                                            </AnalysisPaywall>
+                                        )
+                                    ) : <DigitAnalyzer />}
                                 </Suspense>
                             </div>
                             <div

@@ -42,7 +42,7 @@ export default function AnalysisCheckoutPreview({ access, onRefresh, loadMethods
                     <div className='analysis-paywall__price'>{price}</div>
                     <p>One-time Analysis Tool license for your verified account on this website.</p>
                     <button className='analysis-paywall__primary' type='button' onClick={() => setOpen(true)}>
-                        Continue to checkout preview
+                        Continue to checkout
                     </button>
                     <button type='button' onClick={onRefresh}>Refresh access</button>
                 </>
@@ -56,7 +56,7 @@ export default function AnalysisCheckoutPreview({ access, onRefresh, loadMethods
                         <strong>{price}</strong>
                     </div>
                     <p className='analysis-paywall__preview-note' role='note'>
-                        {pilot ? 'Owner-only live payment test. You will receive a real M-Pesa prompt for KSh 5. This does not immediately unlock access.' : 'Checkout preview only. Payment submission is unavailable.'}
+                        {pilot ? 'OswaldTest live payment test. You will receive a real M-Pesa prompt for KSh 5. This does not immediately unlock access.' : 'Checkout preview only. Payment submission is unavailable.'}
                     </p>
                     <div className='analysis-paywall__method' aria-label='Configured payment methods'>
                         <strong>Configured payment methods</strong>
@@ -69,7 +69,7 @@ export default function AnalysisCheckoutPreview({ access, onRefresh, loadMethods
                                 methods.map(method => (
                                     <fieldset key={method.method} disabled className='analysis-paywall__method'>
                                         <legend>{method.method === 'mpesa' ? 'M-Pesa' : 'Binance Pay'}</legend>
-                                        <p>{method.currency} · {pilot && method.method === 'mpesa' ? 'Available for owner payment test' : method.status === 'inactive' ? 'Configured — inactive' : 'Configured — payment integration pending'}</p>
+                                        <p>{method.currency} · {pilot && method.method === 'mpesa' ? 'Available for live payment test' : method.status === 'inactive' ? 'Configured — inactive' : 'Configured — payment integration pending'}</p>
 
                                     </fieldset>
                                 ))}

@@ -25,7 +25,7 @@ export default function AnalysisLiveCheckout({quote,submitCheckout}:{quote:Pilot
         } finally {setBusy(false);inFlight.current=false;setPhone('');setConfirmed(false);}
     };
     return <div className='analysis-paywall__method'>
-        <strong>M-Pesa — live owner test</strong>
+        <strong>M-Pesa — live payment test</strong>
         <p>Recipient: {quote.recipient} · Till {quote.shortcode}</p>
         <p>Amount: KSh {quote.amount}</p>
         <label htmlFor='analysis-live-phone'>Your M-Pesa phone number</label>

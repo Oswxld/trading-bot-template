@@ -23,3 +23,7 @@ The server-only checkout request builder constructs a signed M-Pesa request matc
 ## Owner-only real STK pilot
 
 The same-origin authenticated checkout action fetches a fresh central owner-only quote, validates the phone and request ID, then sends the signed request to the existing real checkout Edge Function. The customer must explicitly authorize the KES 5 request, and the destination is the registered Meridian Analysis Till. The result remains pending until independent verification. No PIN collection and no automatic retry. Central v28 checkout and v29 check-access require the configured owner account, existing payment/live flags, merchant enabled and active saved channel. No other site is enabled. No new provider account or credential. Existing test-only fixtures remain separate.
+
+## OswaldTest live test rollout
+
+Supersedes the owner-only restriction above. Central checkout v29 and access v30 no longer require a designated individual account ID. Genuine Deriv identity verification, signed site binding, explicit phone authorization, the KES 5 pilot amount, the saved developer destination, and existing merchant/live activation controls remain required. The pilot is scoped to OswaldTest; no other website configuration is changed. Configure existing Edge Function secrets in the Supabase dashboard; no separate environment or owner account secret is required.

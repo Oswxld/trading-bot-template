@@ -39,7 +39,7 @@ export function createIdentityHandler({env=process.env,fetcher=fetch,clock=Date.
     if(!q||latest.analysis.reason!=='purchase_required')return fail('METHOD_UNAVAILABLE',409);
     let outbound;
     try{outbound=buildMpesaCheckoutRequest(session,{paymentId:body.paymentId,channelId:q.channel_id,amount:q.amount,phone:body.phone},{env,clock});}catch{return fail('BAD_REQUEST',400);}
-    // A real provider request, only after the central owner-only eligibility check.
+    // A real provider request, only after the central OswaldTest eligibility check.
     let res,data;
     try{res=await fetcher(outbound,{signal:AbortSignal.timeout(45000)});data=await res.json();}catch{return fail('CHECKOUT_OUTCOME_UNKNOWN',503);}
     if(!res.ok||data?.success!==true){
@@ -47,7 +47,7 @@ export function createIdentityHandler({env=process.env,fetcher=fetch,clock=Date.
       return fail(code,code==='CHECKOUT_OUTCOME_UNKNOWN'?503:409);
     }
     const p=data.payment, outcome=data.checkout?.outcome;
-    if(!p||p.id!==body.paymentId||p.method!=='mpesa'||p.currency!=='KES'||typeof p.amount!=='string'||!/^5(?:\\.0{1,8})?$/.test(p.amount)||p.status!=='pending'||!['accepted','unknown'].includes(outcome))return fail('CHECKOUT_OUTCOME_UNKNOWN',503);
+    if(!p||p.id!==body.paymentId||p.method!=='mpesa'||p.currency!=='KES'||typeof p.amount!=='string'||!/^5(?:\.0{1,8})?$/.test(p.amount)||p.status!=='pending'||!['accepted','unknown'].includes(outcome))return fail('CHECKOUT_OUTCOME_UNKNOWN',503);
     return respond({success:true,payment:{id:p.id,amount:p.amount,currency:'KES',status:'pending'},outcome},res.status===202?202:200);
    }
    const result=body.action==='register'?await client.registerLogin(session):await client.checkAccess(session);

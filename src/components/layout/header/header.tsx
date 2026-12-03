@@ -13,13 +13,14 @@ import { Localize } from '@deriv-com/translations';
 import { Header, useDevice, Wrapper } from '@deriv-com/ui';
 import { AppLogo } from '../app-logo';
 import AccountSwitcher from './account-switcher';
+import ThirdPartyIdentityStatus from './third-party-identity-status';
 import MenuItems from './menu-items';
 import MobileMenu from './mobile-menu';
 import './header.scss';
 
 const AppHeader = observer(() => {
     const { isDesktop } = useDevice();
-    const { isAuthorizing, activeLoginid, setIsAuthorizing, authData } = useApiBase();
+    const { isAuthorizing, isAuthorized, activeLoginid, setIsAuthorizing, authData } = useApiBase();
     const { client } = useStore() ?? {};
     const [authTimeout, setAuthTimeout] = useState(false);
     const is_account_regenerating = client?.is_account_regenerating || false;
@@ -263,6 +264,9 @@ const AppHeader = observer(() => {
                 </Wrapper>
                 <Wrapper variant='right'>{renderAccountSection('right')}</Wrapper>
             </Header>
+            {window.location.origin === 'https://oswaldtest.vercel.app' && (
+                <ThirdPartyIdentityStatus accountId={activeLoginid} authorized={isAuthorized && !is_account_regenerating} />
+            )}
         </>
     );
 });

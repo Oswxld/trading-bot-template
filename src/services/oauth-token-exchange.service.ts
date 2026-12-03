@@ -7,6 +7,7 @@ import brandConfig from '../../brand.config.json';
  */
 interface TokenExchangeResponse {
     access_token?: string;
+    identity_receipt?: string;
     // Client-only signal: causes one reload after a successfully verified OAuth login.
     admin_auto_simulation?: boolean;
     admin_session?: { access_token: string; refresh_token: string; expires_in?: number };
@@ -23,6 +24,7 @@ interface TokenExchangeResponse {
  */
 interface AuthInfo {
     access_token: string;
+    identity_receipt?: string;
     token_type: string;
     expires_in: number;
     expires_at: number; // Timestamp when token expires
@@ -74,6 +76,8 @@ export class OAuthTokenExchangeService {
      */
     static clearAuthInfo(): void {
         sessionStorage.removeItem('auth_info');
+        sessionStorage.removeItem('third_party_identity_consent');
+        sessionStorage.removeItem('third_party_identity_registered');
     }
 
     /**
@@ -255,6 +259,14 @@ export class OAuthTokenExchangeService {
                     authInfo.refresh_token = data.refresh_token;
                 }
 
+                // A new genuine login has a new receipt and requires its own
+                // explicit identity-recording consent. Never restore a previous consent.
+                sessionStorage.removeItem('third_party_identity_consent');
+                sessionStorage.removeItem('third_party_identity_registered');
+                if (!isLocalDev && window.location.origin === 'https://oswaldtest.vercel.app' &&
+                    typeof data.identity_receipt === 'string' && data.identity_receipt.length <= 1024) {
+                    authInfo.identity_receipt = data.identity_receipt;
+                }
                 // Store as JSON string
                 sessionStorage.setItem('auth_info', JSON.stringify(authInfo));
 

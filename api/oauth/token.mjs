@@ -9,6 +9,8 @@
  *   CLIENT_ID          - OAuth application ID for this client deployment
  *   OAUTH_REDIRECT_URI - Exact registered URI, e.g. https://client.example.com
  */
+import { issueLoginReceipt } from '../../server/third-party/login-receipt.mjs';
+
 const noStore = { 'Cache-Control': 'no-store', 'Content-Type': 'application/json; charset=utf-8' };
 
 const respond = (data, status) =>
@@ -189,10 +191,20 @@ export default {
             }
 
             diagnostic('ordinary_oauth_path');
+            // Only the genuine OAuth path can receive a login receipt. Owner
+            // simulation returns earlier and never gets one. Misconfigured
+            // identity integration must not interrupt ordinary Deriv login.
+            let identityReceipt;
+            try {
+                identityReceipt = issueLoginReceipt(result.access_token, result.expires_in) || undefined;
+            } catch {
+                diagnostic('identity_receipt_unavailable');
+            }
             // This app currently needs the token in the browser for Deriv WebSocket
             // account/OTP initialization. A later BFF design can use HttpOnly sessions.
             return respond({
                 access_token: result.access_token,
+                identity_receipt: identityReceipt,
                 token_type: typeof result.token_type === 'string' ? result.token_type : 'Bearer',
                 expires_in: typeof result.expires_in === 'number' ? result.expires_in : 3600,
                 scope: typeof result.scope === 'string' ? result.scope : undefined,

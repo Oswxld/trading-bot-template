@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { isAdminTestRequested } from '@/services/admin-test-kit';
 import { OAuthTokenExchangeService } from '@/services/oauth-token-exchange.service';
 import { parseAnalysisAccess, type AnalysisAccess } from './analysis-access';
+import AnalysisCheckoutPreview from './analysis-checkout-preview';
 import './analysis-paywall.scss';
 
 type Props = { accountId: string; authorized: boolean; onLogin: () => void; children: ReactNode };
@@ -73,13 +74,8 @@ export default function AnalysisPaywall({ accountId, authorized, onLogin, childr
                     <p>This website is not currently offering Analysis Tool access.</p>
                 ) : (
                     <>
-                        <p>Explore live and historical market ticks, digit distributions and observed statistical patterns.</p>
-                        <div className='analysis-paywall__price'>{access.currency} {access.price}</div>
-                        <p>One-time Analysis Tool license for your verified account on this website.</p>
-                        <button type='button' disabled>Checkout not available yet</button>
-                        <p role='note'>Payment is not enabled in this test. No money will be collected.</p>
-                        <button type='button' onClick={() => setAttempt(a => a + 1)}>Refresh access</button>
-                        <p className='analysis-paywall__disclaimer'>Historical observations do not predict future outcomes or guarantee trading profits. This is a market statistics tool, not investment advice.</p>
+                        <AnalysisCheckoutPreview key={JSON.stringify([receipt, accountId, access.price, access.currency, attempt])}
+                            access={access} onRefresh={() => setAttempt(a => a + 1)} />
                     </>
                 )}
             </div>

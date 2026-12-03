@@ -65,7 +65,9 @@ export default function AnalysisPaywall({ accountId, authorized, onLogin, childr
             latest.currency !== access.currency) throw new Error('Access or price changed. Return and refresh access.');
         const methods = parsePreviewPaymentMethods(data.payment_methods);
         if (methods === null) throw new Error('Payment configurations could not be retrieved.');
-        return { methods, pilot: parsePilotQuote(data.pilot_checkout) };
+        const pending = data.pending_payment;
+        if (pending != null && (typeof pending.id !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(pending.id) || pending.status !== 'pending')) throw new Error('Invalid pending payment');
+        return { methods, pilot: parsePilotQuote(data.pilot_checkout), pendingPaymentId: pending?.id ?? null };
     }, [ready, access, accountId, receipt, token]);
     const submitCheckout = useCallback(async (phone: string, paymentId: string): Promise<PilotResult> => {
         if (!ready || !access || access.price !== '5.00' || access.currency !== 'KES' || isAdminTestRequested() ||

@@ -3,16 +3,16 @@ import { normalizePreviewPhone } from './analysis-checkout-phone';
 import type { PilotQuote, PilotResult, CheckPilotStatus } from './analysis-live-checkout-types';
 
 type Stage = 'idle' | 'sending' | 'sent' | 'verifying' | 'success' | 'failed' | 'cancelled' | 'expired' | 'review';
-type Props = { quote: PilotQuote; submitCheckout: (phone: string, id: string) => Promise<PilotResult>; checkPaymentStatus: CheckPilotStatus; onRefresh: () => void };
-export default function AnalysisLiveCheckout({ quote, submitCheckout, checkPaymentStatus, onRefresh }: Props) {
+type Props = { quote: PilotQuote | null; initialPendingId?: string | null; submitCheckout: (phone: string, id: string) => Promise<PilotResult>; checkPaymentStatus: CheckPilotStatus; onRefresh: () => void };
+export default function AnalysisLiveCheckout({ quote, initialPendingId, submitCheckout, checkPaymentStatus, onRefresh }: Props) {
     const [phone, setPhone] = useState('');
     const [confirmed, setConfirmed] = useState(false);
-    const [stage, setStage] = useState<Stage>('idle');
-    const [paymentId, setPaymentId] = useState('');
+    const [stage, setStage] = useState<Stage>(initialPendingId ? 'verifying' : 'idle');
+    const [paymentId, setPaymentId] = useState(initialPendingId ?? '');
     const [deadline, setDeadline] = useState(0);
     const [seconds, setSeconds] = useState(0);
     const [pollCycle, setPollCycle] = useState(0);
-    const [message, setMessage] = useState('');
+    const [message, setMessage] = useState(initialPendingId ? 'Resuming your existing payment. No additional STK push will be sent.' : '');
     const inFlight = useRef(false);
     const mounted = useRef(true);
     useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -57,7 +57,7 @@ export default function AnalysisLiveCheckout({ quote, submitCheckout, checkPayme
     }, [stage]);
     const start = async () => {
         const normalized = normalizePreviewPhone(phone);
-        if (!normalized || !confirmed || inFlight.current || locked) return;
+        if (!quote || !normalized || !confirmed || inFlight.current || locked) return;
         inFlight.current = true; setStage('sending'); setMessage('');
         const id = crypto.randomUUID(); setPaymentId(id);
         try {
@@ -69,17 +69,17 @@ export default function AnalysisLiveCheckout({ quote, submitCheckout, checkPayme
             if (!mounted.current) return;
             const code = e instanceof Error ? e.message : 'CHECKOUT_OUTCOME_UNKNOWN';
             if (['METHOD_UNAVAILABLE','PRICE_CHANGED','ALREADY_PURCHASED','PAYMENT_PENDING','CHECKOUT_CONFLICT','BAD_REQUEST'].includes(code)) {
-                setStage('review'); setMessage(code === 'PAYMENT_PENDING' ? 'A payment is already pending. Do not pay again.' : 'Checkout could not be started. Refresh access or contact support before retrying.');
+                setStage('review'); setMessage(code === 'PAYMENT_PENDING' ? 'A payment is already pending. Refresh access to resume it; do not pay again.' : 'Checkout could not be started. Refresh access or contact support before retrying.');
             } else { setStage('verifying'); setMessage('Request outcome unknown. Check your phone and wait for verification.'); }
         } finally {
             inFlight.current = false;
             if (mounted.current) { setPhone(''); setConfirmed(false); }
         }
     };
-    const retry = () => { setPaymentId(''); setMessage(''); setStage('idle'); };
+    const retry = () => { refreshRef.current(); };
     return <div className='analysis-paywall__method'>
-        <strong>M-Pesa — live payment test</strong>
-        <p>Recipient: {quote.recipient} · Till {quote.shortcode}</p>
+        <strong>{initialPendingId ? 'Existing M-Pesa payment' : 'M-Pesa — live payment test'}</strong>
+        {quote && !initialPendingId && <><p>Recipient: {quote.recipient} · Till {quote.shortcode}</p>
         <p>Amount: KSh {quote.amount}</p>
         <label htmlFor='analysis-live-phone'>Your M-Pesa phone number</label>
         <input id='analysis-live-phone' type='tel' inputMode='tel' maxLength={24} autoComplete='off' value={phone} disabled={locked} onChange={e => setPhone(e.target.value)} placeholder='07XX XXX XXX'/>
@@ -90,8 +90,8 @@ export default function AnalysisLiveCheckout({ quote, submitCheckout, checkPayme
                 <span>I authorize a real KSh 5 M-Pesa STK request to my phone for the displayed Till.</span>
                 <small>{confirmed ? 'Authorized' : 'Tap this box to authorize payment.'}</small>
             </span>
-        </label>
-        <button className={'analysis-paywall__primary analysis-paywall__pay--' + stage} type='button' disabled={locked || !confirmed || !normalizePreviewPhone(phone)} onClick={() => void start()}>
+        </label></>}
+        <button className={'analysis-paywall__primary analysis-paywall__pay--' + stage} type='button' disabled={!quote || locked || !confirmed || !normalizePreviewPhone(phone)} onClick={() => void start()}>
             {stage === 'sending' ? <><span className='analysis-paywall__spinner' aria-hidden='true'/> Sending STK push…</> :
              stage === 'sent' ? <><span aria-hidden='true'>🔒</span> STK push sent · {seconds}s</> :
              stage === 'verifying' ? <><span aria-hidden='true'>🔒</span> Awaiting verification</> :

@@ -1,6 +1,6 @@
 import type { PreviewPaymentMethod } from './analysis-payment-methods';
 export type PilotQuote = { channel_id: string; amount: '5.00'; currency: 'KES'; recipient: 'Meridian Analysis'; shortcode: '1979737' };
-export type CheckoutCatalog = { methods: PreviewPaymentMethod[]; pilot: PilotQuote | null };
+export type CheckoutCatalog = { methods: PreviewPaymentMethod[]; pilot: PilotQuote | null; pendingPaymentId: string | null };
 export type PilotResult = { outcome: 'accepted' | 'unknown'; paymentId: string };
 export function parsePilotQuote(v: unknown): PilotQuote | null {
     if (!v || typeof v !== 'object') return null;

@@ -62,7 +62,11 @@ export function createPilotIdentityClient({env=process.env,fetcher=fetch,clock=D
    if(!p||p.id!==paymentId||p.payment_method!=='mpesa'||p.currency!=='KES'||typeof p.amount!=='string'||!/^5(?:\.0{1,8})?$/.test(p.amount)||!['pending','paid','failed','cancelled','expired','refunded','partially_refunded','chargeback'].includes(p.status))throw error('INVALID_PILOT_RESPONSE');
    return {analysis:access,payment:{id:p.id,status:p.status}};
   }
-  if(endpoint==='third-party-check-access')return {analysis:access,payment_methods:parsePaymentMethods(data.payment_methods),pilot_checkout:parsePilotCheckout(data.pilot_checkout)};
+  if(endpoint==='third-party-check-access'){
+   const pending=data.pending_payment;
+   if(pending!=null&&(!UUID.test(pending.id??'')||pending.status!=='pending'))throw error('INVALID_PILOT_RESPONSE');
+   return {analysis:access,payment_methods:parsePaymentMethods(data.payment_methods),pilot_checkout:parsePilotCheckout(data.pilot_checkout),pending_payment:pending?{id:pending.id,status:'pending'}:null};
+  }
   if(!UUID.test(data.customer_id??'')||data.session_id!==session.id||typeof data.is_new_customer!=='boolean'||typeof data.is_new_login!=='boolean'||!access.website_active)throw error('INVALID_PILOT_RESPONSE');
   return {customer_id:data.customer_id,session_id:session.id,is_new_customer:data.is_new_customer,is_new_login:data.is_new_login,analysis:access};
  }

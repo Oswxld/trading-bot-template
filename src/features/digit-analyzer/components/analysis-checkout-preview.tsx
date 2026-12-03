@@ -1,19 +1,23 @@
 import { useEffect, useState } from 'react';
 import type { PreviewPaymentMethod } from './analysis-payment-methods';
 import type { AnalysisAccess } from './analysis-access';
+import { normalizePreviewPhone } from './analysis-checkout-phone';
 
 type Props = { access: AnalysisAccess; onRefresh: () => void; loadMethods: (signal: AbortSignal) => Promise<PreviewPaymentMethod[]> };
 
-// Read-only catalog preview; no payment submission or entitlement changes.
+// Local form validation and read-only catalog preview. No payment submission or entitlement changes.
 export default function AnalysisCheckoutPreview({ access, onRefresh, loadMethods }: Props) {
     const [open, setOpen] = useState(false);
     const [methods, setMethods] = useState<PreviewPaymentMethod[] | null>(null);
     const [failed, setFailed] = useState(false);
     const [retry, setRetry] = useState(0);
+    const [testPhone, setTestPhone] = useState('');
+    const [validated, setValidated] = useState(false);
+    const resetPhone = () => { setTestPhone(''); setValidated(false); };
     useEffect(() => {
         if (!open) return;
         const controller = new AbortController();
-        setMethods(null); setFailed(false);
+        setMethods(null); setFailed(false); setTestPhone(''); setValidated(false);
         void loadMethods(controller.signal).then(result => {
             if (!controller.signal.aborted) setMethods(result);
         }).catch(() => {
@@ -41,7 +45,7 @@ export default function AnalysisCheckoutPreview({ access, onRefresh, loadMethods
                 </>
             ) : (
                 <section className='analysis-paywall__checkout' aria-label='Analysis Tool checkout preview'>
-                    <button className='analysis-paywall__back' type='button' onClick={() => setOpen(false)}>← Back</button>
+                    <button className='analysis-paywall__back' type='button' onClick={() => { resetPhone(); setOpen(false); }}>← Back</button>
                     <h3>Unlock Analysis Tool</h3>
                     <p>One-time license · Read-only market statistics</p>
                     <div className='analysis-paywall__order'>
@@ -63,13 +67,27 @@ export default function AnalysisCheckoutPreview({ access, onRefresh, loadMethods
                                     <fieldset key={method.method} disabled className='analysis-paywall__method'>
                                         <legend>{method.method === 'mpesa' ? 'M-Pesa' : 'Binance Pay'}</legend>
                                         <p>{method.currency} · {method.status === 'inactive' ? 'Configured — inactive' : 'Configured — payment integration pending'}</p>
-                                        {method.method === 'mpesa' && <>
-                                            <label htmlFor='analysis-preview-phone'>M-Pesa phone number</label>
-                                            <input id='analysis-preview-phone' type='tel' placeholder='+254 7XX XXX XXX' autoComplete='off' />
-                                        </>}
+
                                     </fieldset>
                                 ))}
                     </div>
+                    {methods?.some(method => method.method === 'mpesa') && !failed && (
+                        <div className='analysis-paywall__method' aria-label='Local phone format test'>
+                            <strong>Test M-Pesa phone format</strong>
+                            <p>Use a sample number, not your personal number. This check runs only in your browser; no number is sent or saved.</p>
+                            <label htmlFor='analysis-preview-phone'>Sample phone number</label>
+                            <input id='analysis-preview-phone' type='tel' inputMode='tel' maxLength={24}
+                                value={testPhone} placeholder='+254 7XX XXX XXX' autoComplete='off'
+                                aria-invalid={validated && !normalizePreviewPhone(testPhone)}
+                                onChange={event => { setTestPhone(event.target.value); setValidated(false); }} />
+                            <button type='button' disabled={!testPhone.trim()} onClick={() => setValidated(true)}>Validate test number</button>
+                            {validated && <p role={normalizePreviewPhone(testPhone) ? 'status' : 'alert'}>
+                                {normalizePreviewPhone(testPhone)
+                                    ? 'Phone format accepted. No payment request or STK push was sent.'
+                                    : 'Enter a Kenyan mobile number in 07, 01 or +254 format.'}
+                            </p>}
+                        </div>
+                    )}
                     <button type='button' disabled>Payment unavailable in preview</button>
                 </section>
             )}

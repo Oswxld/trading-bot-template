@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {issueLoginReceipt,verifyLoginReceipt} from '../server/third-party/login-receipt.mjs';
 import {createIdentityHandler} from '../api/third-party/identity.mjs';
+import {parsePaymentMethods} from '../server/third-party/identity-client.mjs';
 const origin='https://oswaldtest.vercel.app',token='fixture-token',clock=()=>1800000000000;
 const clientId='11111111-1111-4111-8111-111111111111',customer='22222222-2222-4222-8222-222222222222';
 const env={OAUTH_REDIRECT_URI:origin,CLIENT_ID:'fixture-app',THIRD_PARTY_CLIENT_ID:clientId,THIRD_PARTY_SITE_SIGNING_SECRET:'ab'.repeat(32),THIRD_PARTY_API_URL:'https://fixture.supabase.co/functions/v1'};
@@ -50,4 +51,11 @@ test('upstream authentication failure is distinct from invalid local login recei
  const response=await handler(new Request(origin+'/api/third-party/identity',{method:'POST',headers:{origin,'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({action:'register',accountId:'FIXTURE_REAL',receipt})}));
  assert.equal(response.status,502);
  assert.equal((await response.json()).code,'UPSTREAM_AUTH_REJECTED');
+});
+
+test('payment method preview accepts only recognized disabled methods and strips private fields',()=>{
+ const row={method:'mpesa',currency:'KES',configured:true,available:false,status:'inactive',privateField:'fixture'};
+ assert.deepEqual(parsePaymentMethods([row]),[{method:'mpesa',currency:'KES',configured:true,available:false,status:'inactive'}]);
+ for(const value of [null,[{...row,available:true}],[row,row],[{...row,currency:'USD'}],[{...row,method:'unknown'}]])assert.equal(parsePaymentMethods(value),null);
+ assert.deepEqual(parsePaymentMethods([]),[]);
 });

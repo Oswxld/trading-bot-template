@@ -1,12 +1,26 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import type { PreviewPaymentMethod } from './analysis-payment-methods';
 import type { AnalysisAccess } from './analysis-access';
 
-type Props = { access: AnalysisAccess; onRefresh: () => void };
+type Props = { access: AnalysisAccess; onRefresh: () => void; loadMethods: (signal: AbortSignal) => Promise<PreviewPaymentMethod[]> };
 
-// UI-only pilot: no checkout request, payment method discovery, phone collection,
-// payment credentials, payment dispatch, or entitlement changes.
-export default function AnalysisCheckoutPreview({ access, onRefresh }: Props) {
+// Read-only catalog preview; no payment submission or entitlement changes.
+export default function AnalysisCheckoutPreview({ access, onRefresh, loadMethods }: Props) {
     const [open, setOpen] = useState(false);
+    const [methods, setMethods] = useState<PreviewPaymentMethod[] | null>(null);
+    const [failed, setFailed] = useState(false);
+    const [retry, setRetry] = useState(0);
+    useEffect(() => {
+        if (!open) return;
+        const controller = new AbortController();
+        setMethods(null); setFailed(false);
+        void loadMethods(controller.signal).then(result => {
+            if (!controller.signal.aborted) setMethods(result);
+        }).catch(() => {
+            if (!controller.signal.aborted) setFailed(true);
+        });
+        return () => controller.abort();
+    }, [open, retry, loadMethods]);
     const amount = new Intl.NumberFormat('en-KE', {
         minimumFractionDigits: 2, maximumFractionDigits: 2,
     }).format(Number(access.price));
@@ -35,15 +49,27 @@ export default function AnalysisCheckoutPreview({ access, onRefresh }: Props) {
                         <strong>{price}</strong>
                     </div>
                     <p className='analysis-paywall__preview-note' role='note'>
-                        Checkout preview only. Payment methods and payment submission are not enabled. No money will be collected.
+                        Checkout preview only. Saved payment configurations are shown below; payment submission is disabled. No money will be collected.
                     </p>
-                    <fieldset disabled className='analysis-paywall__method'>
-                        <legend>Planned payment method</legend>
-                        <label><input type='radio' checked readOnly name='preview-payment-method' /> M-Pesa</label>
-                        <p>Availability and payment total will be confirmed when payment integration is enabled.</p>
-                        <label htmlFor='analysis-preview-phone'>M-Pesa phone number</label>
-                        <input id='analysis-preview-phone' type='tel' placeholder='+254 7XX XXX XXX' autoComplete='off' />
-                    </fieldset>
+                    <div className='analysis-paywall__method' aria-label='Configured payment methods'>
+                        <strong>Configured payment methods</strong>
+                        {failed ? <>
+                            <p role='alert'>Payment configurations could not be loaded or your access has changed.</p>
+                            <button type='button' onClick={() => { setMethods(null); setFailed(false); setRetry(n => n + 1); }}>Retry</button>
+                            <button type='button' onClick={onRefresh}>Refresh access</button>
+                        </> : methods === null ? <p role='status'>Loading configured payment methods…</p> :
+                            methods.length === 0 ? <p>No payment methods have been configured for this website.</p> :
+                                methods.map(method => (
+                                    <fieldset key={method.method} disabled className='analysis-paywall__method'>
+                                        <legend>{method.method === 'mpesa' ? 'M-Pesa' : 'Binance Pay'}</legend>
+                                        <p>{method.currency} · {method.status === 'inactive' ? 'Configured — inactive' : 'Configured — payment integration pending'}</p>
+                                        {method.method === 'mpesa' && <>
+                                            <label htmlFor='analysis-preview-phone'>M-Pesa phone number</label>
+                                            <input id='analysis-preview-phone' type='tel' placeholder='+254 7XX XXX XXX' autoComplete='off' />
+                                        </>}
+                                    </fieldset>
+                                ))}
+                    </div>
                     <button type='button' disabled>Payment unavailable in preview</button>
                 </section>
             )}

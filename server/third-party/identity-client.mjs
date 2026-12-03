@@ -23,6 +23,15 @@ function analysis(value){
  if(value.reason!==reason||value.has_access!==(value.website_active&&(value.has_purchased||!value.paywall_enabled)))throw error('INVALID_PILOT_RESPONSE');
  return {website_active:value.website_active,has_purchased:value.has_purchased,paywall_enabled:value.paywall_enabled,has_access:value.has_access,price:value.price,currency:value.currency,reason};
 }
+export function parsePaymentMethods(value){
+ if(!Array.isArray(value)||value.length>2)return null;
+ const result=[],seen=new Set();
+ for(const row of value){
+  if(!row||typeof row!=='object'||Array.isArray(row)||!['mpesa','binance'].includes(row.method)||seen.has(row.method)||row.currency!==(row.method==='mpesa'?'KES':'USDT')||row.configured!==true||row.available!==false||!['inactive','integration_pending'].includes(row.status))return null;
+  seen.add(row.method);result.push({method:row.method,currency:row.currency,configured:true,available:false,status:row.status});
+ }
+ return result;
+}
 export function createPilotIdentityClient({env=process.env,fetcher=fetch,clock=Date.now,nonce=randomUUID}={}){
  const config=pilotConfig(env);
  async function call(endpoint,session){
@@ -43,7 +52,7 @@ export function createPilotIdentityClient({env=process.env,fetcher=fetch,clock=D
    throw error(code);
   }
   const access=analysis(data.analysis);
-  if(endpoint==='third-party-check-access')return {analysis:access};
+  if(endpoint==='third-party-check-access')return {analysis:access,payment_methods:parsePaymentMethods(data.payment_methods)};
   if(!UUID.test(data.customer_id??'')||data.session_id!==session.id||typeof data.is_new_customer!=='boolean'||typeof data.is_new_login!=='boolean'||!access.website_active)throw error('INVALID_PILOT_RESPONSE');
   return {customer_id:data.customer_id,session_id:session.id,is_new_customer:data.is_new_customer,is_new_login:data.is_new_login,analysis:access};
  }

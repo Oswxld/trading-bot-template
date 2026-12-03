@@ -1,8 +1,9 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { isAdminTestRequested } from '@/services/admin-test-kit';
 import { OAuthTokenExchangeService } from '@/services/oauth-token-exchange.service';
 import { parseAnalysisAccess, type AnalysisAccess } from './analysis-access';
 import AnalysisCheckoutPreview from './analysis-checkout-preview';
+import { parsePreviewPaymentMethods } from './analysis-payment-methods';
 import './analysis-paywall.scss';
 
 type Props = { accountId: string; authorized: boolean; onLogin: () => void; children: ReactNode };
@@ -48,6 +49,23 @@ export default function AnalysisPaywall({ accountId, authorized, onLogin, childr
 
     const current = ready && result?.receipt === receipt && result.accountId === accountId && result.attempt === attempt ? result : null;
     const access = current?.access;
+    const loadMethods = useCallback(async (signal: AbortSignal) => {
+        if (!ready || !access || isAdminTestRequested()) throw new Error('Access must be verified.');
+        const response = await fetch('/api/third-party/identity', {
+            method: 'POST', cache: 'no-store', credentials: 'same-origin', signal,
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+            body: JSON.stringify({ action: 'check', accountId, receipt }),
+        });
+        const data = await response.json();
+        const latest = response.ok && data?.success === true ? parseAnalysisAccess(data.analysis) : null;
+        if (signal.aborted || isAdminTestRequested() ||
+            OAuthTokenExchangeService.getAuthInfo()?.identity_receipt !== receipt ||
+            !latest || latest.reason !== 'purchase_required' || latest.price !== access.price ||
+            latest.currency !== access.currency) throw new Error('Access or price changed. Return and refresh access.');
+        const methods = parsePreviewPaymentMethods(data.payment_methods);
+        if (methods === null) throw new Error('Payment configurations could not be retrieved.');
+        return methods;
+    }, [ready, access, accountId, receipt, token]);
     if (access?.has_access) return <>{children}</>;
 
     return (
@@ -75,7 +93,7 @@ export default function AnalysisPaywall({ accountId, authorized, onLogin, childr
                 ) : (
                     <>
                         <AnalysisCheckoutPreview key={JSON.stringify([receipt, accountId, access.price, access.currency, attempt])}
-                            access={access} onRefresh={() => setAttempt(a => a + 1)} />
+                            access={access} loadMethods={loadMethods} onRefresh={() => setAttempt(a => a + 1)} />
                     </>
                 )}
             </div>

@@ -12,5 +12,10 @@
             "source": "/secret-admin",
             "destination": "/index.html"
         }
-    ]
+    ],
+    "functions": {
+        "api/third-party/identity.mjs": {
+            "maxDuration": 60
+        }
+    }
 }

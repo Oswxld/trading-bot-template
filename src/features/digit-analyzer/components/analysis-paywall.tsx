@@ -4,6 +4,7 @@ import { OAuthTokenExchangeService } from '@/services/oauth-token-exchange.servi
 import { parseAnalysisAccess, type AnalysisAccess } from './analysis-access';
 import AnalysisCheckoutPreview from './analysis-checkout-preview';
 import { parsePreviewPaymentMethods } from './analysis-payment-methods';
+import { parsePilotQuote, type PilotResult } from './analysis-live-checkout-types';
 import './analysis-paywall.scss';
 
 type Props = { accountId: string; authorized: boolean; onLogin: () => void; children: ReactNode };
@@ -64,7 +65,21 @@ export default function AnalysisPaywall({ accountId, authorized, onLogin, childr
             latest.currency !== access.currency) throw new Error('Access or price changed. Return and refresh access.');
         const methods = parsePreviewPaymentMethods(data.payment_methods);
         if (methods === null) throw new Error('Payment configurations could not be retrieved.');
-        return methods;
+        return { methods, pilot: parsePilotQuote(data.pilot_checkout) };
+    }, [ready, access, accountId, receipt, token]);
+    const submitCheckout = useCallback(async (phone: string, paymentId: string): Promise<PilotResult> => {
+        if (!ready || !access || access.price !== '5.00' || access.currency !== 'KES' || isAdminTestRequested() ||
+            OAuthTokenExchangeService.getAuthInfo()?.identity_receipt !== receipt) throw new Error('CHECKOUT_OUTCOME_UNKNOWN');
+        const res = await fetch('/api/third-party/identity', {
+            method: 'POST', cache: 'no-store', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+            body: JSON.stringify({ action: 'checkout', accountId, receipt, paymentId, phone }),
+        });
+        const data = await res.json();
+        if (!res.ok || data?.success !== true) throw new Error(typeof data?.code === 'string' ? data.code : 'CHECKOUT_OUTCOME_UNKNOWN');
+        if (data.payment?.id !== paymentId || data.payment?.status !== 'pending' ||
+            (data.outcome !== 'accepted' && data.outcome !== 'unknown')) throw new Error('CHECKOUT_OUTCOME_UNKNOWN');
+        return { outcome: data.outcome, paymentId };
     }, [ready, access, accountId, receipt, token]);
     if (access?.has_access) return <>{children}</>;
 
@@ -93,7 +108,7 @@ export default function AnalysisPaywall({ accountId, authorized, onLogin, childr
                 ) : (
                     <>
                         <AnalysisCheckoutPreview key={JSON.stringify([receipt, accountId, access.price, access.currency, attempt])}
-                            access={access} loadMethods={loadMethods} onRefresh={() => setAttempt(a => a + 1)} />
+                            access={access} loadMethods={loadMethods} submitCheckout={submitCheckout} onRefresh={() => setAttempt(a => a + 1)} />
                     </>
                 )}
             </div>

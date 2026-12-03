@@ -1,4 +1,5 @@
-import {createPilotIdentityClient} from '../../server/third-party/identity-client.mjs';
+import {buildMpesaCheckoutRequest} from '../../server/third-party/checkout-request.mjs';
+import {createPilotIdentityClient,pilotConfig} from '../../server/third-party/identity-client.mjs';
 import {IDENTITY_ORIGIN,identityEnabled,verifyLoginReceipt} from '../../server/third-party/login-receipt.mjs';
 const headers={'Cache-Control':'no-store','Content-Type':'application/json; charset=utf-8','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'};
 const respond=(body,status=200)=>new Response(JSON.stringify(body),{status,headers});
@@ -21,7 +22,9 @@ export function createIdentityHandler({env=process.env,fetcher=fetch,clock=Date.
   if(request.headers.get('sec-fetch-site')&&!['same-origin','none'].includes(request.headers.get('sec-fetch-site')))return fail('FORBIDDEN',403);
   let body;
   try{body=await readBody(request);}catch{return fail('BAD_REQUEST',400);}
-  if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==3||!['action','accountId','receipt'].every(k=>Object.hasOwn(body,k))||!['register','check'].includes(body.action)||typeof body.accountId!=='string'||!ACCOUNT.test(body.accountId)||/_ADMIN_TEST$/i.test(body.accountId))return fail('BAD_REQUEST',400);
+  if(!body||typeof body!=='object'||Array.isArray(body)||!['register','check','checkout'].includes(body.action)||typeof body.accountId!=='string'||!ACCOUNT.test(body.accountId)||/_ADMIN_TEST$/i.test(body.accountId))return fail('BAD_REQUEST',400);
+  const fields=body.action==='checkout'?['action','accountId','receipt','paymentId','phone']:['action','accountId','receipt'];
+  if(Object.keys(body).length!==fields.length||!fields.every(k=>Object.hasOwn(body,k)))return fail('BAD_REQUEST',400);
   const auth=request.headers.get('authorization')??'';
   if(!auth.startsWith('Bearer '))return fail('GENUINE_SESSION_REQUIRED',401);
   try{
@@ -30,6 +33,23 @@ export function createIdentityHandler({env=process.env,fetcher=fetch,clock=Date.
    // account membership. The browser cannot assert an account identity.
    const session={...verified,activeAccountId:body.accountId};
    const client=createPilotIdentityClient({env,fetcher,clock});
+   if(body.action==='checkout'){
+    if(pilotConfig(env).clientId!=='ac3c3fa1-e114-43ae-9000-78c52ad33aa2')return fail('FORBIDDEN',403);
+    const latest=await client.checkAccess(session), q=latest.pilot_checkout;
+    if(!q||latest.analysis.reason!=='purchase_required')return fail('METHOD_UNAVAILABLE',409);
+    let outbound;
+    try{outbound=buildMpesaCheckoutRequest(session,{paymentId:body.paymentId,channelId:q.channel_id,amount:q.amount,phone:body.phone},{env,clock});}catch{return fail('BAD_REQUEST',400);}
+    // A real provider request, only after the central owner-only eligibility check.
+    let res,data;
+    try{res=await fetcher(outbound,{signal:AbortSignal.timeout(45000)});data=await res.json();}catch{return fail('CHECKOUT_OUTCOME_UNKNOWN',503);}
+    if(!res.ok||data?.success!==true){
+      const code=['METHOD_UNAVAILABLE','PRICE_CHANGED','PAYMENT_PENDING','CHECKOUT_CONFLICT','ALREADY_PURCHASED','BAD_REQUEST'].includes(data?.code)?data.code:'CHECKOUT_OUTCOME_UNKNOWN';
+      return fail(code,code==='CHECKOUT_OUTCOME_UNKNOWN'?503:409);
+    }
+    const p=data.payment, outcome=data.checkout?.outcome;
+    if(!p||p.id!==body.paymentId||p.method!=='mpesa'||p.currency!=='KES'||typeof p.amount!=='string'||!/^5(?:\\.0{1,8})?$/.test(p.amount)||p.status!=='pending'||!['accepted','unknown'].includes(outcome))return fail('CHECKOUT_OUTCOME_UNKNOWN',503);
+    return respond({success:true,payment:{id:p.id,amount:p.amount,currency:'KES',status:'pending'},outcome},res.status===202?202:200);
+   }
    const result=body.action==='register'?await client.registerLogin(session):await client.checkAccess(session);
    return respond({success:true,...result});
   }catch(e){

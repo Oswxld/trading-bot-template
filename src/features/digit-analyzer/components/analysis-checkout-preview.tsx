@@ -2,13 +2,16 @@ import { useEffect, useState } from 'react';
 import type { PreviewPaymentMethod } from './analysis-payment-methods';
 import type { AnalysisAccess } from './analysis-access';
 import { normalizePreviewPhone } from './analysis-checkout-phone';
+import type { CheckoutCatalog, PilotQuote, PilotResult } from './analysis-live-checkout-types';
+import AnalysisLiveCheckout from './analysis-live-checkout';
 
-type Props = { access: AnalysisAccess; onRefresh: () => void; loadMethods: (signal: AbortSignal) => Promise<PreviewPaymentMethod[]> };
+type Props = { access: AnalysisAccess; onRefresh: () => void; loadMethods: (signal: AbortSignal) => Promise<CheckoutCatalog>; submitCheckout: (phone: string, paymentId: string) => Promise<PilotResult> };
 
 // Local form validation and read-only catalog preview. No payment submission or entitlement changes.
-export default function AnalysisCheckoutPreview({ access, onRefresh, loadMethods }: Props) {
+export default function AnalysisCheckoutPreview({ access, onRefresh, loadMethods, submitCheckout }: Props) {
     const [open, setOpen] = useState(false);
     const [methods, setMethods] = useState<PreviewPaymentMethod[] | null>(null);
+    const [pilot, setPilot] = useState<PilotQuote | null>(null);
     const [failed, setFailed] = useState(false);
     const [retry, setRetry] = useState(0);
     const [testPhone, setTestPhone] = useState('');
@@ -17,9 +20,9 @@ export default function AnalysisCheckoutPreview({ access, onRefresh, loadMethods
     useEffect(() => {
         if (!open) return;
         const controller = new AbortController();
-        setMethods(null); setFailed(false); setTestPhone(''); setValidated(false);
+        setMethods(null); setPilot(null); setFailed(false); setTestPhone(''); setValidated(false);
         void loadMethods(controller.signal).then(result => {
-            if (!controller.signal.aborted) setMethods(result);
+            if (!controller.signal.aborted) { setMethods(result.methods); setPilot(result.pilot); }
         }).catch(() => {
             if (!controller.signal.aborted) setFailed(true);
         });
@@ -53,7 +56,7 @@ export default function AnalysisCheckoutPreview({ access, onRefresh, loadMethods
                         <strong>{price}</strong>
                     </div>
                     <p className='analysis-paywall__preview-note' role='note'>
-                        Checkout preview only. Saved payment configurations are shown below; payment submission is disabled. No money will be collected.
+                        {pilot ? 'Owner-only live payment test. You will receive a real M-Pesa prompt for KSh 5. This does not immediately unlock access.' : 'Checkout preview only. Payment submission is unavailable.'}
                     </p>
                     <div className='analysis-paywall__method' aria-label='Configured payment methods'>
                         <strong>Configured payment methods</strong>
@@ -66,12 +69,12 @@ export default function AnalysisCheckoutPreview({ access, onRefresh, loadMethods
                                 methods.map(method => (
                                     <fieldset key={method.method} disabled className='analysis-paywall__method'>
                                         <legend>{method.method === 'mpesa' ? 'M-Pesa' : 'Binance Pay'}</legend>
-                                        <p>{method.currency} · {method.status === 'inactive' ? 'Configured — inactive' : 'Configured — payment integration pending'}</p>
+                                        <p>{method.currency} · {pilot && method.method === 'mpesa' ? 'Available for owner payment test' : method.status === 'inactive' ? 'Configured — inactive' : 'Configured — payment integration pending'}</p>
 
                                     </fieldset>
                                 ))}
                     </div>
-                    {methods?.some(method => method.method === 'mpesa') && !failed && (
+                    {!pilot && methods?.some(method => method.method === 'mpesa') && !failed && (
                         <div className='analysis-paywall__method' aria-label='Local phone format test'>
                             <strong>Test M-Pesa phone format</strong>
                             <p>Use a sample number, not your personal number. This check runs only in your browser; no number is sent or saved.</p>
@@ -88,7 +91,7 @@ export default function AnalysisCheckoutPreview({ access, onRefresh, loadMethods
                             </p>}
                         </div>
                     )}
-                    <button type='button' disabled>Payment unavailable in preview</button>
+                    {pilot && !failed ? <AnalysisLiveCheckout quote={pilot} submitCheckout={submitCheckout} /> : <button type='button' disabled>Payment unavailable</button>}
                 </section>
             )}
             <p className='analysis-paywall__disclaimer'>Historical observations do not predict future outcomes or guarantee trading profits. This is a market statistics tool, not investment advice.</p>

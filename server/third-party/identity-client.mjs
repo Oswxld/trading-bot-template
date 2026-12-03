@@ -32,6 +32,10 @@ export function parsePaymentMethods(value){
  }
  return result;
 }
+export function parsePilotCheckout(v){
+ if(!v||v.channel_id!=='b5163987-787d-471b-9603-c2af7fbbbf06'||v.amount!=='5.00'||v.currency!=='KES'||v.recipient!=='Meridian Analysis'||v.shortcode!=='1979737')return null;
+ return {channel_id:v.channel_id,amount:v.amount,currency:v.currency,recipient:v.recipient,shortcode:v.shortcode};
+}
 export function createPilotIdentityClient({env=process.env,fetcher=fetch,clock=Date.now,nonce=randomUUID}={}){
  const config=pilotConfig(env);
  async function call(endpoint,session){
@@ -52,7 +56,7 @@ export function createPilotIdentityClient({env=process.env,fetcher=fetch,clock=D
    throw error(code);
   }
   const access=analysis(data.analysis);
-  if(endpoint==='third-party-check-access')return {analysis:access,payment_methods:parsePaymentMethods(data.payment_methods)};
+  if(endpoint==='third-party-check-access')return {analysis:access,payment_methods:parsePaymentMethods(data.payment_methods),pilot_checkout:parsePilotCheckout(data.pilot_checkout)};
   if(!UUID.test(data.customer_id??'')||data.session_id!==session.id||typeof data.is_new_customer!=='boolean'||typeof data.is_new_login!=='boolean'||!access.website_active)throw error('INVALID_PILOT_RESPONSE');
   return {customer_id:data.customer_id,session_id:session.id,is_new_customer:data.is_new_customer,is_new_login:data.is_new_login,analysis:access};
  }

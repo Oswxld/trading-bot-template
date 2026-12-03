@@ -10,6 +10,7 @@ type Props = { access: AnalysisAccess; onRefresh: () => void; loadMethods: (sign
 // Local form validation and read-only catalog preview. No payment submission or entitlement changes.
 export default function AnalysisCheckoutPreview({ access, onRefresh, loadMethods, submitCheckout, checkPaymentStatus }: Props) {
     const [open, setOpen] = useState(false);
+    const [verificationOnly, setVerificationOnly] = useState(false);
     const [methods, setMethods] = useState<PreviewPaymentMethod[] | null>(null);
     const [pilot, setPilot] = useState<PilotQuote | null>(null);
     const [pendingPaymentId, setPendingPaymentId] = useState<string | null>(null);
@@ -42,14 +43,15 @@ export default function AnalysisCheckoutPreview({ access, onRefresh, loadMethods
                     <p>Explore live and historical market ticks, digit distributions and observed statistical patterns.</p>
                     <div className='analysis-paywall__price'>{price}</div>
                     <p>One-time Analysis Tool license for your verified account on this website.</p>
-                    <button className='analysis-paywall__primary' type='button' onClick={() => setOpen(true)}>
+                    <button className='analysis-paywall__primary' type='button' onClick={() => { setVerificationOnly(false); setOpen(true); }}>
                         Continue to checkout
                     </button>
+                    <button type='button' onClick={() => { setVerificationOnly(true); setOpen(true); }}>Already paid? Verify payment</button>
                     <button type='button' onClick={onRefresh}>Refresh access</button>
                 </>
             ) : (
                 <section className='analysis-paywall__checkout' aria-label='Analysis Tool checkout preview'>
-                    <button className='analysis-paywall__back' type='button' onClick={() => { resetPhone(); setOpen(false); }}>← Back</button>
+                    <button className='analysis-paywall__back' type='button' onClick={() => { resetPhone(); setVerificationOnly(false); setOpen(false); }}>← Back</button>
                     <h3>Unlock Analysis Tool</h3>
                     <p>One-time license · Read-only market statistics</p>
                     <div className='analysis-paywall__order'>
@@ -57,7 +59,7 @@ export default function AnalysisCheckoutPreview({ access, onRefresh, loadMethods
                         <strong>{price}</strong>
                     </div>
                     <p className='analysis-paywall__preview-note' role='note'>
-                        {pendingPaymentId ? 'You have an existing payment awaiting verification. Do not pay again.' : pilot ? 'OswaldTest live payment test. You will receive a real M-Pesa prompt for KSh 5. This does not immediately unlock access.' : 'Checkout preview only. Payment submission is unavailable.'}
+                        {pendingPaymentId ? 'You have an existing payment awaiting verification. Do not pay again.' : verificationOnly ? 'Checking for a previous payment on your verified account. No additional payment will be requested.' : pilot ? 'OswaldTest live payment test. You will receive a real M-Pesa prompt for KSh 5. This does not immediately unlock access.' : 'Checkout preview only. Payment submission is unavailable.'}
                     </p>
                     <div className='analysis-paywall__method' aria-label='Configured payment methods'>
                         <strong>Configured payment methods</strong>
@@ -75,7 +77,7 @@ export default function AnalysisCheckoutPreview({ access, onRefresh, loadMethods
                                     </fieldset>
                                 ))}
                     </div>
-                    {!pilot && !pendingPaymentId && methods?.some(method => method.method === 'mpesa') && !failed && (
+                    {!verificationOnly && !pilot && !pendingPaymentId && methods?.some(method => method.method === 'mpesa') && !failed && (
                         <div className='analysis-paywall__method' aria-label='Local phone format test'>
                             <strong>Test M-Pesa phone format</strong>
                             <p>Use a sample number, not your personal number. This check runs only in your browser; no number is sent or saved.</p>
@@ -92,7 +94,11 @@ export default function AnalysisCheckoutPreview({ access, onRefresh, loadMethods
                             </p>}
                         </div>
                     )}
-                    {(pilot || pendingPaymentId) && !failed ? <AnalysisLiveCheckout key={pendingPaymentId ?? 'new'} quote={pilot} initialPendingId={pendingPaymentId} submitCheckout={submitCheckout} checkPaymentStatus={checkPaymentStatus} onRefresh={onRefresh} /> : <button type='button' disabled>Payment unavailable</button>}
+                    {(pendingPaymentId || (!verificationOnly && pilot)) && !failed ? <AnalysisLiveCheckout key={pendingPaymentId ?? 'new'} quote={pilot} initialPendingId={pendingPaymentId} submitCheckout={submitCheckout} checkPaymentStatus={checkPaymentStatus} onRefresh={onRefresh} /> :
+                        verificationOnly ? (!failed && methods !== null && <div className='analysis-paywall__method'>
+                            <p role='status'>No pending payment was found for this account. Refresh access to check for an issued license. If you have a receipt but no access, contact support before paying again.</p>
+                            <button type='button' onClick={onRefresh}>Refresh access</button>
+                        </div>) : <button type='button' disabled>Payment unavailable</button>}
                 </section>
             )}
             <p className='analysis-paywall__disclaimer'>Historical observations do not predict future outcomes or guarantee trading profits. This is a market statistics tool, not investment advice.</p>

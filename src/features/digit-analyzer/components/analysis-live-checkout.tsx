@@ -12,6 +12,8 @@ export default function AnalysisLiveCheckout({ quote, initialPendingId, submitCh
     const [deadline, setDeadline] = useState(0);
     const [seconds, setSeconds] = useState(0);
     const [pollCycle, setPollCycle] = useState(0);
+    const [manualBusy, setManualBusy] = useState(false);
+    const manualRequest = useRef(false);
     const [message, setMessage] = useState(initialPendingId ? 'Resuming your existing payment. No additional STK push will be sent.' : '');
     const inFlight = useRef(false);
     const mounted = useRef(true);
@@ -40,10 +42,19 @@ export default function AnalysisLiveCheckout({ quote, initialPendingId, submitCh
             try {
                 const status = await checkPaymentStatus(paymentId, controller.signal);
                 if (controller.signal.aborted) return;
+                const wasManual = manualRequest.current;
+                manualRequest.current = false;
+                setManualBusy(false);
                 if (status.status === 'paid' && status.hasAccess) { setStage('success'); setMessage('Payment verified. Opening Analysis Tool…'); return; }
                 if (status.status === 'failed' || status.status === 'cancelled' || status.status === 'expired') { setStage(status.status); setMessage('Payment ' + status.status + '. No license was issued for this transaction.'); return; }
                 if (status.status !== 'pending') { setStage('review'); setMessage('Payment requires review. Do not pay again.'); return; }
-            } catch { if (controller.signal.aborted) return; }
+                if (wasManual) setMessage('Payment is still pending. We will keep checking with the provider. Do not pay again.');
+            } catch {
+                if (controller.signal.aborted) return;
+                if (manualRequest.current) setMessage('Verification could not be completed yet. No new payment was requested. Try checking again shortly.');
+                manualRequest.current = false;
+                setManualBusy(false);
+            }
             if (Date.now() < end) timer = window.setTimeout(() => void poll(), 3000);
             else { setStage('verifying'); setMessage('Still awaiting verification. Check status or contact support; do not pay again.'); }
         };
@@ -77,6 +88,11 @@ export default function AnalysisLiveCheckout({ quote, initialPendingId, submitCh
         }
     };
     const retry = () => { refreshRef.current(); };
+    const verifyNow = () => {
+        if (!waiting || !paymentId || manualRequest.current) return;
+        manualRequest.current = true; setManualBusy(true); setMessage('Checking your existing payment with the provider…');
+        setPollCycle(n => n + 1);
+    };
     return <div className='analysis-paywall__method'>
         <strong>{initialPendingId ? 'Existing M-Pesa payment' : 'M-Pesa — live payment test'}</strong>
         {quote && !initialPendingId && <><p>Recipient: {quote.recipient} · Till {quote.shortcode}</p>
@@ -100,7 +116,7 @@ export default function AnalysisLiveCheckout({ quote, initialPendingId, submitCh
              stage === 'review' ? 'Payment unavailable' : 'Pay KSh 5 with M-Pesa'}
         </button>
         {stage === 'sent' && <p role='status'>Confirm or cancel the prompt on your phone.</p>}
-        {waiting && <button type='button' onClick={() => setPollCycle(n => n + 1)}>Check payment status</button>}
+        {waiting && <button type='button' disabled={manualBusy} aria-busy={manualBusy} onClick={verifyNow}>{manualBusy ? <><span className='analysis-paywall__spinner' aria-hidden='true'/> Verifying payment…</> : 'I’ve paid — verify payment'}</button>}
         {(stage === 'failed' || stage === 'cancelled' || stage === 'expired') && <button type='button' onClick={retry}>Try again</button>}
         {stage === 'review' && <button type='button' onClick={onRefresh}>Refresh access</button>}
         <p>Enter your M-Pesa PIN only on your phone, not on this website.</p>

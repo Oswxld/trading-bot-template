@@ -7,7 +7,7 @@ import { api_base } from '@/external/bot-skeleton/services/api/api-base';
 import { setAccountList } from '@/external/bot-skeleton/services/api/observables/connection-status-stream';
 import { useApiBase } from '@/hooks/useApiBase';
 import { useStore } from '@/hooks/useStore';
-import { isAdminTestActive, switchAdminTestAccount } from '@/services/admin-test-kit';
+import { isAdminTestActive, switchAdminTestAccount, TEST_DEMO_ID, TEST_REAL_ID } from '@/services/admin-test-kit';
 import { DerivWSAccountsService } from '@/services/derivws-accounts.service';
 import { OAuthTokenExchangeService } from '@/services/oauth-token-exchange.service';
 import { parseFiniteBalance } from '@/utils/balance-utils';
@@ -112,7 +112,7 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
     if (!activeAccount) return null;
 
     const { currency, isVirtual, balance } = activeAccount;
-    const isSimulation = isAdminTestActive();
+    const isSimulation = isAdminTestActive() || activeAccount.loginid === TEST_REAL_ID || activeAccount.loginid === TEST_DEMO_ID;
     const showChevron = !isSingleAccount && !is_bot_running;
 
     return (
@@ -143,7 +143,7 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                             <Text as='p' size='xs' className='acc-info__account-type'>
                                 {isSimulation ? (
                                     <span title='Simulated funds and results — no live trading'>
-                                        {isVirtual ? 'Demo' : 'Real'}
+                                        {isVirtual ? 'Simulated Demo' : 'Simulated Real'}
                                     </span>
                                 ) : isVirtual ? (
                                     <Localize i18n_default_text='Demo account' />
@@ -214,8 +214,8 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                                     'acc-dropdown__account-type--virtual': account.isVirtual,
                                 })}
                             >
-                                {isSimulation ? (
-                                    account.isVirtual ? 'Demo' : 'Real'
+                                {(isSimulation || account.loginid === TEST_REAL_ID || account.loginid === TEST_DEMO_ID) ? (
+                                    account.isVirtual ? 'Simulated Demo' : 'Simulated Real'
                                 ) : account.isVirtual ? (
                                     <Localize i18n_default_text='Demo account' />
                                 ) : (

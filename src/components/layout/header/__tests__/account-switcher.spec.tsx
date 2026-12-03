@@ -22,6 +22,13 @@ jest.mock('@/hooks/useStore', () => ({
     })),
 }));
 
+jest.mock('@/services/admin-test-kit', () => ({
+    isAdminTestActive: jest.fn(() => false),
+    switchAdminTestAccount: jest.fn(),
+    TEST_REAL_ID: 'CR_ADMIN_TEST',
+    TEST_DEMO_ID: 'VRTC_ADMIN_TEST',
+}));
+
 jest.mock('@/hooks/useLogout', () => ({
     useLogout: jest.fn(() => jest.fn()),
 }));
@@ -69,6 +76,7 @@ const mockActiveAccount = {
 describe('AccountSwitcher', () => {
     beforeEach(() => {
         jest.clearAllMocks();
+        require('@/services/admin-test-kit').isAdminTestActive.mockReturnValue(false);
         // Reset module mocks to defaults
         const { useApiBase } = require('@/hooks/useApiBase');
         useApiBase.mockReturnValue({ accountList: mockAccountList, activeLoginid: 'CR123' });
@@ -89,6 +97,27 @@ describe('AccountSwitcher', () => {
         render(<AccountSwitcher activeAccount={mockActiveAccount} />);
         expect(screen.getByText('Real account')).toBeInTheDocument();
         expect(screen.getByTestId('dt_balance')).toHaveTextContent('100.00 USD');
+    });
+
+    it('labels simulated balances visibly in both the header and account dropdown', () => {
+        require('@/services/admin-test-kit').isAdminTestActive.mockReturnValue(true);
+        render(<AccountSwitcher activeAccount={mockActiveAccount} />);
+        expect(screen.getByText('Simulated Real')).toBeInTheDocument();
+        fireEvent.click(screen.getByTestId('dt_acc_info'));
+        expect(screen.getByText('Simulated Demo')).toBeInTheDocument();
+        expect(screen.getAllByText('Simulated Real')).toHaveLength(2);
+        expect(screen.queryByText('Real account')).not.toBeInTheDocument();
+    });
+
+    it('labels a simulated demo account even before simulator synchronization is ready', () => {
+        render(<AccountSwitcher activeAccount={{ ...mockActiveAccount, loginid: 'VRTC_ADMIN_TEST', isVirtual: true }} />);
+        expect(screen.getByText('Simulated Demo')).toBeInTheDocument();
+    });
+
+    it('keeps genuine demo account labeling unchanged', () => {
+        render(<AccountSwitcher activeAccount={{ ...mockActiveAccount, loginid: 'VRTC456', isVirtual: true }} />);
+        expect(screen.getByText('Demo account')).toBeInTheDocument();
+        expect(screen.queryByText('Simulated Demo')).not.toBeInTheDocument();
     });
 
     it('opens dropdown on click when multiple accounts exist', () => {

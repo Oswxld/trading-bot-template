@@ -83,7 +83,14 @@ export default function AnalysisLiveCheckout({ quote, submitCheckout, checkPayme
         <p>Amount: KSh {quote.amount}</p>
         <label htmlFor='analysis-live-phone'>Your M-Pesa phone number</label>
         <input id='analysis-live-phone' type='tel' inputMode='tel' maxLength={24} autoComplete='off' value={phone} disabled={locked} onChange={e => setPhone(e.target.value)} placeholder='07XX XXX XXX'/>
-        <label><input type='checkbox' checked={confirmed} disabled={locked} onChange={e => setConfirmed(e.target.checked)}/> I authorize a real KSh 5 STK request to my phone for the displayed Till.</label>
+        <label className='analysis-paywall__consent' htmlFor='analysis-live-consent'>
+            <input id='analysis-live-consent' type='checkbox' checked={confirmed} disabled={locked} onChange={e => setConfirmed(e.target.checked)}/>
+            <span className='analysis-paywall__consent-copy'>
+                <strong>Confirm payment request</strong>
+                <span>I authorize a real KSh 5 M-Pesa STK request to my phone for the displayed Till.</span>
+                <small>{confirmed ? 'Authorized' : 'Tap this box to authorize payment.'}</small>
+            </span>
+        </label>
         <button className={'analysis-paywall__primary analysis-paywall__pay--' + stage} type='button' disabled={locked || !confirmed || !normalizePreviewPhone(phone)} onClick={() => void start()}>
             {stage === 'sending' ? <><span className='analysis-paywall__spinner' aria-hidden='true'/> Sending STK push…</> :
              stage === 'sent' ? <><span aria-hidden='true'>🔒</span> STK push sent · {seconds}s</> :

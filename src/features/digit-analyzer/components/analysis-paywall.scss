@@ -153,3 +153,60 @@
 }
 @keyframes analysis-paywall-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .analysis-paywall__spinner { animation-duration: 2s; } }
+
+/* Native consent checkbox: override application-wide hidden/custom checkbox styles
+   only in the Analysis checkout. The whole labelled row is tappable. */
+.analysis-paywall .analysis-paywall__consent {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    box-sizing: border-box;
+    min-height: 56px;
+    padding: 12px;
+    border: 1px solid var(--border-normal);
+    border-radius: 8px;
+    background: var(--general-section-1);
+    cursor: pointer;
+    touch-action: manipulation;
+}
+.analysis-paywall .analysis-paywall__consent input[type='checkbox'] {
+    -webkit-appearance: checkbox !important;
+    appearance: auto !important;
+    display: inline-block !important;
+    position: static !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    clip: auto !important;
+    clip-path: none !important;
+    pointer-events: auto !important;
+    width: 24px !important;
+    height: 24px !important;
+    min-width: 24px !important;
+    min-height: 24px !important;
+    flex: 0 0 24px;
+    margin: 2px 0 0 !important;
+    accent-color: #146b45;
+    cursor: pointer;
+}
+.analysis-paywall .analysis-paywall__consent input:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 4px;
+}
+.analysis-paywall .analysis-paywall__consent-copy {
+    display: grid;
+    gap: 4px;
+    flex: 1;
+    min-width: 0;
+    line-height: 1.45;
+}
+.analysis-paywall .analysis-paywall__consent-copy small {
+    font-size: 12px;
+    font-weight: 600;
+}
+.analysis-paywall .analysis-paywall__consent:has(input:checked) {
+    border-color: #146b45;
+}
+.analysis-paywall .analysis-paywall__consent:has(input:disabled) {
+    cursor: not-allowed;
+    opacity: .75;
+}

@@ -24,7 +24,7 @@ function harness(){
   const session=init.headers['x-oauth-session-id'];
   return new Response(JSON.stringify({success:true,analysis,...(url.endsWith('authenticate-customer')?{customer_id:customer,session_id:session,is_new_customer:true,is_new_login:true}:{})}));
  }});
- const request=(body={},opts={})=>handler(new Request((opts.origin??origin)+'/api/third-party/identity',{method:'POST',headers:{origin:opts.headerOrigin??origin,'Content-Type':'application/json',Authorization:'Bearer '+(opts.token??token)},body:JSON.stringify({action:'register',accountId:'FIXTURE_REAL',receipt,consent:true,...body})}));
+ const request=(body={},opts={})=>handler(new Request((opts.origin??origin)+'/api/third-party/identity',{method:'POST',headers:{origin:opts.headerOrigin??origin,'Content-Type':'application/json',Authorization:'Bearer '+(opts.token??token)},body:JSON.stringify({action:'register',accountId:'FIXTURE_REAL',receipt,...body})}));
  return {calls,request};
 }
 test('register and check use one stable session ID and fresh signed request nonces',async()=>{
@@ -37,10 +37,17 @@ test('register and check use one stable session ID and fresh signed request nonc
  assert.match(h.calls[0].init.headers['x-client-signature'],/^[a-f0-9]{64}$/);
  assert.ok(!JSON.stringify(first).includes(token));assert.ok(!JSON.stringify(second).includes(token));
 });
-test('no calls for simulation IDs, missing consent, forged receipts, mismatched tokens and origins',async()=>{
+test('no calls for simulation IDs, forged receipts, mismatched tokens and origins',async()=>{
  const h=harness();
- for(const [body,opts,status] of [[{accountId:'CR_ADMIN_TEST'},{},400],[{consent:false},{},400],[{receipt:'fake'},{},401],[{},{token:'forged'},401],[{},{origin:'https://other.example.com'},403],[{},{headerOrigin:'https://other.example.com'},403],[{extra:true},{},400]]){
+ for(const [body,opts,status] of [[{accountId:'CR_ADMIN_TEST'},{},400],[{receipt:'fake'},{},401],[{},{token:'forged'},401],[{},{origin:'https://other.example.com'},403],[{},{headerOrigin:'https://other.example.com'},403],[{extra:true},{},400]]){
   assert.equal((await h.request(body,opts)).status,status);
  }
  assert.equal(h.calls.length,0);
+});
+
+test('upstream authentication failure is distinct from invalid local login receipt',async()=>{
+ const handler=createIdentityHandler({env,clock,fetcher:async()=>new Response(JSON.stringify({success:false,code:'UNAUTHORIZED'}),{status:401})});
+ const response=await handler(new Request(origin+'/api/third-party/identity',{method:'POST',headers:{origin,'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({action:'register',accountId:'FIXTURE_REAL',receipt})}));
+ assert.equal(response.status,502);
+ assert.equal((await response.json()).code,'UPSTREAM_AUTH_REJECTED');
 });

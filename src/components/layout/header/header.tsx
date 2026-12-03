@@ -200,6 +200,11 @@ const AppHeader = observer(() => {
                         <Button primary_light onClick={handleSignup}>
                             <Localize i18n_default_text='Sign up' />
                         </Button>
+                        {window.location.origin === 'https://oswaldtest.vercel.app' && (
+                            <small style={{ fontSize: '10px', maxWidth: '180px', lineHeight: 1.2 }}>
+                                Login records your Deriv account IDs and sign-in time for Analysis Tool access.
+                            </small>
+                        )}
                     </div>
                 );
             }

@@ -1,4 +1,4 @@
-// Server-only adapter for an isolated, consented, genuine Deriv identity pilot.
+// Server-only adapter for the genuine Deriv identity integration.
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const ACCOUNT=/^[A-Za-z0-9_-]{1,128}$/;
@@ -15,7 +15,7 @@ export function pilotConfig(env=process.env){
 function requireSession(session){
  // This object MUST originate from a server-verified OAuth exchange receipt,
  // never from an untrusted browser request or an Admin Test Kit identity.
- if(session?.mode!=='verified-deriv'||session.consent!==true||!TOKEN.test(session.accessToken??'')||!UUID.test(session.id??'')||!ACCOUNT.test(session.activeAccountId??'')||/_ADMIN_TEST$/i.test(session.activeAccountId))throw error('GENUINE_SESSION_REQUIRED');
+ if(session?.mode!=='verified-deriv'||!TOKEN.test(session.accessToken??'')||!UUID.test(session.id??'')||!ACCOUNT.test(session.activeAccountId??'')||/_ADMIN_TEST$/i.test(session.activeAccountId))throw error('GENUINE_SESSION_REQUIRED');
 }
 function analysis(value){
  if(!value||['website_active','has_purchased','paywall_enabled','has_access'].some(k=>typeof value[k]!=='boolean')||typeof value.price!=='string'||!/^\d{1,10}(?:\.\d{1,2})?$/.test(value.price)||Number(value.price)<=0||!['USD','KES','USDT'].includes(value.currency))throw error('INVALID_PILOT_RESPONSE');

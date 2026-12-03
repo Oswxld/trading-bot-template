@@ -21,20 +21,21 @@ export function createIdentityHandler({env=process.env,fetcher=fetch,clock=Date.
   if(request.headers.get('sec-fetch-site')&&!['same-origin','none'].includes(request.headers.get('sec-fetch-site')))return fail('FORBIDDEN',403);
   let body;
   try{body=await readBody(request);}catch{return fail('BAD_REQUEST',400);}
-  if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==4||!['action','accountId','receipt','consent'].every(k=>Object.hasOwn(body,k))||!['register','check'].includes(body.action)||body.consent!==true||typeof body.accountId!=='string'||!ACCOUNT.test(body.accountId)||/_ADMIN_TEST$/i.test(body.accountId))return fail('BAD_REQUEST',400);
+  if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==3||!['action','accountId','receipt'].every(k=>Object.hasOwn(body,k))||!['register','check'].includes(body.action)||typeof body.accountId!=='string'||!ACCOUNT.test(body.accountId)||/_ADMIN_TEST$/i.test(body.accountId))return fail('BAD_REQUEST',400);
   const auth=request.headers.get('authorization')??'';
   if(!auth.startsWith('Bearer '))return fail('GENUINE_SESSION_REQUIRED',401);
   try{
    const verified=verifyLoginReceipt(body.receipt,auth.slice(7),{env,clock});
    // The central service independently validates the live broker token and
    // account membership. The browser cannot assert an account identity.
-   const session={...verified,activeAccountId:body.accountId,consent:true};
+   const session={...verified,activeAccountId:body.accountId};
    const client=createPilotIdentityClient({env,fetcher,clock});
    const result=body.action==='register'?await client.registerLogin(session):await client.checkAccess(session);
    return respond({success:true,...result});
   }catch(e){
    const code=e?.code;
-   if(['GENUINE_SESSION_REQUIRED','UNAUTHORIZED'].includes(code))return fail('GENUINE_SESSION_REQUIRED',401);
+   if(code==='GENUINE_SESSION_REQUIRED')return fail('GENUINE_SESSION_REQUIRED',401);
+   if(code==='UNAUTHORIZED'){console.warn('[Customer identity] Upstream authentication rejected');return fail('UPSTREAM_AUTH_REJECTED',502);}
    if(code==='FORBIDDEN')return fail('FORBIDDEN',403);
    if(code==='RATE_LIMITED')return fail('RATE_LIMITED',429);
    if(['ACCOUNT_CONFLICT','CUSTOMER_NOT_FOUND'].includes(code))return fail(code,409);

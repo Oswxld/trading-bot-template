@@ -76,7 +76,7 @@ export class OAuthTokenExchangeService {
      */
     static clearAuthInfo(): void {
         sessionStorage.removeItem('auth_info');
-        sessionStorage.removeItem('third_party_identity_consent');
+        sessionStorage.removeItem('third_party_identity_access');
         sessionStorage.removeItem('third_party_identity_registered');
     }
 
@@ -259,9 +259,9 @@ export class OAuthTokenExchangeService {
                     authInfo.refresh_token = data.refresh_token;
                 }
 
-                // A new genuine login has a new receipt and requires its own
-                // explicit identity-recording consent. Never restore a previous consent.
-                sessionStorage.removeItem('third_party_identity_consent');
+                // A new genuine login has a new receipt. Discard the previous
+                // customer's verification state.
+                sessionStorage.removeItem('third_party_identity_access');
                 sessionStorage.removeItem('third_party_identity_registered');
                 if (!isLocalDev && window.location.origin === 'https://oswaldtest.vercel.app' &&
                     typeof data.identity_receipt === 'string' && data.identity_receipt.length <= 1024) {

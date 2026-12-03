@@ -38,10 +38,11 @@ export function parsePilotCheckout(v){
 }
 export function createPilotIdentityClient({env=process.env,fetcher=fetch,clock=Date.now,nonce=randomUUID}={}){
  const config=pilotConfig(env);
- async function call(endpoint,session){
+ async function call(endpoint,session,paymentId){
   requireSession(session);
   const url=new URL(config.base+'/'+endpoint);
-  const body=JSON.stringify({active_account_id:session.activeAccountId,...(endpoint==='third-party-authenticate-customer'?{session_id:session.id}:{})});
+  if(endpoint==='third-party-payment-status'&&!UUID.test(paymentId??''))throw error('BAD_REQUEST');
+  const body=JSON.stringify({active_account_id:session.activeAccountId,...(endpoint==='third-party-authenticate-customer'?{session_id:session.id}:endpoint==='third-party-payment-status'?{payment_id:paymentId}:{})});
   const issued=String(Math.floor(clock()/1000)),n=nonce();
   if(!/^\d{10}$/.test(issued)||!UUID.test(n))throw error('INVALID_REQUEST_METADATA');
   const payload=JSON.stringify(['tp-v2','POST',url.pathname,config.clientId,config.appId,session.id,issued,n,digest(session.accessToken),digest(body)]);
@@ -52,13 +53,18 @@ export function createPilotIdentityClient({env=process.env,fetcher=fetch,clock=D
    data=await response.json();
   }catch{throw error('PILOT_UNAVAILABLE');}
   if(!response.ok||data?.success!==true){
-   const code=['UNAUTHORIZED','FORBIDDEN','ACCOUNT_CONFLICT','RATE_LIMITED','CUSTOMER_NOT_FOUND','UNAVAILABLE','BAD_REQUEST'].includes(data?.code)?data.code:'PILOT_UNAVAILABLE';
+   const code=['UNAUTHORIZED','FORBIDDEN','ACCOUNT_CONFLICT','RATE_LIMITED','CUSTOMER_NOT_FOUND','UNAVAILABLE','BAD_REQUEST','PAYMENT_NOT_FOUND'].includes(data?.code)?data.code:'PILOT_UNAVAILABLE';
    throw error(code);
   }
   const access=analysis(data.analysis);
+  if(endpoint==='third-party-payment-status'){
+   const p=data.payment;
+   if(!p||p.id!==paymentId||p.payment_method!=='mpesa'||p.currency!=='KES'||typeof p.amount!=='string'||!/^5(?:\.0{1,8})?$/.test(p.amount)||!['pending','paid','failed','cancelled','expired','refunded','partially_refunded','chargeback'].includes(p.status))throw error('INVALID_PILOT_RESPONSE');
+   return {analysis:access,payment:{id:p.id,status:p.status}};
+  }
   if(endpoint==='third-party-check-access')return {analysis:access,payment_methods:parsePaymentMethods(data.payment_methods),pilot_checkout:parsePilotCheckout(data.pilot_checkout)};
   if(!UUID.test(data.customer_id??'')||data.session_id!==session.id||typeof data.is_new_customer!=='boolean'||typeof data.is_new_login!=='boolean'||!access.website_active)throw error('INVALID_PILOT_RESPONSE');
   return {customer_id:data.customer_id,session_id:session.id,is_new_customer:data.is_new_customer,is_new_login:data.is_new_login,analysis:access};
  }
- return Object.freeze({registerLogin:session=>call('third-party-authenticate-customer',session),checkAccess:session=>call('third-party-check-access',session)});
+ return Object.freeze({registerLogin:session=>call('third-party-authenticate-customer',session),checkAccess:session=>call('third-party-check-access',session),paymentStatus:(session,id)=>call('third-party-payment-status',session,id)});
 }

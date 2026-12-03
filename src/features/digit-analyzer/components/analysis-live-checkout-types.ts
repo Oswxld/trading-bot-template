@@ -9,3 +9,6 @@ export function parsePilotQuote(v: unknown): PilotQuote | null {
         r.currency !== 'KES' || r.recipient !== 'Meridian Analysis' || r.shortcode !== '1979737') return null;
     return {channel_id:r.channel_id,amount:r.amount,currency:r.currency,recipient:r.recipient,shortcode:r.shortcode};
 }
+
+export type PilotStatus = { status: 'pending' | 'paid' | 'failed' | 'cancelled' | 'expired' | 'refunded' | 'partially_refunded' | 'chargeback'; hasAccess: boolean };
+export type CheckPilotStatus = (paymentId: string, signal: AbortSignal) => Promise<PilotStatus>;

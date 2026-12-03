@@ -4,7 +4,7 @@ import { OAuthTokenExchangeService } from '@/services/oauth-token-exchange.servi
 import { parseAnalysisAccess, type AnalysisAccess } from './analysis-access';
 import AnalysisCheckoutPreview from './analysis-checkout-preview';
 import { parsePreviewPaymentMethods } from './analysis-payment-methods';
-import { parsePilotQuote, type PilotResult } from './analysis-live-checkout-types';
+import { parsePilotQuote, type PilotResult, type CheckPilotStatus } from './analysis-live-checkout-types';
 import './analysis-paywall.scss';
 
 type Props = { accountId: string; authorized: boolean; onLogin: () => void; children: ReactNode };
@@ -81,6 +81,18 @@ export default function AnalysisPaywall({ accountId, authorized, onLogin, childr
             (data.outcome !== 'accepted' && data.outcome !== 'unknown')) throw new Error('CHECKOUT_OUTCOME_UNKNOWN');
         return { outcome: data.outcome, paymentId };
     }, [ready, access, accountId, receipt, token]);
+    const checkPaymentStatus: CheckPilotStatus = useCallback(async (paymentId, signal) => {
+        if (!ready || isAdminTestRequested() || OAuthTokenExchangeService.getAuthInfo()?.identity_receipt !== receipt) throw new Error('Session changed');
+        const response = await fetch('/api/third-party/identity', {
+            method: 'POST', cache: 'no-store', credentials: 'same-origin', signal,
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+            body: JSON.stringify({ action: 'payment_status', accountId, receipt, paymentId }),
+        });
+        const data = await response.json();
+        const latest = response.ok && data?.success === true ? parseAnalysisAccess(data.analysis) : null;
+        if (signal.aborted || isAdminTestRequested() || OAuthTokenExchangeService.getAuthInfo()?.identity_receipt !== receipt || !latest || data.payment?.id !== paymentId || !['pending','paid','failed','cancelled','expired','refunded','partially_refunded','chargeback'].includes(data.payment.status)) throw new Error('Status unavailable');
+        return { status: data.payment.status, hasAccess: latest.has_access && latest.has_purchased };
+    }, [ready, accountId, receipt, token]);
     if (access?.has_access) return <>{children}</>;
 
     return (
@@ -108,7 +120,7 @@ export default function AnalysisPaywall({ accountId, authorized, onLogin, childr
                 ) : (
                     <>
                         <AnalysisCheckoutPreview key={JSON.stringify([receipt, accountId, access.price, access.currency, attempt])}
-                            access={access} loadMethods={loadMethods} submitCheckout={submitCheckout} onRefresh={() => setAttempt(a => a + 1)} />
+                            access={access} loadMethods={loadMethods} submitCheckout={submitCheckout} checkPaymentStatus={checkPaymentStatus} onRefresh={() => setAttempt(a => a + 1)} />
                     </>
                 )}
             </div>

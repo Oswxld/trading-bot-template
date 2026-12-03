@@ -2,13 +2,13 @@ import { useEffect, useState } from 'react';
 import type { PreviewPaymentMethod } from './analysis-payment-methods';
 import type { AnalysisAccess } from './analysis-access';
 import { normalizePreviewPhone } from './analysis-checkout-phone';
-import type { CheckoutCatalog, PilotQuote, PilotResult } from './analysis-live-checkout-types';
+import type { CheckoutCatalog, PilotQuote, PilotResult, CheckPilotStatus } from './analysis-live-checkout-types';
 import AnalysisLiveCheckout from './analysis-live-checkout';
 
-type Props = { access: AnalysisAccess; onRefresh: () => void; loadMethods: (signal: AbortSignal) => Promise<CheckoutCatalog>; submitCheckout: (phone: string, paymentId: string) => Promise<PilotResult> };
+type Props = { access: AnalysisAccess; onRefresh: () => void; loadMethods: (signal: AbortSignal) => Promise<CheckoutCatalog>; submitCheckout: (phone: string, paymentId: string) => Promise<PilotResult>; checkPaymentStatus: CheckPilotStatus };
 
 // Local form validation and read-only catalog preview. No payment submission or entitlement changes.
-export default function AnalysisCheckoutPreview({ access, onRefresh, loadMethods, submitCheckout }: Props) {
+export default function AnalysisCheckoutPreview({ access, onRefresh, loadMethods, submitCheckout, checkPaymentStatus }: Props) {
     const [open, setOpen] = useState(false);
     const [methods, setMethods] = useState<PreviewPaymentMethod[] | null>(null);
     const [pilot, setPilot] = useState<PilotQuote | null>(null);
@@ -91,7 +91,7 @@ export default function AnalysisCheckoutPreview({ access, onRefresh, loadMethods
                             </p>}
                         </div>
                     )}
-                    {pilot && !failed ? <AnalysisLiveCheckout quote={pilot} submitCheckout={submitCheckout} /> : <button type='button' disabled>Payment unavailable</button>}
+                    {pilot && !failed ? <AnalysisLiveCheckout quote={pilot} submitCheckout={submitCheckout} checkPaymentStatus={checkPaymentStatus} onRefresh={onRefresh} /> : <button type='button' disabled>Payment unavailable</button>}
                 </section>
             )}
             <p className='analysis-paywall__disclaimer'>Historical observations do not predict future outcomes or guarantee trading profits. This is a market statistics tool, not investment advice.</p>

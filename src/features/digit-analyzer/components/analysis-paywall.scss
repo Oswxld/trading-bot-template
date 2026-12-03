@@ -141,3 +141,15 @@
         padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
     }
 }
+
+.analysis-paywall {
+    &__card &__primary {
+        display: flex; align-items: center; justify-content: center; gap: 8px;
+        &.analysis-paywall__pay--sending, &.analysis-paywall__pay--success { opacity: 1; }
+        &.analysis-paywall__pay--sent, &.analysis-paywall__pay--verifying { background: #f4c542; border-color: #d4a72d; color: #261d00; opacity: 1; }
+        &.analysis-paywall__pay--failed, &.analysis-paywall__pay--cancelled, &.analysis-paywall__pay--expired { background: #a52626; border-color: #a52626; color: white; opacity: 1; }
+    }
+    &__spinner { display: inline-block; width: 18px; height: 18px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: analysis-paywall-spin .8s linear infinite; flex: 0 0 auto; }
+}
+@keyframes analysis-paywall-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .analysis-paywall__spinner { animation-duration: 2s; } }

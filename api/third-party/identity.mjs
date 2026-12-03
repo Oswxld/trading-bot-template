@@ -22,8 +22,8 @@ export function createIdentityHandler({env=process.env,fetcher=fetch,clock=Date.
   if(request.headers.get('sec-fetch-site')&&!['same-origin','none'].includes(request.headers.get('sec-fetch-site')))return fail('FORBIDDEN',403);
   let body;
   try{body=await readBody(request);}catch{return fail('BAD_REQUEST',400);}
-  if(!body||typeof body!=='object'||Array.isArray(body)||!['register','check','checkout'].includes(body.action)||typeof body.accountId!=='string'||!ACCOUNT.test(body.accountId)||/_ADMIN_TEST$/i.test(body.accountId))return fail('BAD_REQUEST',400);
-  const fields=body.action==='checkout'?['action','accountId','receipt','paymentId','phone']:['action','accountId','receipt'];
+  if(!body||typeof body!=='object'||Array.isArray(body)||!['register','check','checkout','payment_status'].includes(body.action)||typeof body.accountId!=='string'||!ACCOUNT.test(body.accountId)||/_ADMIN_TEST$/i.test(body.accountId))return fail('BAD_REQUEST',400);
+  const fields=body.action==='checkout'?['action','accountId','receipt','paymentId','phone']:body.action==='payment_status'?['action','accountId','receipt','paymentId']:['action','accountId','receipt'];
   if(Object.keys(body).length!==fields.length||!fields.every(k=>Object.hasOwn(body,k)))return fail('BAD_REQUEST',400);
   const auth=request.headers.get('authorization')??'';
   if(!auth.startsWith('Bearer '))return fail('GENUINE_SESSION_REQUIRED',401);
@@ -50,6 +50,10 @@ export function createIdentityHandler({env=process.env,fetcher=fetch,clock=Date.
     if(!p||p.id!==body.paymentId||p.method!=='mpesa'||p.currency!=='KES'||typeof p.amount!=='string'||!/^5(?:\.0{1,8})?$/.test(p.amount)||p.status!=='pending'||!['accepted','unknown'].includes(outcome))return fail('CHECKOUT_OUTCOME_UNKNOWN',503);
     return respond({success:true,payment:{id:p.id,amount:p.amount,currency:'KES',status:'pending'},outcome},res.status===202?202:200);
    }
+   if(body.action==='payment_status'){
+    if(pilotConfig(env).clientId!=='ac3c3fa1-e114-43ae-9000-78c52ad33aa2')return fail('FORBIDDEN',403);
+    return respond({success:true,...await client.paymentStatus(session,body.paymentId)});
+   }
    const result=body.action==='register'?await client.registerLogin(session):await client.checkAccess(session);
    return respond({success:true,...result});
   }catch(e){
@@ -57,6 +61,8 @@ export function createIdentityHandler({env=process.env,fetcher=fetch,clock=Date.
    if(code==='GENUINE_SESSION_REQUIRED')return fail('GENUINE_SESSION_REQUIRED',401);
    if(code==='UNAUTHORIZED'){console.warn('[Customer identity] Upstream authentication rejected');return fail('UPSTREAM_AUTH_REJECTED',502);}
    if(code==='FORBIDDEN')return fail('FORBIDDEN',403);
+   if(code==='BAD_REQUEST')return fail('BAD_REQUEST',400);
+   if(code==='PAYMENT_NOT_FOUND')return fail('PAYMENT_NOT_FOUND',404);
    if(code==='RATE_LIMITED')return fail('RATE_LIMITED',429);
    if(['ACCOUNT_CONFLICT','CUSTOMER_NOT_FOUND'].includes(code))return fail(code,409);
    return fail('UNAVAILABLE',503);

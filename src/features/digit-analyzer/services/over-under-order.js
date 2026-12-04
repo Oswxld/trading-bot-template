@@ -1,0 +1,43 @@
+import { nextDigitRequest } from './next-digit-order';
+import { CONTRACTS,validStake } from './over-under-model';
+import { isVerifiedSettlement } from '@/pages/bulk-trader/bulk-contract-monitor';
+import { classifyBulkFailure } from '@/pages/bulk-trader/bulk-request-safety';
+export const skip=message=>Object.assign(Error(message),{staleSignal:true});
+const uncertain=message=>Object.assign(Error(message),{unconfirmed:true});
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+export async function preflight({api,symbol,accountId,currency,stake,canSend}){
+ if(!canSend()||!validStake(stake))throw Error('Invalid account or stake');
+ const reply=await nextDigitRequest(api,{contracts_for:symbol},canSend);
+ if(!reply?.contracts_for?.available?.some(c=>['DIGITOVER','DIGITUNDER'].includes(c.contract_type)))throw Error('Over/Under unavailable on this market');
+ if(!canSend())throw Error('Account changed');
+ const b=(await nextDigitRequest(api,{balance:1},canSend))?.balance,id=b?.loginid||b?.account_id;
+ if(!canSend()||!b||(id&&String(id)!==accountId)||b.currency!==currency||!Number.isFinite(Number(b.balance))||Number(b.balance)<stake)throw Error('Broker account/balance could not be verified or funds are insufficient');
+}
+export async function quote({api,symbol,currency,stake,contract,canSend}){
+ if(!/^[A-Za-z0-9_]{2,30}$/.test(symbol)||!validStake(stake)||!currency||!CONTRACTS.some(c=>c.key===contract.key&&c.type===contract.type&&c.barrier===contract.barrier)||!canSend())throw skip('Quote cancelled');
+ const p=(await nextDigitRequest(api,{proposal:1,amount:stake,basis:'stake',contract_type:contract.type,currency,duration:1,duration_unit:'t',underlying_symbol:symbol,barrier:String(contract.barrier)},canSend))?.proposal;
+ const ask=Number(p?.ask_price),payout=Number(p?.payout);
+ if(!canSend()||!p?.id||!Number.isFinite(ask)||ask<=0||ask>stake||!Number.isFinite(payout)||payout<=ask)throw Error('No valid stake-bounded payout quote');
+ return {key:contract.key,symbol,currency,stake,ask,payout,id:String(p.id),at:Date.now()};
+}
+export async function execute({api,q,canBuy,canObserve,beforeBuy,onBought}){
+ if(!q?.id||!validStake(q.stake)||!Number.isFinite(q.ask)||q.ask<=0||q.ask>q.stake||!Number.isFinite(q.payout)||q.payout<=q.ask||Date.now()-q.at>4000||!canBuy())throw skip('Quote or signal expired');
+ beforeBuy(q); // Must persist before a possible money-moving request.
+ let reply;
+ try{reply=await nextDigitRequest(api,{buy:q.id,price:q.ask},()=>Date.now()-q.at<=4000&&canBuy());}
+ catch(e){const result=classifyBulkFailure(e,'buy');if(result.status==='unconfirmed')throw uncertain('Buy may have executed. Verify Deriv statement.');if(result.status==='skipped')throw skip('Stopped before dispatch');throw e;}
+ const contractId=String(reply?.buy?.contract_id??'');
+ if(!/^\d+$/.test(contractId)||!Number.isSafeInteger(Number(contractId)))throw uncertain('Missing confirmed contract ID. Check Deriv statement.');
+ const price=Number(reply.buy.buy_price??q.ask);
+ if(!Number.isFinite(price)||price<=0)throw uncertain('Unknown purchase price for '+contractId);
+ try{onBought({contractId,price});}catch{}
+ for(let i=0;i<15;i++){
+  if(!canObserve())throw uncertain('Socket changed before settlement of '+contractId);
+  await sleep(i===0?1200:2000);
+  if(!canObserve())throw uncertain('Socket changed before settlement of '+contractId);
+  try{const c=(await nextDigitRequest(api,{proposal_open_contract:1,contract_id:Number(contractId)},canObserve,12000))?.proposal_open_contract;
+   if(isVerifiedSettlement(c)&&String(c.contract_id)===contractId){const profit=Number(c.profit);return {contractId,price,profit,status:profit>=0?'won':'lost',payout:Math.max(0,price+profit),entrySpot:c.entry_spot??null,exitSpot:c.exit_spot??null};}
+  }catch{if(!canObserve())break;}
+ }
+ throw uncertain('No verified settlement for '+contractId+'. Check Deriv statement.');
+}

@@ -1,0 +1,8 @@
+import {estimate,rank,CONTRACTS} from '../services/over-under-model';
+const ticks=Array.from({length:1000},(_,i)=>({id:'R_100:'+i,epoch:1700000000+i,digit:i%10,quote:'100.'+(i%10)}));
+const model=estimate('R_100',ticks);
+const quotes=Object.fromEntries(CONTRACTS.map(c=>[c.key,{key:c.key,symbol:'R_100',stake:1,ask:1,payout:1.001,at:1000}]));
+test('strict barriers and coherent probabilities',()=>{expect(model.rows).toHaveLength(18);expect(model.distribution.reduce((a,b)=>a+b,0)).toBeCloseTo(1);expect(model.rows.find(x=>x.key==='over:2').observed).toBeCloseTo(.7);expect(model.rows.find(x=>x.key==='under:5').observed).toBeCloseTo(.5);expect(model.rows.find(x=>x.key==='over:4').p+model.rows.find(x=>x.key==='under:5').p).toBeCloseTo(1);});
+test('invalid history and insufficient data',()=>{expect(estimate('R_100',ticks.slice(0,99))).toBeNull();expect(estimate('R_100',[...ticks,{...ticks[0],id:'OTHER:1001'}])).toBeNull();});
+test('abstention and quote expiry',()=>{expect(rank(model,quotes,{stake:1,mode:'smart',now:1000}).some(x=>x.eligible)).toBe(false);expect(rank(model,quotes,{stake:1,mode:'roi',now:100000}).some(x=>x.eligible)).toBe(false);expect(rank(model,quotes,{stake:1,mode:'observe',now:1000}).some(x=>x.eligible)).toBe(false);});
+test('manual eligibility and ROI',()=>{const q={...quotes['over:2'],payout:2};const r=rank(model,{'over:2':q},{stake:1,mode:'manual',manualKey:'over:2',now:1000})[0];expect(r.key).toBe('over:2');expect(r.eligible).toBe(true);expect(r.roi).toBeCloseTo(r.p*2-1);});

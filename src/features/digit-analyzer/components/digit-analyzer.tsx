@@ -17,6 +17,7 @@ import DigitDistribution from './digit-distribution';
 import DigitPatternScores from './digit-pattern-scores';
 import NextDigitPredictionPanel from './next-digit-prediction';
 import NextDigitTrader from './next-digit-trader';
+import OverUnderTrader from './over-under-trader';
 import OutcomeStatistics from './outcome-statistics';
 import RecentTicks from './recent-ticks';
 import '../styles/digit-analyzer.scss';
@@ -53,6 +54,7 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
         phase === 'ready' && connectionState === 'live',
         sampleSize
     );
+    const [analysisMode, setAnalysisMode] = useState<'matches' | 'over-under'>('matches');
     const [selectedDigit, setSelectedDigit] = useState(5);
     const [threshold, setThreshold] = useState(5);
 
@@ -186,8 +188,13 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
                     isPaused={false}
                 />
 
+                <div className='digit-analyzer__mode-switch' role='group' aria-label='Analysis mode'>
+                    <button type='button' aria-pressed={analysisMode === 'matches'} onClick={() => setAnalysisMode('matches')}>Matches &amp; Differs</button>
+                    <button type='button' aria-pressed={analysisMode === 'over-under'} onClick={() => setAnalysisMode('over-under')}>Over &amp; Under</button>
+                </div>
                 <CurrentTick tick={latestTick} sampleCount={sampleCount} sampleSize={sampleSize} />
 
+                {analysisMode === 'matches' ? <>
                 <div className='digit-analyzer__grid'>
                     <DigitDistribution
                         counts={statistics.distribution.counts}
@@ -222,6 +229,7 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
                 />
                 )}
 
+                </> : <OverUnderTrader symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} readOnly={readOnly} />}
                 <p className='digit-analyzer__disclaimer'>
                     Historical digit frequencies describe past ticks and do not guarantee future outcomes.
                 </p>

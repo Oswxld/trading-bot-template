@@ -1,4 +1,4 @@
-import {estimate,rank,CONTRACTS,defaultRoiFilter,validRoiFilter} from '../services/over-under-model';
+import {estimate,rank,CONTRACTS,defaultRoiFilter,validRoiFilter,makeBrokerClock,brokerTickAge,isFreshBrokerTick} from '../services/over-under-model';
 const ticks=Array.from({length:1000},(_,i)=>({id:'R_100:'+i,epoch:1700000000+i,digit:i%10,quote:'100.'+(i%10)}));
 const model=estimate('R_100',ticks);
 const quotes=Object.fromEntries(CONTRACTS.map(c=>[c.key,{key:c.key,symbol:'R_100',stake:1,ask:1,payout:1.001,at:1000}]));
@@ -39,4 +39,16 @@ test('relaxed default is demo-only; real sessions retain explicit filter control
  expect(defaultRoiFilter('demo','smart')).toBe('off');
  expect(defaultRoiFilter('real','smart')).toBe('conservative');
  expect(defaultRoiFilter('real','roi')).toBe('positive');
+});
+
+test('broker clock rejects stale ticks, not device clock skew',()=>{
+ const clock=makeBrokerClock(1700000000,100,300);
+ expect(brokerTickAge(clock,{epoch:1700000000},300)).toBe(600);
+ expect(isFreshBrokerTick(clock,{epoch:1700000000},300)).toBe(true);
+ expect(isFreshBrokerTick(clock,{epoch:1699999993},300)).toBe(false);
+ expect(isFreshBrokerTick(clock,{epoch:1700000003},300)).toBe(false);
+ expect(isFreshBrokerTick(clock,{epoch:1700000000},5500)).toBe(false);
+ expect(makeBrokerClock(1700000000,100,3000)).toBeNull();
+ expect(makeBrokerClock(undefined,100,300)).toBeNull();
+ expect(isFreshBrokerTick(null,{epoch:1700000000},300)).toBe(false);
 });

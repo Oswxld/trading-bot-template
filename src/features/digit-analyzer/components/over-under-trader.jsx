@@ -6,8 +6,8 @@ import {isAdminTestActive,isAdminTestRequested} from '@/services/admin-test-kit'
 import {acquireBulkRun,releaseBulkRun} from '@/pages/bulk-trader/bulk-request-safety';
 import {makePendingBulkRecord,upsertBulkRecord} from '@/pages/bulk-trader/bulk-trade-records';
 import BulkReports from '@/pages/bulk-trader/bulk-reports';
-import {estimate,rank,CONTRACTS,MODES,validStake,ROI_FILTERS,MODE_REASONS,defaultRoiFilter,validRoiFilter} from '../services/over-under-model';
-import {quote,preflight,execute,skip} from '../services/over-under-order';
+import {estimate,rank,CONTRACTS,MODES,validStake,ROI_FILTERS,MODE_REASONS,defaultRoiFilter,validRoiFilter,brokerTickAge,isFreshBrokerTick} from '../services/over-under-model';
+import {quote,preflight,execute,skip,syncBrokerClock} from '../services/over-under-order';
 import './over-under-trader.scss';
 const empty={id:'',currency:'',mode:'unavailable',verified:false};
 const accountNow=()=>{
@@ -135,9 +135,12 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
    if(!canSend())throw Error('Account verification cancelled.');
    await preflight({api,symbol,accountId:a.id,currency:a.currency,stake:amount,canSend});
    if(!canSend())throw Error('Account changed.');
+   setStatus('Synchronizing with Deriv server time…');
+   const clock=await syncBrokerClock({api,canSend});
+   if(!canSend())throw Error('Account changed.');
    if(!acquireBulkRun(a.id))throw Error('Another trader is active on this account.');
-   runRef.current={account:a,api,symbol,mode,manualKey,min,roiFilter,minRoi,stake:amount,limit:count,maxLoss,target:tp,profit:0,count:0,losses:0,lastTick:latest.current?.id||'',running:true,busy:false,locked:true,waitSince:Date.now(),lastWaitLog:0};
-   setSummary({count:0,profit:0});setRunning(true);setStatus('Waiting for fresh ticks and eligible contracts.');log(a.id,'Authorized '+mode+' on '+symbol+'; maximum '+count+' trades; ROI filter '+filterLabel+(roiFilter==='custom'?' '+signed(minRoi):'')+'.');
+   runRef.current={account:a,api,symbol,clock,mode,manualKey,min,roiFilter,minRoi,stake:amount,limit:count,maxLoss,target:tp,profit:0,count:0,losses:0,lastTick:latest.current?.id||'',running:true,busy:false,locked:true,waitSince:Date.now(),lastWaitLog:0};
+   setSummary({count:0,profit:0});setRunning(true);setStatus('Waiting for fresh ticks and eligible contracts.');log(a.id,'Deriv server clock synchronized (uncertainty ±'+Math.round(clock.uncertainty)+'ms).');log(a.id,'Authorized '+mode+' on '+symbol+'; maximum '+count+' trades; ROI filter '+filterLabel+(roiFilter==='custom'?' '+signed(minRoi):'')+'.');
   }catch(e){if(mounted.current)setStatus(err(e));log(a.id,err(e));}finally{if(armRef.current===arm)armRef.current=null;if(mounted.current)setArming(false);}
  }
  useEffect(()=>{
@@ -146,9 +149,9 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
   if(scanRef.current?.active)return waiting(r,'Refreshing broker payout '+(scanRef.current.attempted||0)+' · '+Object.keys(qr.current).length+'/18 cached');
   if(latestTick.id!==model.tickId||!latestTick.id.startsWith(symbol+':'))return waiting(r,'Waiting for synchronized live market tick.');
   if(latestTick.id===r.lastTick)return waiting(r,'Waiting for the next live tick.');
-  const signal=latestTick,recent=()=>Date.now()-signal.epoch*1000>=-1000&&Date.now()-signal.epoch*1000<=5000,observe=()=>socket(r.account,r.api);
+  const signal=latestTick,recent=()=>isFreshBrokerTick(r.clock,signal,performance.now()),observe=()=>socket(r.account,r.api);
   if(market.current!==r.symbol)return finish(r,'Market changed. Trading stopped.');
-  if(!recent())return waiting(r,'Live tick timestamp is outside the 5-second safety window (age '+Math.round((Date.now()-signal.epoch*1000)/1000)+'s). Check device clock and stream.');
+  if(!recent())return waiting(r,'Live tick outside broker-synchronized safety window (age '+(brokerTickAge(r.clock,signal,performance.now())/1000).toFixed(2)+'s). Check market stream.');
   if(!observe())return finish(r,'Deriv socket or account changed.');
   if(r.count>=r.limit||r.profit>=r.target||r.profit-r.stake < -r.maxLoss-1e-8||r.losses>=3)return finish(r,'Session limit reached.');
   const options={mode:r.mode,manualKey:r.manualKey,min:r.min,stake:r.stake,roiFilter:r.roiFilter,minRoi:r.minRoi};
@@ -168,7 +171,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
     setStatus('Refreshing '+c.side+' '+c.barrier+' payout…');
     const q=await quote({api:r.api,symbol:r.symbol,currency:r.account.currency,stake:r.stake,contract:c,canSend:base});
     const currentRank=()=>rank(modelRef.current,{...qr.current,[c.key]:q},options);
-    const canBuy=()=>base()&&modelRef.current?.symbol===r.symbol&&modelRef.current?.tickId===latest.current?.id&&latest.current?.id?.startsWith(r.symbol+':')&&(r.roiFilter==='off'?currentRank().some(x=>x.key===c.key&&x.eligible):currentRank().find(x=>x.eligible)?.key===c.key);
+    const canBuy=()=>base()&&modelRef.current?.symbol===r.symbol&&modelRef.current?.tickId===latest.current?.id&&latest.current?.id?.startsWith(r.symbol+':')&&isFreshBrokerTick(r.clock,latest.current,performance.now())&&(r.roiFilter==='off'?currentRank().some(x=>x.key===c.key&&x.eligible):currentRank().find(x=>x.eligible)?.key===c.key);
     if(!canBuy())throw skip('Ranking changed or signal expired.');
     const selected=currentRank().find(x=>x.key===c.key);
     log(r.account.id,'Selected '+describe(selected)+' · '+MODE_REASONS[r.mode]+' at signal selection · '+available+'/18 quotes, '+eligible+' eligible at selection · ROI filter '+r.roiFilter+(r.roiFilter==='custom'?' '+signed(r.minRoi):'')+' · broker ask/payout '+q.ask+'/'+q.payout);

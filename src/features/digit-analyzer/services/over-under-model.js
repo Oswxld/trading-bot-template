@@ -54,3 +54,18 @@ export function rank(model,quotes,{mode='smart',manualKey='over:2',min=0,stake,r
   return {...c,quote:valid?q:null,roi,conservative,risk,variance,breakEven:valid?q.ask/q.payout:null,eligible,reasons,score};
  }).sort((a,b)=>Number(b.eligible)-Number(a.eligible)||b.score-a.score||(mode==='probability'?(b.roi??-Infinity)-(a.roi??-Infinity):b.p-a.p)||b.p-a.p||a.key.localeCompare(b.key));
 }
+
+// Deriv time is integer Unix seconds. Anchor it to the monotonic browser clock,
+// not Date.now(), so a device clock offset or correction cannot reject live ticks.
+export function makeBrokerClock(epoch,before,after){
+ if(!Number.isSafeInteger(epoch)||epoch<=0||!Number.isFinite(before)||!Number.isFinite(after)||after<before||after-before>2000)return null;
+ return {epochMs:epoch*1000+500,at:(before+after)/2,uncertainty:500+(after-before)/2};
+}
+export function brokerTickAge(clock,tick,now){
+ if(!clock||!Number.isFinite(now)||!Number.isSafeInteger(tick?.epoch)||tick.epoch<=0||now<clock.at)return NaN;
+ return clock.epochMs+(now-clock.at)-tick.epoch*1000;
+}
+export function isFreshBrokerTick(clock,tick,now){
+ const age=brokerTickAge(clock,tick,now);
+ return Number.isFinite(age)&&age>=-Math.max(1000,clock.uncertainty)&&age<=5000;
+}

@@ -1,10 +1,20 @@
 import { nextDigitRequest } from './next-digit-order';
-import { CONTRACTS,validStake } from './over-under-model';
+import { CONTRACTS,validStake,makeBrokerClock } from './over-under-model';
 import { isVerifiedSettlement } from '@/pages/bulk-trader/bulk-contract-monitor';
 import { classifyBulkFailure } from '@/pages/bulk-trader/bulk-request-safety';
 export const skip=message=>Object.assign(Error(message),{staleSignal:true});
 const uncertain=message=>Object.assign(Error(message),{unconfirmed:true});
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+export async function syncBrokerClock({api,canSend}){
+ for(let attempt=0;attempt<3&&canSend();attempt++){
+  const before=performance.now();
+  const reply=await nextDigitRequest(api,{time:1},canSend,5000);
+  const after=performance.now();
+  const clock=makeBrokerClock(reply?.time,before,after);
+  if(clock&&canSend())return clock;
+ }
+ throw Error('Could not synchronize Deriv server time. Check the connection and try again.');
+}
 export async function preflight({api,symbol,accountId,currency,stake,canSend}){
  if(!canSend()||!validStake(stake))throw Error('Invalid account or stake');
  const reply=await nextDigitRequest(api,{contracts_for:symbol},canSend);

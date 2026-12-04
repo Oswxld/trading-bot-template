@@ -168,7 +168,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
     setStatus('Refreshing '+c.side+' '+c.barrier+' payout…');
     const q=await quote({api:r.api,symbol:r.symbol,currency:r.account.currency,stake:r.stake,contract:c,canSend:base});
     const currentRank=()=>rank(modelRef.current,{...qr.current,[c.key]:q},options);
-    const canBuy=()=>base()&&modelRef.current?.symbol===r.symbol&&modelRef.current?.tickId===latest.current?.id&&latest.current?.id?.startsWith(r.symbol+':')&&(r.account.mode==='demo'&&r.roiFilter==='off'?currentRank().some(x=>x.key===c.key&&x.eligible):currentRank().find(x=>x.eligible)?.key===c.key);
+    const canBuy=()=>base()&&modelRef.current?.symbol===r.symbol&&modelRef.current?.tickId===latest.current?.id&&latest.current?.id?.startsWith(r.symbol+':')&&(r.roiFilter==='off'?currentRank().some(x=>x.key===c.key&&x.eligible):currentRank().find(x=>x.eligible)?.key===c.key);
     if(!canBuy())throw skip('Ranking changed or signal expired.');
     const selected=currentRank().find(x=>x.key===c.key);
     log(r.account.id,'Selected '+describe(selected)+' · '+MODE_REASONS[r.mode]+' at signal selection · '+available+'/18 quotes, '+eligible+' eligible at selection · ROI filter '+r.roiFilter+(r.roiFilter==='custom'?' '+signed(r.minRoi):'')+' · broker ask/payout '+q.ask+'/'+q.payout);

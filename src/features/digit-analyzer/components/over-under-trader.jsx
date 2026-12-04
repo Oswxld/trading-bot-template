@@ -40,7 +40,8 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
  const [status,setStatus]=useState('Automatic trading is OFF.'),[running,setRunning]=useState(false),[arming,setArming]=useState(false),[busy,setBusy]=useState(false),[reportsOpen,setReportsOpen]=useState(true),[blocked,setBlocked]=useState('');
  const [records,setRecords]=useState(()=>read(key(accountNow().id)).filter(own)),[journal,setJournal]=useState(()=>read(jkey(accountNow().id)).filter(ownLog)),[summary,setSummary]=useState({count:0,profit:0});
  const mounted=useRef(false),runRef=useRef(null),armRef=useRef(null),scanRef=useRef(null),latest=useRef(latestTick),market=useRef(symbol),modelRef=useRef(null),qr=useRef({});
- const reportsRef=useRef(null),[reportsFocus,setReportsFocus]=useState(0);
+ const reportsRef=useRef(null),[reportsFocus,setReportsFocus]=useState(0),[heartbeat,setHeartbeat]=useState(0);
+ useEffect(()=>{if(!running)return;const timer=setInterval(()=>setHeartbeat(n=>n+1),500);return()=>clearInterval(timer);},[running]);
  latest.current=latestTick;market.current=symbol;
  function showReports(){setReportsOpen(true);setReportsFocus(n=>n+1);}
  useEffect(()=>{
@@ -92,18 +93,30 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
   setBlocked(account.id?(sessionStorage.getItem(block(account.id))|| (read(key(account.id)).some(unresolved)?'Previous order requires statement reconciliation.':'')):'');
  },[account.id,account.currency,account.mode,account.verified,symbol,readOnly]);
  useEffect(()=>{
-  let cancelled=false,timer;const api=api_base.api,scan={active:false};scanRef.current=scan;
+  let cancelled=false,timer,index=0;const api=api_base.api,scan={active:false,error:'',attempted:0};scanRef.current=scan;
   qr.current={};setQuotes({});
   if(!symbol||!account.verified||!api||!validStake(amount)||readOnly){setQuoteStatus('Live payouts unavailable until a genuine account and valid stake are selected.');return;}
   const canSend=()=>!cancelled&&socket(account,api)&&market.current===symbol&&!runRef.current?.busy;
   const cycle=async()=>{
-   if(cancelled)return;if(!canSend()){timer=setTimeout(cycle,3000);return;}
-   scan.active=true;setQuoteStatus('Retrieving all 18 Deriv payout quotes…');const next={...qr.current};
-   for(const c of CONTRACTS){if(!canSend())break;try{next[c.key]=await quote({api,symbol,currency:account.currency,stake:amount,contract:c,canSend});}catch{delete next[c.key];}if(!cancelled){qr.current={...next};setQuotes({...next});}}
-   scan.active=false;if(cancelled)return;qr.current=next;setQuotes(next);setQuoteStatus(Object.keys(next).length+' / 18 broker quotes retrieved. Fresh quote required before purchase.');timer=setTimeout(cycle,20000);
+   if(cancelled)return;
+   if(!canSend()){timer=setTimeout(cycle,500);return;}
+   // Refresh one barrier per turn, leaving an execution window between requests.
+   // Manual mode only needs its own barrier. Never overlap scanning and buying.
+   const list=mode==='manual'?CONTRACTS.filter(c=>c.key===manualKey):CONTRACTS;
+   const c=list[index%list.length];index++;
+   scan.active=true;scan.attempted++;setQuoteStatus('Retrieving '+c.side+' '+c.barrier+' payout…');
+   const next={...qr.current};
+   try{next[c.key]=await quote({api,symbol,currency:account.currency,stake:amount,contract:c,canSend});scan.error='';}
+   catch(e){delete next[c.key];scan.error=c.side+' '+c.barrier+': '+err(e);}
+   finally{scan.active=false;}
+   if(cancelled)return;
+   qr.current=next;setQuotes(next);
+   setQuoteStatus(Object.keys(next).length+' / 18 broker quotes retrieved.'+(scan.error?' Latest quote error: '+scan.error:''));
+   // Spread out successful scans; with cached quotes give the trader time to act.
+   timer=setTimeout(cycle,index%list.length===0?10000:1200);
   };
   void cycle();return()=>{cancelled=true;clearTimeout(timer);scan.active=false;};
- },[account.id,account.currency,account.mode,account.verified,symbol,amount,refresh,readOnly]);
+ },[account.id,account.currency,account.mode,account.verified,symbol,amount,refresh,readOnly,mode,manualKey]);
  async function start(){
   showReports();
   if(readOnly||mode==='observe'||runRef.current||armRef.current||!account.verified||!symbol)return setStatus('Select a trading mode and connect a genuine account.');
@@ -130,11 +143,12 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
  useEffect(()=>{
   const r=runRef.current;if(!r?.running||r.busy)return;
   if(!model||tickStatus!=='streaming'||!latestTick){waiting(r,'Waiting for at least 100 valid market ticks and a live stream.');return;}
-  if(scanRef.current?.active)return;
-  if(latestTick.id!==model.tickId||latestTick.id===r.lastTick||!latestTick.id.startsWith(symbol+':'))return;
-  r.lastTick=latestTick.id;
+  if(scanRef.current?.active)return waiting(r,'Refreshing broker payout '+(scanRef.current.attempted||0)+' · '+Object.keys(qr.current).length+'/18 cached');
+  if(latestTick.id!==model.tickId||!latestTick.id.startsWith(symbol+':'))return waiting(r,'Waiting for synchronized live market tick.');
+  if(latestTick.id===r.lastTick)return waiting(r,'Waiting for the next live tick.');
   const signal=latestTick,recent=()=>Date.now()-signal.epoch*1000>=-1000&&Date.now()-signal.epoch*1000<=5000,observe=()=>socket(r.account,r.api);
-  if(!recent()||market.current!==r.symbol)return;
+  if(market.current!==r.symbol)return finish(r,'Market changed. Trading stopped.');
+  if(!recent())return waiting(r,'Live tick timestamp is outside the 5-second safety window (age '+Math.round((Date.now()-signal.epoch*1000)/1000)+'s). Check device clock and stream.');
   if(!observe())return finish(r,'Deriv socket or account changed.');
   if(r.count>=r.limit||r.profit>=r.target||r.profit-r.stake < -r.maxLoss-1e-8||r.losses>=3)return finish(r,'Session limit reached.');
   const options={mode:r.mode,manualKey:r.manualKey,min:r.min,stake:r.stake,roiFilter:r.roiFilter,minRoi:r.minRoi};
@@ -142,9 +156,9 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
   const available=candidates.filter(c=>c.quote).length,eligible=candidates.filter(c=>c.eligible).length;
   const c=candidates.find(x=>x.eligible);
   if(!c){const near=r.mode==='manual'?candidates.find(x=>x.key===r.manualKey):candidates.find(x=>x.quote)||candidates[0];
-   return waiting(r,'No eligible contract · '+available+'/18 fresh quotes · '+describe(near)+' · '+(near?.reasons.join('; ')||'Waiting for valid quotes'));
+   return waiting(r,'No eligible contract · '+available+'/18 fresh quotes · '+describe(near)+' · '+(near?.reasons.join('; ')||'Waiting for valid quotes')+(scanRef.current?.error?' · '+scanRef.current.error:''));
   }
-  r.waitSince=0;r.lastWaitLog=0;
+  r.lastTick=latestTick.id;r.waitSince=0;r.lastWaitLog=0;
   r.busy=true;setBusy(true);setReportsOpen(true);
   const row=makePendingBulkRecord({localId:'over-under:'+r.account.id+':'+signal.id+':'+Date.now(),number:r.count+1,symbol:r.symbol,symbolName:marketName,contractType:c.side,prediction:String(c.barrier)});
   save(r.account.id,row);
@@ -154,10 +168,10 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
     setStatus('Refreshing '+c.side+' '+c.barrier+' payout…');
     const q=await quote({api:r.api,symbol:r.symbol,currency:r.account.currency,stake:r.stake,contract:c,canSend:base});
     const currentRank=()=>rank(modelRef.current,{...qr.current,[c.key]:q},options);
-    const canBuy=()=>base()&&modelRef.current?.symbol===r.symbol&&modelRef.current?.tickId===latest.current?.id&&currentRank().find(x=>x.eligible)?.key===c.key;
+    const canBuy=()=>base()&&modelRef.current?.symbol===r.symbol&&modelRef.current?.tickId===latest.current?.id&&latest.current?.id?.startsWith(r.symbol+':')&&(r.account.mode==='demo'&&r.roiFilter==='off'?currentRank().some(x=>x.key===c.key&&x.eligible):currentRank().find(x=>x.eligible)?.key===c.key);
     if(!canBuy())throw skip('Ranking changed or signal expired.');
     const selected=currentRank().find(x=>x.key===c.key);
-    log(r.account.id,'Selected '+describe(selected)+' · '+MODE_REASONS[r.mode]+' · '+available+'/18 quotes, '+eligible+' eligible at selection · ROI filter '+r.roiFilter+(r.roiFilter==='custom'?' '+signed(r.minRoi):'')+' · broker ask/payout '+q.ask+'/'+q.payout);
+    log(r.account.id,'Selected '+describe(selected)+' · '+MODE_REASONS[r.mode]+' at signal selection · '+available+'/18 quotes, '+eligible+' eligible at selection · ROI filter '+r.roiFilter+(r.roiFilter==='custom'?' '+signed(r.minRoi):'')+' · broker ask/payout '+q.ask+'/'+q.payout);
     const result=await execute({api:r.api,q,canBuy,canObserve:observe,beforeBuy:()=>save(r.account.id,{...row,status:'buying',price:q.ask},true),onBought:({contractId,price})=>{save(r.account.id,{...row,status:'open',contractId,price});log(r.account.id,'Broker confirmed #'+contractId+' '+c.side+' '+c.barrier);}});
     const saved=read(key(r.account.id)).find(x=>x.localId===row.localId)||row;save(r.account.id,{...saved,...result});
     log(r.account.id,'Broker settlement #'+result.contractId+' '+result.status+' '+money(result.profit,r.account.currency));r.count++;r.profit+=result.profit;r.losses=result.profit<0?r.losses+1:0;
@@ -171,7 +185,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
     else finish(r,'Stopped: '+err(e));
    }finally{r.busy=false;if(mounted.current)setBusy(false);if(!r.running&&r.locked){releaseBulkRun(r.account.id);r.locked=false;if(runRef.current===r)runRef.current=null;}}
   })();
- },[latestTick?.id,model,quotes,tickStatus,symbol,account.id,account.verified]);
+ },[latestTick?.id,model,quotes,tickStatus,symbol,account.id,account.verified,running,busy,heartbeat]);
  function acknowledge(){
   if(locked||!account.id||!window.confirm('Only clear this block after verifying every unresolved purchase against your genuine Deriv account statement. Continue?'))return;
   const rows=read(key(account.id)).map(x=>unresolved(x)?{...x,status:'unconfirmed',reconciled:true,reason:'Statement manually checked; no settlement inferred.'}:x);

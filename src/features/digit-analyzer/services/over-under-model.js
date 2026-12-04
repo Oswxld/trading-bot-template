@@ -28,14 +28,29 @@ export function estimate(symbol,ticks){
  });
  return {symbol,tickId:all.at(-1).id,sampleSize:all.length,transitionCount:transitions.length,distribution,rows};
 }
-export function rank(model,quotes,{mode='smart',manualKey='over:2',min=0,stake,now=Date.now()}={}){
+export const ROI_FILTERS=[['off','Disabled'],['positive','Positive ROI only'],['conservative','Conservative'],['custom','Custom minimum ROI']];
+export const MODE_REASONS={smart:'Highest conservative risk-adjusted return',probability:'Highest estimated probability (ROI breaks ties)',roi:'Highest estimated ROI',balanced:'Best probability, ROI and risk balance',manual:'User-selected barrier',observe:'Observation only'};
+export const defaultRoiFilter=(accountMode,mode)=>accountMode==='demo'?'off':mode==='smart'?'conservative':'positive';
+export const validRoiFilter=(filter,minRoi)=>ROI_FILTERS.some(([key])=>key===filter)&&(filter!=='custom'||(Number.isFinite(minRoi)&&minRoi>=-1&&minRoi<=10));
+export function rank(model,quotes,{mode='smart',manualKey='over:2',min=0,stake,roiFilter='off',minRoi=0,now=Date.now()}={}){
  if(!model)return [];
  return model.rows.map(c=>{
   const q=quotes[c.key],valid=q&&q.symbol===model.symbol&&q.key===c.key&&q.stake===stake&&now>=q.at&&now-q.at<=90000&&Number.isFinite(q.ask)&&q.ask>0&&q.ask<=stake&&Number.isFinite(q.payout)&&q.payout>q.ask;
   const roi=valid?c.p*q.payout/q.ask-1:null,conservative=valid?c.lower*q.payout/q.ask-1:null,variance=valid?c.p*(1-c.p)*(q.payout/q.ask)**2:null;
   const risk=valid?conservative-.025*Math.sqrt(variance):null;
-  const eligible=!!valid&&mode!=='observe'&&c.p>=min&&roi>0&&(mode!=='smart'||risk>0)&&(mode!=='manual'||c.key===manualKey);
-  const score=!valid?-Infinity:mode==='probability'?c.p:mode==='roi'||mode==='manual'?roi:mode==='balanced'?roi-.10*Math.sqrt(variance):risk;
-  return {...c,quote:valid?q:null,roi,conservative,breakEven:valid?q.ask/q.payout:null,eligible,score};
- }).sort((a,b)=>Number(b.eligible)-Number(a.eligible)||b.score-a.score||b.p-a.p||a.key.localeCompare(b.key));
+  const reasons=[];
+  if(!valid)reasons.push('No valid fresh payout');
+  if(mode==='observe')reasons.push('Observation only');
+  if(mode==='manual'&&c.key!==manualKey)reasons.push('Not the selected barrier');
+  if(!Number.isFinite(min)||min<0||min>1||c.p<min)reasons.push('Below minimum probability');
+  if(!validRoiFilter(roiFilter,minRoi))reasons.push('Invalid ROI filter');
+  else if(valid){
+   if(roiFilter==='positive'&&roi<=0)reasons.push('Estimated ROI not positive');
+   if(roiFilter==='conservative'&&(roi<=0||risk<=0))reasons.push('Risk-adjusted ROI not positive');
+   if(roiFilter==='custom'&&roi<minRoi)reasons.push('Below custom ROI minimum');
+  }
+  const eligible=reasons.length===0;
+  const score=!valid?-Infinity:mode==='probability'?c.p:mode==='roi'||mode==='manual'?roi:mode==='balanced'?roi+.10*c.p-.10*Math.sqrt(variance):risk;
+  return {...c,quote:valid?q:null,roi,conservative,risk,variance,breakEven:valid?q.ask/q.payout:null,eligible,reasons,score};
+ }).sort((a,b)=>Number(b.eligible)-Number(a.eligible)||b.score-a.score||(mode==='probability'?(b.roi??-Infinity)-(a.roi??-Infinity):b.p-a.p)||b.p-a.p||a.key.localeCompare(b.key));
 }

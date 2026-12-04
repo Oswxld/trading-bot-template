@@ -1,11 +1,11 @@
 {
-    "brand_name": "Trigger",
+    "brand_name": "TriggerTrades",
     "brand_domain": "apexwealth.site",
     "brand_hostname": {
         "staging": "staging.apexwealth.site/dashboard",
         "production": "apexwealth.site/dashboard"
     },
-    "domain_name": "Trigger",
+    "domain_name": "TriggerTrades",
     "colors": {
         "primary": "#3b82f6",
         "secondary": "#64748b",
@@ -79,14 +79,14 @@
         "css_variable_prefix": "--brand"
     },
     "platform": {
-        "name": "Trigger",
+        "name": "TriggerTrades",
         "logo": {
             "type": "component",
             "component_name": "BrandLogo",
-            "alt_text": "Trigger",
+            "alt_text": "TriggerTrades",
             "link_url": "/",
             "show_text": false,
-            "text": "Trigger"
+            "text": "TriggerTrades"
         },
         "footer": {
             "enable_language_settings": false,

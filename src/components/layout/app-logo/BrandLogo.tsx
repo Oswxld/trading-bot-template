@@ -1,4 +1,4 @@
-/** Trigger brand artwork, with accessible text alongside it. */
+/** TriggerTrades brand artwork, with accessible text alongside it. */
 type TBrandLogoProps = {
     width?: number;
     height?: number;
@@ -11,7 +11,7 @@ export const BrandLogo = ({
     height = 36,
     className = '',
 }: TBrandLogoProps) => (
-    <span className={`apex-brand-logo ${className}`} style={{ width, height }} aria-label='Trigger'>
+    <span className={`apex-brand-logo ${className}`} style={{ width, height }} aria-label='TriggerTrades'>
         <img
             className='apex-brand-logo__mark'
             src='/trigger-logo.webp'
@@ -20,6 +20,6 @@ export const BrandLogo = ({
             height={height}
             decoding='async'
         />
-        <span className='apex-brand-logo__text'>Trigger</span>
+        <span className='apex-brand-logo__text'>TriggerTrades</span>
     </span>
 );

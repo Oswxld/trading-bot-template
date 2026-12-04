@@ -1,11 +1,11 @@
 {
-    "brand_name": "Nickprotraders",
+    "brand_name": "Trigger",
     "brand_domain": "apexwealth.site",
     "brand_hostname": {
         "staging": "staging.apexwealth.site/dashboard",
         "production": "apexwealth.site/dashboard"
     },
-    "domain_name": "Nickprotraders",
+    "domain_name": "Trigger",
     "colors": {
         "primary": "#3b82f6",
         "secondary": "#64748b",
@@ -79,14 +79,14 @@
         "css_variable_prefix": "--brand"
     },
     "platform": {
-        "name": "Nickprotraders",
+        "name": "Trigger",
         "logo": {
             "type": "component",
             "component_name": "BrandLogo",
-            "alt_text": "Nickprotraders",
+            "alt_text": "Trigger",
             "link_url": "/",
             "show_text": false,
-            "text": "Nickprotraders"
+            "text": "Trigger"
         },
         "footer": {
             "enable_language_settings": false,

@@ -4,6 +4,8 @@
  &__cards > div {display:flex;flex-direction:column;gap:.7rem;min-width:0;overflow-wrap:anywhere;background:#0f172a;border:1px solid #475569;border-radius:1rem;padding:1.3rem;color:#e2e8f0;}
  &__cards span {font-size:1.2rem;} &__cards strong {font-size:clamp(1.8rem,4vw,2.8rem);color:#5eead4;} &__cards small {font-size:1.05rem;line-height:1.4;}
  h4 {margin:1.2rem 0;font-size:1.4rem;color:#e2e8f0;} &__table {overflow-x:auto;max-width:100%;border:1px solid #475569;border-radius:.8rem;}
- table {border-collapse:collapse;width:100%;min-width:76rem;color:#e2e8f0;font-size:1.2rem;} th,td {padding:1rem .8rem;text-align:right;border-bottom:1px solid #334155;white-space:nowrap;} th:first-child,td:first-child {text-align:left;} th {background:#1e293b;} &__selected {background:#064e3b;}
+ &__table { table {border-collapse:collapse;width:100%;min-width:76rem;color:#e2e8f0;font-size:1.2rem;} th,td {padding:1rem .8rem;text-align:right;border-bottom:1px solid #334155;white-space:nowrap;} th:first-child,td:first-child {text-align:left;} th {background:#1e293b;} }
+ &__selected {background:#064e3b;}
+ &__reports {scroll-margin-top:1.5rem;min-width:0;width:100%; .bulk-reports__tabs {display:flex;flex-wrap:nowrap;flex-shrink:0;min-width:0;} .bulk-reports__tab {flex:1 1 0;min-width:0;padding:.8rem .3rem;white-space:nowrap;font-size:clamp(1.05rem,2.8vw,1.3rem);} }
  @media(max-width:650px){ &__cards {grid-template-columns:1fr;} }
 }

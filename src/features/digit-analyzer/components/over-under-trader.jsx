@@ -34,10 +34,17 @@ let jid=Date.now();
 export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tickStatus,readOnly=false}){
  const [account,setAccount]=useState(accountNow),[mode,setMode]=useState('smart'),[manualKey,setManualKey]=useState('over:2'),[stake,setStake]=useState('0.50'),[limit,setLimit]=useState('5'),[loss,setLoss]=useState('2.50'),[target,setTarget]=useState('1.00'),[minimum,setMinimum]=useState('0');
  const [quotes,setQuotes]=useState({}),[quoteStatus,setQuoteStatus]=useState('Connect a genuine account for broker payout quotes.'),[refresh,setRefresh]=useState(0);
- const [status,setStatus]=useState('Automatic trading is OFF.'),[running,setRunning]=useState(false),[arming,setArming]=useState(false),[busy,setBusy]=useState(false),[reportsOpen,setReportsOpen]=useState(false),[blocked,setBlocked]=useState('');
+ const [status,setStatus]=useState('Automatic trading is OFF.'),[running,setRunning]=useState(false),[arming,setArming]=useState(false),[busy,setBusy]=useState(false),[reportsOpen,setReportsOpen]=useState(true),[blocked,setBlocked]=useState('');
  const [records,setRecords]=useState(()=>read(key(accountNow().id)).filter(own)),[journal,setJournal]=useState(()=>read(jkey(accountNow().id)).filter(ownLog)),[summary,setSummary]=useState({count:0,profit:0});
  const mounted=useRef(false),runRef=useRef(null),armRef=useRef(null),scanRef=useRef(null),latest=useRef(latestTick),market=useRef(symbol),modelRef=useRef(null),qr=useRef({});
+ const reportsRef=useRef(null),[reportsFocus,setReportsFocus]=useState(0);
  latest.current=latestTick;market.current=symbol;
+ function showReports(){setReportsOpen(true);setReportsFocus(n=>n+1);}
+ useEffect(()=>{
+  if(!reportsOpen||reportsFocus===0)return;
+  const frame=window.requestAnimationFrame(()=>reportsRef.current?.scrollIntoView?.({behavior:'smooth',block:'start'}));
+  return()=>window.cancelAnimationFrame(frame);
+ },[reportsOpen,reportsFocus]);
  const amount=Number(stake),locked=running||arming||busy;
  const model=useMemo(()=>tickStatus==='streaming'?estimate(symbol,ticks):null,[symbol,ticks,tickStatus]);modelRef.current=model;
  const opts={mode,manualKey,min:Number(minimum)/100,stake:amount};
@@ -87,7 +94,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
   void cycle();return()=>{cancelled=true;clearTimeout(timer);scan.active=false;};
  },[account.id,account.currency,account.mode,account.verified,symbol,amount,refresh,readOnly]);
  async function start(){
-  setReportsOpen(true);
+  showReports();
   if(readOnly||mode==='observe'||runRef.current||armRef.current||!account.verified||!symbol)return setStatus('Select a trading mode and connect a genuine account.');
   const count=Number(limit),maxLoss=Number(loss),tp=Number(target),min=Number(minimum)/100;
   if(!validStake(amount)||!Number.isInteger(count)||count<1||count>50||!Number.isFinite(maxLoss)||maxLoss<amount||maxLoss>50000||!Number.isFinite(tp)||tp<=0||tp>50000||!Number.isFinite(min)||min<0||min>1)return setStatus('Valid stake, 1–50 trades, loss stop at least one stake, positive take profit and 0–100% minimum required.');
@@ -167,12 +174,12 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
  </div>
  <div className='over-under__cards'><div><span>{best?'Highest-ranked eligible contract':mode==='observe'?'Observation only':'No eligible contract — waiting'}</span><strong>{display?display.side+' '+display.barrier:'—'}</strong><small>{best?'Eligible under selected settings':'Current model ranking, not a trade instruction'}</small></div><div><span>Estimated probability</span><strong>{percent(display?.p)}</strong><small>Heuristic uncertainty ± {percent(display?.uncertainty)}</small></div><div><span>Estimated ROI</span><strong>{signed(display?.roi)}</strong><small>Break-even {percent(display?.breakEven)} · conservative ROI {signed(display?.conservative)}</small></div></div>
  <p className='digit-analyzer__auto-disclaimer'>{model?model.sampleSize+' verified market ticks · '+model.transitionCount+' matching transitions.':'Waiting for at least 100 valid market ticks.'} {quoteStatus} Actual broker ask and payout are used, without double-counting markup.</p>
- <div className='digit-analyzer__auto-actions'><button type='button' disabled={locked||mode==='observe'||readOnly||!account.verified||!!blocked} onClick={()=>void start()}>{arming?'Verifying Deriv…':'Run Auto Trader'}</button><button className='digit-analyzer__auto-stop' type='button' disabled={!running&&!arming} onClick={stop}>Stop</button><button className='digit-analyzer__auto-show-reports' type='button' disabled={locked||!account.verified} onClick={()=>setRefresh(n=>n+1)}>Refresh payouts</button><button className='digit-analyzer__auto-show-reports' type='button' onClick={()=>setReportsOpen(v=>!v)}>{reportsOpen?'Hide reports':'Summary / Transactions / Journal'}</button></div>
+ <div className='digit-analyzer__auto-actions'><button type='button' disabled={locked||mode==='observe'||readOnly||!account.verified||!!blocked} onClick={()=>void start()}>{arming?'Verifying Deriv…':'Run Auto Trader'}</button><button className='digit-analyzer__auto-stop' type='button' disabled={!running&&!arming} onClick={stop}>Stop</button><button className='digit-analyzer__auto-show-reports' type='button' disabled={locked||!account.verified} onClick={()=>setRefresh(n=>n+1)}>Refresh payouts</button><button className='digit-analyzer__auto-show-reports' type='button' onClick={showReports}>Summary / Transactions / Journal</button></div>
  <p className='digit-analyzer__auto-status' role='status'>{status}</p>
  {blocked&&<div className='digit-analyzer__auto-warning'><strong>Trading blocked — previous purchase requires review.</strong><p>{blocked}</p><button type='button' disabled={locked} onClick={acknowledge}>I checked my Deriv statement — clear block</button></div>}
  <div className='digit-analyzer__auto-summary'><strong>Session settlements: {summary.count}</strong><strong>Net P/L: {money(summary.profit,account.currency)}</strong></div>
+ <div ref={reportsRef} className='digit-analyzer__auto-reports over-under__reports'><BulkReports records={records} journal={journal} accountId={account.id} currency={account.currency||'USD'} balance={null} isRunning={locked} onReset={reset} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} inline={true} reportTitle='Over & Under Auto Trader Reports' emptyMessage={status}/></div>
  <h4>Contract rankings · 18 barriers</h4><div className='over-under__table'><table><thead><tr><th>Contract</th><th>Baseline</th><th>Observed</th><th>Estimated probability</th><th>Full payout</th><th>Break-even</th><th>Estimated ROI</th><th>Eligible</th></tr></thead><tbody>{ranked.map(c=><tr key={c.key} className={best?.key===c.key?'over-under__selected':''}><td>{c.side} {c.barrier}</td><td>{percent(c.baseline)}</td><td>{percent(c.observed)}</td><td>{percent(c.p)}</td><td>{money(c.quote?.payout,account.currency)}</td><td>{percent(c.breakEven)}</td><td>{signed(c.roi)}</td><td>{c.eligible?'Yes':'No'}</td></tr>)}</tbody></table></div>
- <div className='digit-analyzer__auto-reports'><BulkReports records={records} journal={journal} accountId={account.id} currency={account.currency||'USD'} balance={null} isRunning={locked} onReset={reset} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} inline={true} reportTitle='Over & Under Auto Trader Reports' emptyMessage={status}/></div>
  {records.length>0&&<div className='digit-analyzer__auto-history'><h4>Recent Over &amp; Under orders</h4><ul>{records.slice(0,8).map(r=><li key={r.localId}><span>{r.symbol} · {r.contractType} {r.prediction} · {r.contractId?'#'+r.contractId:'No confirmed ID'}</span><strong>{r.status.toUpperCase()} · {money(r.profit,account.currency)}</strong></li>)}</ul></div>}
  <p className='digit-analyzer__auto-disclaimer'>Estimated probabilities and ROI are uncalibrated estimates, not verified future win rates. Historical random fluctuations may have no predictive value. All outcomes are broker-confirmed; one purchase at a time, no retry of ambiguous buys. Stops at session limits, after three consecutive losses or when leaving this mode.</p>
  </section>;

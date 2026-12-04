@@ -1,0 +1,20 @@
+// Session limits and exposure are independent of contract selection.
+export const MAX_SESSION_TRADES=20000;
+export const validSessionLimits=(limit,lossLimit)=>Number.isInteger(limit)&&limit>=1&&limit<=MAX_SESSION_TRADES&&Number.isInteger(lossLimit)&&lossLimit>=0&&lossLimit<=MAX_SESSION_TRADES;
+export const availableFunds=r=>Math.max(0,Math.min(r.balance,r.brokerBalance)-r.reserved);
+export const affordable=(r,stake=r.stake)=>Number.isFinite(stake)&&stake>0&&availableFunds(r)+1e-9>=stake;
+export const stopReason=r=>{
+ if(r.purchased>=r.limit)return 'Maximum purchases reached';
+ if(r.profit>=r.target)return 'Take-profit trigger reached';
+ if(r.profit<=-r.maxLoss+1e-8)return 'Stop-loss trigger reached';
+ if(r.lossLimit>0&&r.losses>=r.lossLimit)return 'Consecutive-loss limit reached';
+ if(r.execution==='sequential'&&r.profit-r.stake < -r.maxLoss-1e-8)return 'Next stake would exceed sequential stop loss';
+ return '';
+};
+export const canStartPurchase=r=>r.running&&!r.busy&&!stopReason(r)&&(r.execution==='concurrent'||r.open.size===0)&&affordable(r);
+export const createSessionSummary=r=>({execution:r.execution,limit:r.limit,purchased:r.purchased,count:r.count,profit:r.profit,wins:r.wins,lost:r.lost,pending:r.busy?1:0,open:r.open.size,exposure:r.reserved+[...r.open.values()].reduce((n,x)=>n+x.price,0),balance:availableFunds(r),perMinute:r.purchased/Math.max(1,(performance.now()-r.startedAt)/1000)*60});
+export const pruneReport=(rows,limit=500)=>{
+ const active=rows.filter(x=>!x.reconciled&&['buying','open','unconfirmed'].includes(x.status));
+ const inactive=rows.filter(x=>!active.includes(x)).slice(0,Math.max(0,limit-active.length));
+ const keep=new Set([...active,...inactive]);return rows.filter(x=>keep.has(x));
+};

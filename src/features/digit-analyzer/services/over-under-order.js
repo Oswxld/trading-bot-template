@@ -15,13 +15,22 @@ export async function syncBrokerClock({api,canSend}){
  }
  throw Error('Could not synchronize Deriv server time. Check the connection and try again.');
 }
+export async function readBrokerBalance({api,accountId,currency,canSend}){
+ if(!canSend())throw skip('Balance request cancelled');
+ const b=(await nextDigitRequest(api,{balance:1},canSend))?.balance,id=b?.loginid||b?.account_id;
+ const balance=Number(b?.balance);
+ if(!canSend())throw skip('Balance request cancelled');
+ if(!b||(id&&String(id)!==accountId)||b.currency!==currency||!Number.isFinite(balance)||balance<0)throw Error('Broker balance or identity could not be verified');
+ return balance;
+}
 export async function preflight({api,symbol,accountId,currency,stake,canSend}){
  if(!canSend()||!validStake(stake))throw Error('Invalid account or stake');
  const reply=await nextDigitRequest(api,{contracts_for:symbol},canSend);
  if(!reply?.contracts_for?.available?.some(c=>['DIGITOVER','DIGITUNDER'].includes(c.contract_type)))throw Error('Over/Under unavailable on this market');
  if(!canSend())throw Error('Account changed');
- const b=(await nextDigitRequest(api,{balance:1},canSend))?.balance,id=b?.loginid||b?.account_id;
- if(!canSend()||!b||(id&&String(id)!==accountId)||b.currency!==currency||!Number.isFinite(Number(b.balance))||Number(b.balance)<stake)throw Error('Broker account/balance could not be verified or funds are insufficient');
+ const balance=await readBrokerBalance({api,accountId,currency,canSend});
+ if(balance<stake)throw Error('Insufficient broker balance');
+ return balance;
 }
 export async function quote({api,symbol,currency,stake,contract,canSend}){
  if(!/^[A-Za-z0-9_]{2,30}$/.test(symbol)||!validStake(stake)||!currency||!CONTRACTS.some(c=>c.key===contract.key&&c.type===contract.type&&c.barrier===contract.barrier)||!canSend())throw skip('Quote cancelled');
@@ -39,7 +48,7 @@ export async function execute({api,q,canBuy,canObserve,beforeBuy,onBought}){
  const contractId=String(reply?.buy?.contract_id??'');
  if(!/^\d+$/.test(contractId)||!Number.isSafeInteger(Number(contractId)))throw uncertain('Missing confirmed contract ID. Check Deriv statement.');
  const price=Number(reply.buy.buy_price??q.ask);
- if(!Number.isFinite(price)||price<=0)throw uncertain('Unknown purchase price for '+contractId);
+ if(!Number.isFinite(price)||price<=0||price>q.stake+1e-9)throw uncertain('Unknown purchase price for '+contractId);
  try{onBought({contractId,price});}catch{}
  for(let i=0;i<15;i++){
   if(!canObserve())throw uncertain('Socket changed before settlement of '+contractId);

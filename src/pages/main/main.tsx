@@ -432,7 +432,7 @@ const AppWrapper = observer(() => {
                                     {window.location.origin === 'https://oswaldtest.vercel.app' ? (
                                         active_tab === DBOT_TABS.ANALYSIS && (
                                             <AnalysisPaywall accountId={activeLoginid} authorized={isAuthorized} onLogin={handleLoginGeneration}>
-                                                <DigitAnalyzer readOnly />
+                                                <DigitAnalyzer />
                                             </AnalysisPaywall>
                                         )
                                     ) : <DigitAnalyzer />}

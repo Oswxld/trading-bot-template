@@ -9,6 +9,7 @@ import BulkReports from '@/pages/bulk-trader/bulk-reports';
 import {estimate,rank,CONTRACTS,MODES,validStake,ROI_FILTERS,MODE_REASONS,defaultRoiFilter,validRoiFilter,brokerTickAge,isFreshBrokerTick} from '../services/over-under-model';
 import {quote,preflight,execute,skip,syncBrokerClock,readBrokerBalance} from '../services/over-under-order';
 import {MAX_SESSION_TRADES,validSessionLimits,availableFunds,affordable,stopReason,canStartPurchase,createSessionSummary,pruneReport} from '../services/over-under-session';
+import {overUnderWaitMs,safeToPause} from '../services/over-under-rate-limit';
 import './over-under-trader.scss';
 const empty={id:'',currency:'',mode:'unavailable',verified:false};
 const accountNow=()=>{
@@ -62,6 +63,12 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
   const seconds=Math.floor((Date.now()-r.waitSince)/1000);
   setStatus(message+' · waiting '+Math.floor(seconds/60)+'m '+seconds%60+'s');
   if(!r.lastWaitLog||Date.now()-r.lastWaitLog>=30000){log(r.account.id,message);r.lastWaitLog=Date.now();}
+ }
+ function cooling(r,ms){
+  const seconds=Math.max(1,Math.ceil(ms/1000));
+  const message='Trading temporarily paused — API cooldown · estimated next window '+seconds+'s · '+r.purchased+' / '+r.limit+' confirmed';
+  if(!r.cooling){r.cooling=true;log(r.account.id,'API cooldown started; session preserved.');}
+  setStatus(message);
  }
  function save(id,row,required=false){
   // Preserve unresolved purchases even if the rolling display reaches 500.
@@ -128,20 +135,22 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
   const cycle=async()=>{
    if(cancelled)return;
    if(!canSend()){timer=setTimeout(cycle,500);return;}
+   const delay=overUnderWaitMs('scan',runRef.current?.running?4:1);
+   if(delay>0){setQuoteStatus('Payout scanning paused — API budget · estimated '+Math.ceil(delay/1000)+'s');timer=setTimeout(cycle,Math.min(1000,delay));return;}
    // Refresh one barrier per turn, leaving an execution window between requests.
    // Manual mode only needs its own barrier. Never overlap scanning and buying.
    const list=mode==='manual'?CONTRACTS.filter(c=>c.key===manualKey):CONTRACTS;
    const c=list[index%list.length];index++;
    scan.active=true;scan.attempted++;setQuoteStatus('Retrieving '+c.side+' '+c.barrier+' payout…');
    const next={...qr.current};
-   try{next[c.key]=await quote({api,symbol,currency:account.currency,stake:amount,contract:c,canSend});scan.error='';}
-   catch(e){delete next[c.key];scan.error=c.side+' '+c.barrier+': '+err(e);}
+   try{next[c.key]=await quote({api,symbol,currency:account.currency,stake:amount,contract:c,canSend,kind:'scan'});scan.error='';}
+   catch(e){if(!safeToPause(e))delete next[c.key];scan.error=c.side+' '+c.barrier+': '+err(e);}
    finally{scan.active=false;}
    if(cancelled)return;
    qr.current=next;setQuotes(next);
    setQuoteStatus(Object.keys(next).length+' / 18 broker quotes retrieved.'+(scan.error?' Latest quote error: '+scan.error:''));
    // Spread out successful scans; with cached quotes give the trader time to act.
-   timer=setTimeout(cycle,index%list.length===0?10000:1200);
+   timer=setTimeout(cycle,index%list.length===0?10000:(runRef.current?.running?3000:1200));
   };
   void cycle();return()=>{cancelled=true;clearTimeout(timer);scan.active=false;};
  },[account.id,account.currency,account.mode,account.verified,symbol,amount,refresh,readOnly,mode,manualKey]);
@@ -175,6 +184,10 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
  useEffect(()=>{
   const r=runRef.current;if(!r?.running||r.busy)return;
   if(stopReason(r))return finish(r,stopReason(r));
+  if(!socket(r.account,r.api)||market.current!==r.symbol||readOnly)return finish(r,'Deriv account or market changed.');
+  const delay=overUnderWaitMs('purchase',3);
+  if(delay>0){cooling(r,delay);return;}
+  if(r.cooling){r.cooling=false;r.lastTick=latestTick?.id||'';r.waitSince=0;r.lastWaitLog=0;log(r.account.id,'API request capacity available; resuming with fresh market ticks.');setStatus('API cooldown ended — waiting for a fresh tick.');return;}
   if(r.execution==='sequential'&&r.open.size)return waiting(r,'Sequential: waiting for settlement');
   if(!affordable(r)&&r.open.size)return waiting(r,'Waiting for available balance; '+r.open.size+' open contract(s)');
   if(!affordable(r)&&!r.open.size)return finish(r,'Insufficient available session balance');
@@ -235,18 +248,19 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
     r.losses=result.profit<0?r.losses+1:0;if(result.profit<0)r.lost++;else r.wins++;
     log(r.account.id,'Broker settlement #'+result.contractId+' '+result.status+' '+money(result.profit,r.account.currency));
     publish(r);
-    if(mounted.current&&r.running)setStatus(c.side+' '+c.barrier+' · '+result.status+' · '+money(result.profit,r.account.currency));
+    if(mounted.current&&r.running&&!r.cooling)setStatus(c.side+' '+c.barrier+' · '+result.status+' · '+money(result.profit,r.account.currency));
     if(stopReason(r))finish(r,stopReason(r));
    }catch(e){
     const saved=archive.current.get(row.localId)||row;const unknown=confirmed||e?.unconfirmed===true;
     save(r.account.id,{...saved,status:unknown?'unconfirmed':e?.staleSignal?'skipped':'failed',reason:err(e)});log(r.account.id,err(e));
     r.open.delete(row.localId);
     if(unknown){try{sessionStorage.setItem(block(r.account.id),err(e));}catch{}if(mounted.current)setBlocked(err(e));finish(r,'Unconfirmed order — check Deriv statement.');}
+    else if(r.running&&safeToPause(e)){if(mounted.current)cooling(r,overUnderWaitMs('purchase',3));}
     else if(e?.staleSignal&&r.running){if(mounted.current)setStatus(err(e));}
     else finish(r,'Stopped: '+err(e));
    }finally{releasePurchase();drain(r);}
   })();
- },[latestTick?.id,model,quotes,tickStatus,symbol,account.id,account.verified,running,busy,heartbeat]);
+ },[latestTick?.id,model,quotes,tickStatus,symbol,account.id,account.verified,running,busy,heartbeat,readOnly]);
  function acknowledge(){
   if(locked||!account.id||!window.confirm('Only clear this block after verifying every unresolved purchase against your genuine Deriv account statement. Continue?'))return;
   const rows=read(key(account.id)).map(x=>unresolved(x)?{...x,status:'unconfirmed',reconciled:true,reason:'Statement manually checked; no settlement inferred.'}:x);

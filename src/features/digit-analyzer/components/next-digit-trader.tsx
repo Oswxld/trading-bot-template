@@ -616,8 +616,16 @@ const NextDigitTrader = ({
     };
 
     return (
-        <section className='digit-analyzer__next-trader' aria-label='Automated next-digit trading'>
-            <div className='digit-analyzer__next-trader-header'>
+        <section className='digit-analyzer__next-trader quant-trader' aria-label='Automated next-digit trading'>
+<div className='quant-performance'>
+<h3 className='quant-panel-title'>Session performance</h3>
+<div className='digit-analyzer__auto-summary'>
+                <strong className='quant-metric'><span className='quant-metric-label'>Confirmed settlements: </span><span className='quant-metric-value'>{summary.count}</span></strong>
+                <strong className='quant-metric'><span className='quant-metric-label'>Net P/L: </span><span className='quant-metric-value'>{summary.profit.toFixed(2)} {account.currency}</span></strong>
+            </div>
+</div>
+<div className='quant-execution'>
+<div className='digit-analyzer__next-trader-header'>
                 <div>
                     <h3>Auto trade · Next digit</h3>
                     <p>Predictions use genuine public Deriv ticks. Orders use either your authenticated broker account or the Admin Test Kit's isolated paper account.</p>
@@ -632,25 +640,31 @@ const NextDigitTrader = ({
                     : account.reason}</strong>
                 {' '}{account.simulated ? 'Switch simulated Real/Demo in Admin Test Kit. All orders, results and balances are simulated.' : 'Switch genuine Real/Demo Options accounts using the header account switcher.'}
             </p>
-            <div className='digit-analyzer__auto-form'>
-                <label>Stake per order <input aria-label='Auto-trade stake' type='number' min='0.01' max='1000' step='0.01'
+            <div className='quant-settings'><details className='quant-settings-group' open><summary>Strategy</summary><div className='digit-analyzer__auto-form'><p className='quant-static-setting'>Next-digit Matches · Sequential execution</p></div></details><details className='quant-settings-group' open><summary>Execution</summary><div className='digit-analyzer__auto-form'><label>Stake per order <input aria-label='Auto-trade stake' type='number' min='0.01' max='1000' step='0.01'
                     value={stake} disabled={running || arming} onChange={event => setStake(event.target.value)} /></label>
                 <label>Maximum trades <input aria-label='Maximum auto trades' type='number' min='1' max='50' step='1'
-                    value={maxTrades} disabled={running || arming} onChange={event => setMaxTrades(event.target.value)} /></label>
-                <label>Stop when net loss reaches <input aria-label='Auto-trade loss stop' type='number' min='0.01' step='0.01'
-                    value={stopLoss} disabled={running || arming} onChange={event => setStopLoss(event.target.value)} /></label>
-            </div>
-            <div className='digit-analyzer__auto-actions'>
-                <button type='button' onClick={() => void start()} aria-label='Run Auto Trader'>
-                    {arming ? 'Verifying Deriv…' : 'Run Auto Trader'}
-                </button>
-                <button type='button' className='digit-analyzer__auto-stop' onClick={stop} disabled={!running}>Stop</button>
+                    value={maxTrades} disabled={running || arming} onChange={event => setMaxTrades(event.target.value)} /></label></div></details><details className='quant-settings-group' open><summary>Risk management</summary><div className='digit-analyzer__auto-form'><label>Stop when net loss reaches <input aria-label='Auto-trade loss stop' type='number' min='0.01' step='0.01'
+                    value={stopLoss} disabled={running || arming} onChange={event => setStopLoss(event.target.value)} /></label></div></details><p className='quant-static-setting'>Consecutive-loss stop: 3 (fixed)</p></div>
+            <div className='digit-analyzer__auto-actions quant-secondary-actions'>
                 <button type='button' className='digit-analyzer__auto-show-reports'
                     onClick={() => setReportsOpen(previous => !previous)}>
                     {reportsOpen ? 'Hide reports' : 'Show Summary / Transactions / Journal'}
                 </button>
-            </div>
-            <div className='digit-analyzer__auto-click-feedback' aria-live='polite'>
+            </div><p aria-live='polite' className='digit-analyzer__auto-status'>{status}</p>
+            {blocked && <div className='digit-analyzer__auto-warning'>
+                <strong>Trading locked: unconfirmed purchase.</strong><p>{blocked}</p>
+                <button type='button' onClick={acknowledge}>I checked my Deriv statement — clear block</button>
+            </div>}
+            <p className='digit-analyzer__auto-disclaimer'>
+                {account.simulated
+                    ? 'ADMIN TEST KIT: real public Deriv ticks are used for analysis, but every purchase, balance, and win/loss is fictional. The Admin Test Kit probability slider controls settlements; they do NOT measure prediction accuracy. No genuine Deriv trade is submitted.'
+                    : 'LIVE DERIV: purchases, balances and settlements are broker-backed, not simulated. Past digit transitions do not establish a profitable predictive edge.'}
+                {' '}One purchase at a time; no automatic purchase retries. Stops after 3 consecutive losses,
+                your chosen loss threshold, or maximum trades. Trading stops if you leave this screen.
+            </p>
+</div>
+<div className='quant-reporting'>
+<div className='digit-analyzer__auto-click-feedback' aria-live='polite'>
                 {reportsOpen ? 'REPORTS OPEN · Select Summary, Transactions or Journal below.' : 'Run opens your trade reports immediately, even before a Deriv signal arrives.'}
             </div>
             <div ref={reportsRef} className='digit-analyzer__auto-reports'>
@@ -670,22 +684,6 @@ const NextDigitTrader = ({
                     resetMessage={"Clear this auto trader account's local report? Deriv contracts and statements will not be changed."}
                 />
             </div>
-            <p aria-live='polite' className='digit-analyzer__auto-status'>{status}</p>
-            {blocked && <div className='digit-analyzer__auto-warning'>
-                <strong>Trading locked: unconfirmed purchase.</strong><p>{blocked}</p>
-                <button type='button' onClick={acknowledge}>I checked my Deriv statement — clear block</button>
-            </div>}
-            <p className='digit-analyzer__auto-disclaimer'>
-                {account.simulated
-                    ? 'ADMIN TEST KIT: real public Deriv ticks are used for analysis, but every purchase, balance, and win/loss is fictional. The Admin Test Kit probability slider controls settlements; they do NOT measure prediction accuracy. No genuine Deriv trade is submitted.'
-                    : 'LIVE DERIV: purchases, balances and settlements are broker-backed, not simulated. Past digit transitions do not establish a profitable predictive edge.'}
-                {' '}One purchase at a time; no automatic purchase retries. Stops after 3 consecutive losses,
-                your chosen loss threshold, or maximum trades. Trading stops if you leave this screen.
-            </p>
-            <div className='digit-analyzer__auto-summary'>
-                <strong>Confirmed settlements: {summary.count}</strong>
-                <strong>Net P/L: {summary.profit.toFixed(2)} {account.currency}</strong>
-            </div>
             {history.length > 0 && !reportsOpen && <div className='digit-analyzer__auto-history'>
                 <h4>Recent Deriv-confirmed trades · {account.id}</h4>
                 <ul>{history.slice(0, 8).map(row =>
@@ -695,7 +693,12 @@ const NextDigitTrader = ({
                     </li>
                 )}</ul>
             </div>}
-
+</div>
+<div className='digit-analyzer__auto-actions quant-actions' aria-label='Trading actions'>
+                <button type='button' onClick={() => void start()} aria-label='Run Auto Trader'>
+                    {arming ? 'Verifying Deriv…' : 'Run Auto Trader'}
+                </button>
+                <button type='button' className='digit-analyzer__auto-stop' onClick={stop} disabled={!running}>Stop</button></div>
         </section>
     );
 };

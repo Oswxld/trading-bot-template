@@ -24,6 +24,7 @@ import OverUnderTrader from './over-under-trader';
 import OutcomeStatistics from './outcome-statistics';
 import RecentTicks from './recent-ticks';
 import '../styles/digit-analyzer.scss';
+import '../styles/quant-terminal.scss';
 
 /**
  * Chunk 5.6: derive every displayed distribution and outcome from the SAME
@@ -196,9 +197,9 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
                     <button type='button' aria-pressed={analysisMode === 'matches'} onClick={() => setAnalysisMode('matches')}>Matches &amp; Differs</button>
                     <button type='button' aria-pressed={analysisMode === 'over-under'} onClick={() => setAnalysisMode('over-under')}>Over &amp; Under</button>
                 </div>
+                <div className={'quant-workspace'+(readOnly && analysisMode === 'matches'?' quant-workspace--read-only':'')}>
+                <div className='quant-market'>
                 <CurrentTick tick={latestTick} sampleCount={sampleCount} sampleSize={sampleSize} />
-
-                {analysisMode === 'matches' ? <>
                 <div className='digit-analyzer__grid'>
                     <DigitDistribution
                         counts={statistics.distribution.counts}
@@ -207,6 +208,7 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
                         latestDigit={latestTick?.digit ?? null}
                     />
                     <RecentTicks ticks={recentTicks} />
+                    {analysisMode === 'matches' && <>
                     <DigitPatternScores
                         scores={patterns.scores}
                         leaders={patterns.leaders}
@@ -220,9 +222,11 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
                         selectedDigit={selectedDigit}
                         onSelectedDigitChange={setSelectedDigit}
                     />
+                    </>}
                 </div>
-
-                <NextDigitPredictionPanel prediction={nextPrediction} />
+                {analysisMode === 'matches' && <NextDigitPredictionPanel prediction={nextPrediction} />}
+                </div>
+                {analysisMode === 'matches' ? <>
                 {!readOnly && (paperOnly ? (
                     <PaperAnalysisTrader key='paper-matches' family='matches' symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} prediction={nextPrediction} />
                 ) : (
@@ -236,6 +240,7 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
                 ))}
 
                 </> : paperOnly && !readOnly ? <PaperAnalysisTrader key='paper-over-under' family='over-under' symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} prediction={nextPrediction} /> : <OverUnderTrader symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} readOnly={readOnly} />}
+                </div>
                 <p className='digit-analyzer__disclaimer'>
                     Historical digit frequencies describe past ticks and do not guarantee future outcomes.
                 </p>

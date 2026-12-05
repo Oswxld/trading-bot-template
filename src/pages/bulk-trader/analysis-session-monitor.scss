@@ -71,7 +71,10 @@
 .quant-session-footer { display:grid; grid-template-columns:1fr .7fr 1.5fr; gap:6px; margin-top:6px; }
 .quant-session-footer .quant-session-stop { background:var(--qt-negative); color:#1a0408; font-weight:600; border-color:var(--qt-negative); }
 .quant-session-footer button:disabled { opacity:.45; cursor:not-allowed; }
-.quant-fullscreen-report .quant-session-monitor { max-height:65%; overflow:auto; overscroll-behavior:contain; }
+.quant-fullscreen-report .quant-session-monitor { max-height:65%; overflow:auto; overscroll-behavior:contain; flex-shrink:0; }
+.quant-fullscreen-report .bulk-reports__panel-body { min-height:42px; }
+.quant-fullscreen-report .bulk-reports__table-scroll { max-width:100%; }
+.quant-fullscreen-report .bulk-reports__info-dialog { color:var(--qt-text); background:var(--qt-panel); }
 .quant-action-anchor { grid-area:actions; min-width:0; }
 .digit-analyzer .quant-action-anchor .quant-actions { position:relative; margin:0; }
 .quant-floating-actions {
@@ -83,6 +86,7 @@
     button:disabled { opacity:.48; cursor:not-allowed; }
 }
 @media(min-width:751px) {
+    .digit-analyzer .quant-action-anchor { position:sticky; bottom:8px; }
     .quant-fullscreen-report .quant-session-grid { grid-template-columns:repeat(9,minmax(0,1fr)); }
     .quant-fullscreen-report .quant-session-extra { grid-template-columns:repeat(6,minmax(0,1fr)); }
     .quant-fullscreen-report .quant-session-monitor { padding:12px 16px; max-height:50%; }

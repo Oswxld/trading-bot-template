@@ -42,6 +42,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
  const filterLabel=ROI_FILTERS.find(([v])=>v===roiFilter)?.[1]||roiFilter;
  const [quotes,setQuotes]=useState({}),[quoteStatus,setQuoteStatus]=useState('Connect a genuine account for broker payout quotes.'),[refresh,setRefresh]=useState(0);
  const [expandRequest,setExpandRequest]=useState(0);
+ const monitorOwner=useRef(null);
  const [status,setStatus]=useState('Automatic trading is OFF.'),[running,setRunning]=useState(false),[arming,setArming]=useState(false),[busy,setBusy]=useState(false),[reportsOpen,setReportsOpen]=useState(true),[blocked,setBlocked]=useState('');
  const [records,setRecords]=useState(()=>read(key(accountNow().id)).filter(own)),[journal,setJournal]=useState(()=>read(jkey(accountNow().id)).filter(ownLog)),[summary,setSummary]=useState({count:0,profit:0,purchased:0,wins:0,lost:0,open:0,pending:0,exposure:0,balance:null,perMinute:0,limit:0,execution:'sequential',maxConcurrent:1,slots:0});
  const mounted=useRef(false),runRef=useRef(null),armRef=useRef(null),scanRef=useRef(null),latest=useRef(latestTick),market=useRef(symbol),modelRef=useRef(null),qr=useRef({}),archive=useRef(new Map());
@@ -181,6 +182,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
    if(!canSend())throw Error('Account changed.');
    if(!acquireBulkRun(a.id))throw Error('Another trader is active on this account.');
    archive.current=new Map();
+   monitorOwner.current={id:a.id,currency:a.currency,symbol};
    runRef.current={account:a,api,symbol,clock,mode,manualKey,min,roiFilter,minRoi,stake:amount,limit:count,maxLoss,target:tp,execution,maxConcurrent:concurrentCap,lossLimit:streak,profit:0,count:0,purchased:0,wins:0,lost:0,losses:0,balance:initialBalance,brokerBalance:initialBalance,reserved:0,open:new Map(),startedAt:performance.now(),lastTick:latest.current?.id||'',running:true,busy:false,locked:true,waitSince:Date.now(),lastWaitLog:0};
    publish(runRef.current);setRunning(true);setStatus('Waiting for fresh ticks and eligible contracts.');log(a.id,'Deriv server clock synchronized (uncertainty ±'+Math.round(clock.uncertainty)+'ms).');log(a.id,'Authorized '+mode+' / '+execution+' · simultaneous trade cap '+concurrentCap+' on '+symbol+'; maximum '+count+' trades; ROI filter '+filterLabel+(roiFilter==='custom'?' '+signed(minRoi):'')+'.');
   }catch(e){if(mounted.current)setStatus(err(e));log(a.id,err(e));}finally{if(armRef.current===arm)armRef.current=null;if(mounted.current)setArming(false);}
@@ -272,6 +274,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
   setRecords(rows.filter(own));setBlocked('');setStatus('Acknowledged. Automatic trading is OFF.');
  }
  function reset(){if(locked||blocked)return;try{sessionStorage.setItem(key(account.id),JSON.stringify(read(key(account.id)).filter(x=>!own(x)||unresolved(x))));sessionStorage.setItem(jkey(account.id),JSON.stringify(read(jkey(account.id)).filter(x=>!ownLog(x))));}catch{return;}setRecords(read(key(account.id)).filter(own));setJournal([]);}
+ const monitorMatches=monitorOwner.current?.id===account.id&&monitorOwner.current?.currency===account.currency&&monitorOwner.current?.symbol===symbol;
  return <section className='digit-analyzer__next-trader over-under quant-trader' aria-label='Over and Under analysis'>
 <div className='quant-intelligence'>
 <p className='digit-analyzer__auto-disclaimer'>{roiFilter==='off'?'ROI filter disabled: contracts with negative estimated returns can be selected. Higher trading frequency does not imply profitability.':'ROI filter: '+filterLabel+'.'} {MODE_REASONS[mode]}.</p>
@@ -306,7 +309,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
  {blocked&&<div className='digit-analyzer__auto-warning'><strong>Trading blocked — previous purchase requires review.</strong><p>{blocked}</p><button type='button' disabled={locked} onClick={acknowledge}>I checked my Deriv statement — clear block</button></div>}
 </div>
 <div className='quant-reporting'>
-<div ref={reportsRef} className='digit-analyzer__auto-reports over-under__reports'><BulkReports records={records} journal={journal} accountId={account.id} currency={account.currency||'USD'} balance={summary.balance} isRunning={locked} onReset={reset} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} inline={true} expandRequest={expandRequest} analysisSession={{rows:[...archive.current.values()],summary:{...summary,settled:summary.count,losses:summary.lost,cap:summary.maxConcurrent,limit:summary.limit||Number(limit)},status,running,locked,canStop:running||arming,onStop:stop}} reportTitle='Over & Under Auto Trader Reports' emptyMessage={status}/></div>
+<div ref={reportsRef} className='digit-analyzer__auto-reports over-under__reports'><BulkReports records={records} journal={journal} accountId={account.id} currency={account.currency||'USD'} balance={summary.balance} isRunning={locked} onReset={reset} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} inline={true} expandRequest={expandRequest} analysisSession={{rows:monitorMatches?[...archive.current.values()]:[],summary:monitorMatches?{...summary,settled:summary.count,losses:summary.lost,cap:summary.maxConcurrent,limit:summary.limit||Number(limit)}:{limit:Number(limit),cap:execution==='sequential'?1:Number(maxConcurrent),execution},status,running,locked,canStop:running||arming,onStop:stop}} reportTitle='Over & Under Auto Trader Reports' emptyMessage={status}/></div>
  {records.length>0&&<div className='digit-analyzer__auto-history'><h4>Recent Over &amp; Under orders</h4><ul>{records.slice(0,8).map(r=><li key={r.localId}><span>{r.symbol} · {r.contractType} {r.prediction} · {r.contractId?'#'+r.contractId:'No confirmed ID'}</span><strong>{r.status.toUpperCase()} · {money(r.profit,account.currency)}</strong></li>)}</ul></div>}
  <p className='digit-analyzer__auto-disclaimer'>Estimated probabilities and ROI are uncalibrated estimates, not verified future win rates. Historical random fluctuations may have no predictive value. All outcomes are broker-confirmed; one pending purchase confirmation at a time, independent settlement monitoring in concurrent mode, no retry of ambiguous buys. Consecutive losses count in settlement order. Stops new orders at session limits or when leaving this mode.</p>
 </div>

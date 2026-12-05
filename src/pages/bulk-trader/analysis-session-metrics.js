@@ -10,7 +10,7 @@ export function analysisSessionMetrics(rows = []) {
         if (!row) continue;
         if (row.status === 'quoting' || row.status === 'buying') pending++;
         if (row.status === 'unconfirmed' && !row.reconciled) unresolved++;
-        if (row.contractId && ['open', 'won', 'lost'].includes(row.status)) contracts.set(String(row.contractId), row);
+        if (row.contractId && ['open', 'won', 'lost', 'unconfirmed'].includes(row.status)) contracts.set(String(row.contractId), row);
     }
     let stake = 0, payout = 0, profit = 0, wins = 0, losses = 0, open = 0, exposure = 0;
     for (const row of contracts.values()) {
@@ -18,6 +18,7 @@ export function analysisSessionMetrics(rows = []) {
         const paid = row.price != null && Number.isFinite(price) && price >= 0 ? price : 0;
         stake += paid;
         if (row.status === 'open') { open++; exposure += paid; continue; }
+        if (row.status === 'unconfirmed') continue;
         const realized = realizedPayoutForRecord(row);
         if (realized === null) continue;
         payout += realized;

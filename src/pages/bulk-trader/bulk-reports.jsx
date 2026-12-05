@@ -354,7 +354,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                     </div>}
                 </div>
 
-                {analysisSession && <AnalysisSessionMonitor session={analysisSession} currency={currency} simulated={simulated} onInfo={()=>setShowInfo(true)} onReset={onClear} canReset={!!(records.length || journal.length) && !isRunning}/>}
+                {expandedAnalysis && <AnalysisSessionMonitor session={analysisSession} currency={currency} simulated={simulated} onInfo={()=>setShowInfo(true)} onReset={onClear} canReset={!!(records.length || journal.length) && !isRunning}/>}
                 {(!analysisSession || !expandedAnalysis) && active !== 2 && <div className='bulk-reports__stats'>
                     <StatisticsSummary
                         currency={currency}
@@ -369,7 +369,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                     />
                 </div>}
 
-                {!analysisSession && <footer className='bulk-reports__footer'>
+                {!expandedAnalysis && <footer className='bulk-reports__footer'>
                     <button type='button' onClick={onClear} disabled={(!records.length && !journal.length) || isRunning}>Reset</button>
                 </footer>}
             </aside>}
@@ -398,7 +398,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                 <div className='bulk-reports__info-dialog' role='dialog' aria-modal='true' aria-label='Statistics information' onClick={e => e.stopPropagation()}>
                     <button type='button' onClick={() => setShowInfo(false)} aria-label='Close'>×</button>
                     <h3>About these statistics</h3>
-                    {simulated?<p>SIMULATED — these statistics describe local fictional purchases and payouts only. They are not broker results or prediction accuracy.</p>:<p>These statistics are for purchases placed with this Bulk Trader only. Total stake is the cost of confirmed contracts. Total payout is the realized return calculated from the confirmed buy price plus Deriv's settled profit, not the potential payout quoted before settlement. Profit/loss counts verified settled contracts only; Deriv's account statement remains authoritative.</p>}
+                    {expandedAnalysis?<p>{simulated?'SIMULATED — no real funds. ':' '}The bottom monitor counts this session only, including confirmed purchases beyond the retained report history. Total payout and win rate count settled contracts only. Transactions and detailed reports may include earlier locally retained orders. {simulated?'These fictional outcomes do not measure prediction accuracy.':'The Deriv statement remains authoritative.'}</p>:simulated?<p>SIMULATED — these statistics describe local fictional purchases and payouts only. They are not broker results or prediction accuracy.</p>:<p>These statistics are for purchases placed with this Bulk Trader only. Total stake is the cost of confirmed contracts. Total payout is the realized return calculated from the confirmed buy price plus Deriv's settled profit, not the potential payout quoted before settlement. Profit/loss counts verified settled contracts only; Deriv's account statement remains authoritative.</p>}
                 </div>
             </div>}
         </>

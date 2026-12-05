@@ -1,6 +1,7 @@
 import { requestBulkApi } from '@/pages/bulk-trader/bulk-api-request';
 import { isVerifiedSettlement } from '@/pages/bulk-trader/bulk-contract-monitor';
 import { classifyBulkFailure } from '@/pages/bulk-trader/bulk-request-safety';
+import { nextDigitTypes, chooseNextDigitQuote, nextDigitLabel } from './next-digit-contract-choice';
 
 let nextId = 80000000 + Math.floor(Math.random() * 1000000);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -12,12 +13,14 @@ export const nextDigitRequest = (api, payload, canSend, timeout = 15000) =>
 
 /** Verify contract availability and a broker-reported account balance. */
 export const preflightNextDigitAccount = async ({
-    api, symbol, accountId, currency, stake, maxTrades, canSend,
+    api, symbol, accountId, currency, stake, maxTrades, canSend, contractMode = 'matches',
 }) => {
+    const required = nextDigitTypes(contractMode);
+    if (!required.length) throw new Error('Invalid next-digit contract mode.');
     const contracts = await nextDigitRequest(api, { contracts_for: symbol }, canSend);
     if (!Array.isArray(contracts?.contracts_for?.available) ||
-        !contracts.contracts_for.available.some(item => item.contract_type === 'DIGITMATCH')) {
-        throw new Error('Deriv does not offer Digit Matches on this market.');
+        !required.every(type => contracts.contracts_for.available.some(item => item.contract_type === type))) {
+        throw new Error('Deriv does not offer all selected next-digit contracts on this market (' + required.map(nextDigitLabel).join(' / ') + ').');
     }
     const reply = await nextDigitRequest(api, { balance: 1 }, canSend);
     const balance = reply?.balance;
@@ -34,7 +37,7 @@ export const preflightNextDigitAccount = async ({
 };
 
 /**
- * Exactly one proposal and one buy per signaled tick. A missing buy reply
+ * One proposal per candidate (two in Auto), and at most one buy per signaled tick. A missing buy reply
  * is UNCONFIRMED, never retried. Settlement is only derived from the broker's
  * verified contract status and profit; no simulated/random outcomes.
  *
@@ -43,10 +46,13 @@ export const preflightNextDigitAccount = async ({
  */
 export const placeNextDigitMatch = async ({
     api, symbol, accountId, currency, digit, stake, canBuy, canObserve,
+    contractType = 'DIGITMATCH', candidates = null,
+    onSelected = /** @type {(details: {contractType: string, digit: number, p?: number, roi?: number}) => void} */ (() => {}),
     onBought = /** @type {(details: {contractId: string, price: number, symbol: string, digit: number, accountId: string}) => void} */ (() => {}),
     onProposal = /** @type {(details: {price: number, proposalId: string}) => void} */ (() => {}),
 }) => {
     if (!/^[A-Za-z0-9_]{2,30}$/.test(symbol) ||
+        !['DIGITMATCH','DIGITDIFF'].includes(contractType) ||
         !Number.isInteger(digit) || digit < 0 || digit > 9 ||
         !Number.isFinite(stake) || stake <= 0 || !accountId || !currency ||
         typeof canBuy !== 'function' || typeof canObserve !== 'function' ||
@@ -54,34 +60,52 @@ export const placeNextDigitMatch = async ({
         throw new Error('Trading stopped or invalid next-digit order parameters.');
     }
 
-    const proposalResponse = await nextDigitRequest(api, {
-        proposal: 1,
-        amount: stake,
-        basis: 'stake',
-        contract_type: 'DIGITMATCH',
-        currency,
-        duration: 1,
-        duration_unit: 't',
-        underlying_symbol: symbol,
-        barrier: String(digit),
-    }, canBuy);
-
-    const proposal = proposalResponse?.proposal;
-    const ask = Number(proposal?.ask_price);
-    if (!proposal?.id || !Number.isFinite(ask) || ask <= 0 || ask > stake * 1.05) {
-        throw new Error('Deriv returned no valid or appropriately priced Digit Matches proposal.');
+    const automatic = candidates !== null;
+    if (automatic && (!Array.isArray(candidates) || candidates.length !== 2 ||
+        new Set(candidates.map(c => c?.contractType)).size !== 2 ||
+        candidates.some(c => !c || !['DIGITMATCH','DIGITDIFF'].includes(c.contractType) ||
+            !Number.isInteger(c.digit) || c.digit < 0 || c.digit > 9 ||
+            !Number.isFinite(c.p) || c.p < 0 || c.p > 1))) {
+        throw new Error('Invalid automatic next-digit candidates.');
     }
+    const quote = async candidate => {
+        if (!canBuy()) {
+            const stale = new Error('Signal or account changed before proposal. No buy sent.');
+            stale.staleSignal = true;
+            throw stale;
+        }
+        const response = await nextDigitRequest(api, {
+            proposal: 1, amount: stake, basis: 'stake',
+            contract_type: candidate.contractType, currency, duration: 1,
+            duration_unit: 't', underlying_symbol: symbol, barrier: String(candidate.digit),
+        }, canBuy);
+        const proposal = response?.proposal, ask = Number(proposal?.ask_price);
+        if (!proposal?.id || !Number.isFinite(ask) || ask <= 0 || ask > stake * 1.05) {
+            throw new Error('Deriv returned no valid or appropriately priced ' + nextDigitLabel(candidate.contractType) + ' proposal.');
+        }
+        return {...candidate,id:String(proposal.id),ask,payout:Number(proposal.payout)};
+    };
+    // Both quotes use the same existing shared rate-budget gate. A missing
+    // quote or expired signal cannot trigger a fallback purchase.
+    const selected = automatic
+        ? chooseNextDigitQuote(await Promise.all(candidates.map(quote)))
+        : await quote({contractType,digit});
+    if (!selected) throw new Error('Both fresh payouts are required for automatic Matches / Differs selection.');
+    const { id: proposalId, ask } = selected;
+    digit = selected.digit;
+    contractType = selected.contractType;
     if (!canBuy()) {
         const stale = new Error('Signal or account changed before purchase. No buy sent; waiting for a fresh tick.');
         stale.staleSignal = true;
         throw stale;
     }
 
-    try { onProposal({ price: ask, proposalId: String(proposal.id) }); } catch { /* UI callbacks never change broker execution. */ }
+    try { onSelected(selected); } catch { /* UI callback does not change execution. */ }
+    try { onProposal({ price: ask, proposalId }); } catch { /* UI callbacks never change broker execution. */ }
 
     let bought;
     try {
-        bought = await nextDigitRequest(api, { buy: proposal.id, price: ask }, canBuy);
+        bought = await nextDigitRequest(api, { buy: proposalId, price: ask }, canBuy);
     } catch (error) {
         const classification = classifyBulkFailure(error, 'buy');
         if (classification.status === 'unconfirmed') {
@@ -124,7 +148,7 @@ export const placeNextDigitMatch = async ({
                     price: Number.isFinite(price) ? price : ask,
                     profit: Number(contract.profit),
                     status: Number(contract.profit) >= 0 ? 'won' : 'lost',
-                    symbol, digit, accountId,
+                    symbol, digit, accountId, contractType,
                     entrySpot: contract.entry_spot ?? null,
                     exitSpot: contract.exit_spot ?? null,
                 };

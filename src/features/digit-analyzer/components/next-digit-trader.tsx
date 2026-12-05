@@ -18,9 +18,12 @@ import QuantTradingActions from './quant-trading-actions';
 import { overallIdentity, readOverall, beginOverall, recordOverall, completeOverall, sameConfiguration } from '@/pages/bulk-trader/analysis-overall-ledger';
 import { getAdminAuthUser } from '@/services/admin-supabase-auth';
 import { placeNextDigitMatch, preflightNextDigitAccount } from '../services/next-digit-order';
+import { nextDigitCandidates, nextDigitLabel } from '../services/next-digit-contract-choice';
 import type { NextDigitPrediction } from '../services/next-digit-transition';
 import type { AnalyzerTick } from '../types/digit-analyzer.types';
 
+type ContractMode = 'matches' | 'differs' | 'auto';
+const CONTRACT_MODE_LABELS: Record<ContractMode,string> = {matches:'Matches only',differs:'Differs only',auto:'Auto · Matches & Differs'};
 type AccountMode = 'real' | 'demo' | 'unavailable';
 type Account = {
     id: string;
@@ -30,7 +33,7 @@ type Account = {
     simulated: boolean;
     reason: string;
 };
-type TradeRecord = { contractId: string; digit: number; symbol: string; price: number; profit: number; status: string; at: number };
+type TradeRecord = { contractType?: string; contractId: string; digit: number; symbol: string; price: number; profit: number; status: string; at: number };
 type ReportRow = {
     localId: string;
     number: number;
@@ -52,6 +55,7 @@ type ReportRow = {
 type JournalRow = { id: number; timestamp: number; message: string };
 type RunState = {
     overallTracker?: ReturnType<typeof beginOverall>;
+    contractMode: ContractMode;
     id: string;
     mode: Exclude<AccountMode, 'unavailable'>;
     simulated: boolean;
@@ -173,6 +177,7 @@ const NextDigitTrader = ({
     onRunMarketCheck?: ()=>void;
 }) => {
     const [account, setAccount] = useState<Account>(readAccount);
+    const [contractMode, setContractMode] = useState<ContractMode>('matches');
     const [stake, setStake] = useState('0.50');
     const [maxTrades, setMaxTrades] = useState('5');
     const [stopLoss, setStopLoss] = useState('2.50');
@@ -426,7 +431,8 @@ const NextDigitTrader = ({
             `ENABLE AUTHENTICATED DERIV AUTO TRADING\n\n` +
             `Account: ${current.id} (${current.mode.toUpperCase()})\n` +
             `Market: ${marketName} (${symbol})\n` +
-            `Contract: 1-tick DIGIT MATCHES from live next-digit transition analysis\n` +
+            `Contract: ${CONTRACT_MODE_LABELS[contractMode]} · 1 tick, live next-digit transition analysis\n` +
+            (contractMode==='auto'?'Auto compares two fresh quoted returns using uncalibrated model estimates; both may have negative expected returns.\n':'') +
             `Stake: ${amount.toFixed(2)} ${current.currency} per purchase\n` +
             `Maximum trades: ${limit} (max gross stake ${(amount * limit).toFixed(2)} ${current.currency})\n` +
             `Loss stop: ${maxLoss.toFixed(2)} ${current.currency}\n\n` +
@@ -467,7 +473,7 @@ const NextDigitTrader = ({
             }
             const initialBalance = await preflightNextDigitAccount({
                 api, symbol, accountId: current.id, currency: current.currency,
-                stake: amount, maxTrades: limit,
+                stake: amount, maxTrades: limit, contractMode,
                 canSend: () => safeSocket(current.id, current.currency, api, current.simulated) &&
                     symbolRef.current === symbol,
             });
@@ -483,9 +489,9 @@ const NextDigitTrader = ({
                 symbol, running: true, busy: false, locked: true,
                 lastTickId: latestRef.current?.id || '',
                 count: 0, profit: 0, losses: 0,
-                stake: amount, limit, stopLoss: maxLoss,
+                stake: amount, limit, stopLoss: maxLoss, contractMode,
             };
-            run.overallTracker = beginOverall(overallIdentity(current,current.simulated,current.simulated?getAdminAuthUser()?.id:''),'matches',symbol,{stake,maxTrades,stopLoss},initialBalance);
+            run.overallTracker = beginOverall(overallIdentity(current,current.simulated,current.simulated?getAdminAuthUser()?.id:''),'matches',symbol,{stake,maxTrades,stopLoss,contractMode},initialBalance);
             sessionRows.current = new Map();
             setSessionLimit(limit);
             runRef.current = run;
@@ -526,19 +532,23 @@ const NextDigitTrader = ({
             finish(run, 'Deriv account/socket changed. Trading halted.');
             return;
         }
-        const candidate = prediction.nextDigit;
+        const candidates = nextDigitCandidates(prediction, run.contractMode);
+        if (!candidates.length) { setStatus('Waiting for a complete next-digit transition sample.'); return; }
+        const candidate = candidates[0];
+        const automatic = run.contractMode === 'auto';
         run.busy = true;
-        const pending = makePendingBulkRecord({
+        let pending = makePendingBulkRecord({
             localId: `next-digit:${run.id}:${latestTick.id}:${Date.now()}`,
             number: run.count + 1,
             symbol: run.symbol,
             symbolName: marketName,
-            contractType: 'Matches',
-            prediction: String(candidate),
+            contractType: automatic ? 'Selecting contract' : nextDigitLabel(candidate.contractType),
+            prediction: automatic ? null : String(candidate.digit),
         }) as ReportRow;
         report(run.id, pending);
-        log(run.id, `LIVE DERIV SIGNAL: digit ${latestTick.digit} → candidate ${candidate}. Requesting a ${run.simulated ? 'paper Matches' : 'Deriv Matches'} quote.`);
-        setStatus(`Live Deriv tick ${latestTick.digit} → ${candidate}. Requesting ${run.simulated ? 'simulated' : 'broker'} one-tick Matches proposal…`);
+        const signalLabel=automatic?'comparing Matches '+candidates[0].digit+' and Differs '+candidates[1].digit:nextDigitLabel(candidate.contractType)+' '+candidate.digit;
+        log(run.id, `LIVE DERIV SIGNAL: digit ${latestTick.digit} · ${signalLabel}. Requesting ${run.simulated?'simulated':'broker'} quotes.`);
+        setStatus(`Live Deriv tick ${latestTick.digit} · ${signalLabel}. Requesting one-tick proposal…`);
         const canObserve = () => safeSocket(run.id, run.currency, api, run.simulated);
         // A Deriv quote takes network time. Requiring the SAME latest-tick ID
         // when buying caused nearly every one-second-market order to expire
@@ -552,11 +562,17 @@ const NextDigitTrader = ({
             try {
                 const result = await placeNextDigitMatch({
                     api, symbol: run.symbol, accountId: run.id,
-                    currency: run.currency, digit: candidate, stake: run.stake,
+                    currency: run.currency, digit: candidate.digit, stake: run.stake,
+                    contractType: candidate.contractType, candidates: automatic ? candidates : null,
                     canBuy, canObserve,
+                    onSelected: (selected: {contractType:string;digit:number;p?:number;roi?:number}) => {
+                        pending = {...pending,contractType:nextDigitLabel(selected.contractType),prediction:String(selected.digit)};
+                        report(run.id,pending);
+                        log(run.id, 'Selected '+pending.contractType+' '+selected.digit+(typeof selected.roi==='number'?' · estimated ROI '+(100*selected.roi).toFixed(2)+'% (uncalibrated)':''));
+                    },
                     onProposal: ({ price }: { price: number }) => {
                         report(run.id, { ...pending, status: 'buying', price });
-                        log(run.id, `${run.simulated ? 'SIMULATED quote' : 'Deriv quote'} ${price.toFixed(2)} ${run.currency} for Matches ${candidate}. Sending ${run.simulated ? 'paper' : 'broker'} purchase.`);
+                        log(run.id, `${run.simulated ? 'SIMULATED quote' : 'Deriv quote'} ${price.toFixed(2)} ${run.currency} for ${pending.contractType} ${pending.prediction}. Sending ${run.simulated ? 'paper' : 'broker'} purchase.`);
                     },
                     onBought: ({ contractId, price }: { contractId: string; price: number }) => {
                         report(run.id, { ...pending, status: 'open', contractId, price });
@@ -571,7 +587,7 @@ const NextDigitTrader = ({
                     payout: Math.max(0, result.price + result.profit),
                 });
                 log(run.id, `${run.simulated ? 'SIMULATED SETTLEMENT' : 'DERIV SETTLEMENT'} #${result.contractId}: ${result.status.toUpperCase()}, net ${result.profit >= 0 ? '+' : ''}${result.profit.toFixed(2)} ${run.currency} (${run.simulated ? 'Admin Test Kit win/loss slider controls simulated outcomes' : 'broker-confirmed'}).`);
-                const record: TradeRecord = { ...result, at: Date.now() };
+                const record: TradeRecord = { ...result, contractType: pending.contractType, at: Date.now() };
                 storeHistory(run.id, record);
                 run.count += 1;
                 run.profit += result.profit;
@@ -643,7 +659,8 @@ const NextDigitTrader = ({
         if(!canRerun)return;
         if(previousExecution.symbol!==symbol){setStatus('Select the previous market '+previousExecution.symbol+' before rerunning.');return;}
         const c=previousExecution.settings;
-        if(!sameConfiguration(c,{stake,maxTrades,stopLoss})){setStake(c.stake);setMaxTrades(c.maxTrades);setStopLoss(c.stopLoss);setStatus('Previous configuration restored. Press Rerun again to authorize it.');return;}
+        const previousMode: ContractMode = c.contractMode==='auto'||c.contractMode==='differs'?c.contractMode:'matches';
+        if(!sameConfiguration({stake:c.stake,maxTrades:c.maxTrades,stopLoss:c.stopLoss,contractMode:previousMode},{stake,maxTrades,stopLoss,contractMode})){setStake(c.stake);setMaxTrades(c.maxTrades);setStopLoss(c.stopLoss);setContractMode(previousMode);setStatus('Previous configuration restored. Press Rerun again to authorize it.');return;}
         void start();
     };
 
@@ -672,7 +689,7 @@ const NextDigitTrader = ({
                     : account.reason}</strong>
                 {' '}{account.simulated ? 'Switch simulated Real/Demo in Admin Test Kit. All orders, results and balances are simulated.' : 'Switch genuine Real/Demo Options accounts using the header account switcher.'}
             </p>
-            <div className='quant-settings'><details className='quant-settings-group' open><summary>Strategy</summary><div className='digit-analyzer__auto-form'><p className='quant-static-setting'>Next-digit Matches · Sequential execution</p></div></details><details className='quant-settings-group' open><summary>Execution</summary><div className='digit-analyzer__auto-form'><label>Stake per order <input aria-label='Auto-trade stake' type='number' min='0.01' max='1000' step='0.01'
+            <div className='quant-settings'><details className='quant-settings-group' open><summary>Strategy</summary><div className='digit-analyzer__auto-form'><label>Contract selection<select aria-label='Next-digit contract selection' value={contractMode} disabled={running || arming} onChange={event=>setContractMode(event.target.value as ContractMode)}><option value='matches'>Matches only</option><option value='differs'>Differs only</option><option value='auto'>Auto · Matches &amp; Differs</option></select></label><p className='quant-static-setting'>{contractMode==='matches'?'Most frequent observed successor':contractMode==='differs'?'Least frequent observed successor':'Compare estimated ROI of fresh Matches and Differs quotes; no positive return guaranteed. Both estimates may be negative.'} · Sequential execution</p></div></details><details className='quant-settings-group' open><summary>Execution</summary><div className='digit-analyzer__auto-form'><label>Stake per order <input aria-label='Auto-trade stake' type='number' min='0.01' max='1000' step='0.01'
                     value={stake} disabled={running || arming} onChange={event => setStake(event.target.value)} /></label>
                 <label>Maximum trades <input aria-label='Maximum auto trades' type='number' min='1' max='50' step='1'
                     value={maxTrades} disabled={running || arming} onChange={event => setMaxTrades(event.target.value)} /></label></div></details><details className='quant-settings-group' open><summary>Risk management</summary><div className='digit-analyzer__auto-form'><label>Stop when net loss reaches <input aria-label='Auto-trade loss stop' type='number' min='0.01' step='0.01'
@@ -723,7 +740,7 @@ const NextDigitTrader = ({
                 <h4>Recent Deriv-confirmed trades · {account.id}</h4>
                 <ul>{history.slice(0, 8).map(row =>
                     <li key={row.contractId}>
-                        <span>{row.symbol} · Matches {row.digit} · #{row.contractId}</span>
+                        <span>{row.symbol} · {row.contractType || 'Matches'} {row.digit} · #{row.contractId}</span>
                         <strong>{row.status.toUpperCase()} · {row.profit >= 0 ? '+' : ''}{row.profit.toFixed(2)} {account.currency}</strong>
                     </li>
                 )}</ul>

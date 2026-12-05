@@ -105,4 +105,52 @@ describe('Deriv next-digit execution adapter', () => {
         await expect(promise).rejects.toMatchObject({ unconfirmed: true });
         expect(request.mock.calls.filter(call => call[0].payload.buy)).toHaveLength(1);
     });
+
+    it('requires both contract types during Auto preflight', async () => {
+        request.mockResolvedValueOnce({ contracts_for: { available: [{ contract_type: 'DIGITMATCH' }] } });
+        await expect(preflightNextDigitAccount({
+            api, symbol: 'R_100', accountId: 'VRT123', currency: 'USD',
+            stake: 1, maxTrades: 5, canSend: always, contractMode: 'auto',
+        })).rejects.toThrow(/all selected/);
+        expect(request).toHaveBeenCalledTimes(1);
+    });
+
+    it('places a genuine DIGITDIFF proposal and settles only its confirmed purchase', async () => {
+        request
+            .mockResolvedValueOnce({ proposal: { id: 'diff-quote', ask_price: 1, payout: 1.12 } })
+            .mockResolvedValueOnce({ buy: { contract_id: 12345, buy_price: 1 } })
+            .mockResolvedValueOnce({ proposal_open_contract: { contract_id: 12345, status: 'won', profit: 0.12 } });
+        const result=await placeNextDigitMatch({api,symbol:'R_100',accountId:'VRT123',currency:'USD',digit:0,stake:1,canBuy:always,canObserve:always,contractType:'DIGITDIFF'});
+        expect(request.mock.calls[0][0].payload).toMatchObject({contract_type:'DIGITDIFF',barrier:'0'});
+        expect(result).toMatchObject({contractType:'DIGITDIFF',digit:0,profit:0.12});
+        expect(request.mock.calls.filter(call=>call[0].payload.buy)).toHaveLength(1);
+    });
+
+    it.each([[5,'DIGITDIFF','diff-quote'],[9,'DIGITMATCH','match-quote']])('Auto compares both quotes and buys only the selected contract (match payout %s)', async (matchPayout,type,quoteId)=>{
+        const onSelected=jest.fn();
+        request
+            .mockResolvedValueOnce({ proposal: { id: 'match-quote', ask_price: 1, payout: matchPayout } })
+            .mockResolvedValueOnce({ proposal: { id: 'diff-quote', ask_price: 1, payout: 1.12 } })
+            .mockResolvedValueOnce({ buy: { contract_id: 12346, buy_price: 1 } })
+            .mockResolvedValueOnce({ proposal_open_contract: { contract_id: 12346, status: 'won', profit: 0.12 } });
+        const result=await placeNextDigitMatch({
+            api,symbol:'R_100',accountId:'VRT123',currency:'USD',digit:4,stake:1,canBuy:always,canObserve:always,onSelected,
+            candidates:[{contractType:'DIGITMATCH',digit:4,p:0.15},{contractType:'DIGITDIFF',digit:0,p:0.95}]
+        });
+        expect(request.mock.calls.slice(0,2).map(call=>call[0].payload.contract_type)).toEqual(['DIGITMATCH','DIGITDIFF']);
+        expect(request.mock.calls.filter(call=>call[0].payload.buy).map(call=>call[0].payload.buy)).toEqual([quoteId]);
+        expect(onSelected).toHaveBeenCalledWith(expect.objectContaining({contractType:type}));
+        expect(result.contractType).toBe(type);
+    });
+
+    it('does not purchase when one Auto quote is invalid', async ()=>{
+        request
+            .mockResolvedValueOnce({ proposal: { id: 'match-quote', ask_price: 1, payout: 9 } })
+            .mockResolvedValueOnce({ proposal: { id: 'diff-quote', ask_price: 1 } });
+        await expect(placeNextDigitMatch({
+            api,symbol:'R_100',accountId:'VRT123',currency:'USD',digit:4,stake:1,canBuy:always,canObserve:always,
+            candidates:[{contractType:'DIGITMATCH',digit:4,p:0.15},{contractType:'DIGITDIFF',digit:0,p:0.95}]
+        })).rejects.toThrow(/Both fresh payouts/);
+        expect(request.mock.calls.filter(call=>call[0].payload.buy)).toHaveLength(0);
+    });
 });

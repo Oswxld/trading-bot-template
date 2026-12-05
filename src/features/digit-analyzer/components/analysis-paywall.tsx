@@ -6,6 +6,7 @@ import { parseAnalysisAccess, type AnalysisAccess } from './analysis-access';
 import AnalysisCheckoutPreview from './analysis-checkout-preview';
 import { parsePreviewPaymentMethods } from './analysis-payment-methods';
 import { parsePilotQuote, type PilotResult, type CheckPilotStatus } from './analysis-live-checkout-types';
+import { GatewayHeader, GatewayStatus, GatewayActions } from './analysis-gateway-ui';
 import './analysis-paywall.scss';
 
 type Props = { accountId: string; authorized: boolean; onLogin: () => void; children: ReactNode };
@@ -107,33 +108,31 @@ export default function AnalysisPaywall({ accountId, authorized, onLogin, childr
     if (access?.has_access && !simulated) return <>{children}</>;
 
     return (
-        <section className='analysis-paywall' aria-labelledby='analysis-paywall-title'>
+        <section className='analysis-paywall' aria-label='Analysis Tool access'>
             <div className='analysis-paywall__card'>
-                <p className='analysis-paywall__eyebrow'>ANALYSIS TOOL</p>
-                <h2 id='analysis-paywall-title'>Market analysis access</h2>
-                {simulated ? (
-                    <p>Waiting for an authenticated Admin Test Kit session and its isolated simulated account. Sign in through the admin portal if needed. No genuine licence or payment is created.</p>
-                ) : !ready ? (
-                    <>
-                        <p>Sign in with Deriv to check your analysis access.</p>
-                        <button type='button' onClick={onLogin}>Sign in with Deriv</button>
-                    </>
-                ) : !current ? (
-                    <p role='status'>Checking your access securely…</p>
-                ) : !access ? (
-                    <>
-                        <p role='alert'>Access could not be verified. Please retry or sign in again.</p>
-                        <button type='button' onClick={() => setAttempt(a => a + 1)}>Retry access check</button>
-                        <button type='button' onClick={onLogin}>Sign in again</button>
-                    </>
-                ) : access.reason === 'website_inactive' ? (
-                    <p>This website is not currently offering Analysis Tool access.</p>
-                ) : (
-                    <>
-                        <AnalysisCheckoutPreview key={JSON.stringify([receipt, accountId, access.price, access.currency, attempt])}
-                            access={access} loadMethods={loadMethods} submitCheckout={submitCheckout} checkPaymentStatus={checkPaymentStatus} onRefresh={() => setAttempt(a => a + 1)} />
-                    </>
-                )}
+                {!simulated && ready && current && access?.reason === 'purchase_required' ? (
+                    <AnalysisCheckoutPreview key={JSON.stringify([receipt, accountId, access.price, access.currency, attempt])}
+                        accountId={accountId} access={access} loadMethods={loadMethods} submitCheckout={submitCheckout}
+                        checkPaymentStatus={checkPaymentStatus} onRefresh={() => setAttempt(a => a + 1)} />
+                ) : <>
+                    <GatewayHeader accountId={ready ? accountId : undefined}/>
+                    <div className='ag-body ag-center'>
+                        {simulated ? <GatewayStatus title='Connecting your test account' tone='pending' loading>
+                            <p>Sign in through the admin portal if needed. We're getting your simulated account ready.</p>
+                            <p className='ag-note'>SIMULATED — no genuine license or payment is created.</p>
+                        </GatewayStatus> : !ready ? <>
+                            <GatewayStatus title='Welcome to your Analysis Tool' icon='chart'>
+                                <p>Sign in with Deriv to check whether you already have access.</p>
+                            </GatewayStatus>
+                            <GatewayActions><button type='button' className='analysis-paywall__primary' onClick={onLogin}>Sign in with Deriv <span aria-hidden='true'>→</span></button></GatewayActions>
+                        </> : !current ? <div role='status'><GatewayStatus title='Checking your access' loading>
+                            <p>We're checking whether your connected Deriv account already has access.</p>
+                        </GatewayStatus></div> : !access ? <>
+                            <div role='alert'><GatewayStatus title="We couldn't check your access" tone='error'><p>Try again, or sign in again to reconnect your account.</p></GatewayStatus></div>
+                            <GatewayActions><button type='button' className='analysis-paywall__primary' onClick={() => setAttempt(a => a + 1)}>Retry access check</button><button type='button' onClick={onLogin}>Sign in again</button></GatewayActions>
+                        </> : <GatewayStatus title='Analysis access is unavailable'><p>This website isn't currently offering Analysis Tool access.</p></GatewayStatus>}
+                    </div>
+                </>}
             </div>
         </section>
     );

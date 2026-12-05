@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { normalizePreviewPhone } from './analysis-checkout-phone';
+import { GatewayHeader, GatewayStatus, GatewayIcon, GatewayActions } from './analysis-gateway-ui';
 import type { PilotQuote, PilotResult, CheckPilotStatus } from './analysis-live-checkout-types';
 
 type Stage = 'idle' | 'sending' | 'sent' | 'verifying' | 'success' | 'failed' | 'cancelled' | 'expired' | 'review';
-type Props = { quote: PilotQuote | null; initialPendingId?: string | null; submitCheckout: (phone: string, id: string) => Promise<PilotResult>; checkPaymentStatus: CheckPilotStatus; onRefresh: () => void };
-export default function AnalysisLiveCheckout({ quote, initialPendingId, submitCheckout, checkPaymentStatus, onRefresh }: Props) {
+type Props = { accountId?: string; onBack?:()=>void; quote: PilotQuote | null; initialPendingId?: string | null; submitCheckout: (phone: string, id: string) => Promise<PilotResult>; checkPaymentStatus: CheckPilotStatus; onRefresh: () => void };
+export default function AnalysisLiveCheckout({ accountId, onBack, quote, initialPendingId, submitCheckout, checkPaymentStatus, onRefresh }: Props) {
     const [phone, setPhone] = useState('');
+    const [maskedPhone,setMaskedPhone]=useState('');
     const [confirmed, setConfirmed] = useState(false);
     const [stage, setStage] = useState<Stage>(initialPendingId ? 'verifying' : 'idle');
     const [paymentId, setPaymentId] = useState(initialPendingId ?? '');
@@ -70,6 +72,7 @@ export default function AnalysisLiveCheckout({ quote, initialPendingId, submitCh
         const normalized = normalizePreviewPhone(phone);
         if (!quote || !normalized || !confirmed || inFlight.current || locked) return;
         inFlight.current = true; setStage('sending'); setMessage('');
+        setMaskedPhone('0'+normalized.slice(3,6)+' ••• •'+normalized.slice(-2));
         const id = crypto.randomUUID(); setPaymentId(id);
         try {
             const result = await submitCheckout(normalized, id);
@@ -93,34 +96,55 @@ export default function AnalysisLiveCheckout({ quote, initialPendingId, submitCh
         manualRequest.current = true; setManualBusy(true); setMessage('Checking your existing payment with the provider…');
         setPollCycle(n => n + 1);
     };
-    return <div className='analysis-paywall__method'>
-        <strong>{initialPendingId ? 'Existing M-Pesa payment' : 'M-Pesa — live payment test'}</strong>
-        {quote && !initialPendingId && <><p>Recipient: {quote.recipient} · Till {quote.shortcode}</p>
-        <p>Amount: KSh {quote.amount}</p>
-        <label htmlFor='analysis-live-phone'>Your M-Pesa phone number</label>
-        <input id='analysis-live-phone' type='tel' inputMode='tel' maxLength={24} autoComplete='off' value={phone} disabled={locked} onChange={e => setPhone(e.target.value)} placeholder='07XX XXX XXX'/>
-        <label className='analysis-paywall__consent' htmlFor='analysis-live-consent'>
-            <input id='analysis-live-consent' type='checkbox' checked={confirmed} disabled={locked} onChange={e => setConfirmed(e.target.checked)}/>
-            <span className='analysis-paywall__consent-copy'>
-                <strong>Confirm payment request</strong>
-                <span>I authorize a real KSh 5 M-Pesa STK request to my phone for the displayed Till.</span>
-                <small>{confirmed ? 'Authorized' : 'Tap this box to authorize payment.'}</small>
-            </span>
-        </label></>}
-        <button className={'analysis-paywall__primary analysis-paywall__pay--' + stage} type='button' disabled={!quote || locked || !confirmed || !normalizePreviewPhone(phone)} onClick={() => void start()}>
-            {stage === 'sending' ? <><span className='analysis-paywall__spinner' aria-hidden='true'/> Sending STK push…</> :
-             stage === 'sent' ? <><span aria-hidden='true'>🔒</span> STK push sent · {seconds}s</> :
-             stage === 'verifying' ? <><span aria-hidden='true'>🔒</span> Awaiting verification</> :
-             stage === 'success' ? '✓ Payment verified' :
-             stage === 'failed' || stage === 'cancelled' || stage === 'expired' ? 'Payment ' + stage :
-             stage === 'review' ? 'Payment unavailable' : 'Pay KSh 5 with M-Pesa'}
-        </button>
-        {stage === 'sent' && <p role='status'>Confirm or cancel the prompt on your phone.</p>}
-        {waiting && <button type='button' disabled={manualBusy} aria-busy={manualBusy} onClick={verifyNow}>{manualBusy ? <><span className='analysis-paywall__spinner' aria-hidden='true'/> Verifying payment…</> : 'I’ve paid — verify payment'}</button>}
-        {(stage === 'failed' || stage === 'cancelled' || stage === 'expired') && <button type='button' onClick={retry}>Try again</button>}
-        {stage === 'review' && <button type='button' onClick={onRefresh}>Refresh access</button>}
-        <p>Enter your M-Pesa PIN only on your phone, not on this website.</p>
-        {message && <p role='status'>{message}</p>}
-        {paymentId && <p>Reference: {paymentId}</p>}
-    </div>;
+    const price=quote?'KSh '+quote.amount:null;
+    const failed=stage==='failed'||stage==='cancelled'||stage==='expired';
+    const phoneValid=!!normalizePreviewPhone(phone);
+    const title=stage==='sending'?'Sending your payment prompt':stage==='sent'?'Check your phone':stage==='verifying'?"We're checking your payment":stage==='success'?"You're all set!":stage==='failed'?'Payment failed':stage==='cancelled'?'Payment cancelled':stage==='expired'?'Payment expired':"Let's check your payment";
+    return <>
+        <GatewayHeader accountId={accountId} back={stage==='idle'&&!initialPendingId?onBack:undefined} step={stage==='idle'?'Step 2 of 2':undefined}>
+            <div className='ag-order-band'><div><h2>{stage==='idle'&&quote?quote.recipient:'Analysis Tool'}</h2><p>{stage==='idle'&&quote?'Till '+quote.shortcode+' · Live payment test':initialPendingId?'Existing M-Pesa payment':'One-time access · M-Pesa'}</p></div>{price&&<div className='ag-price'><small>Amount</small><strong>{price}</strong></div>}</div>
+        </GatewayHeader>
+        {stage==='idle'&&quote&&!initialPendingId?<>
+            <div className='ag-body'>
+                <div className='ag-intro'><h2>What's your M-Pesa number?</h2><p>We'll send a payment prompt directly to your phone.</p></div>
+                <section className='ag-panel'>
+                    <label htmlFor='analysis-live-phone'>Your M-Pesa phone number</label>
+                    <div className='ag-phone-field'><GatewayIcon name='phone'/><input id='analysis-live-phone' type='tel' inputMode='tel' maxLength={24} autoComplete='off' value={phone} disabled={locked} onChange={e=>setPhone(e.target.value)} placeholder='07XX XXX XXX' aria-invalid={!!phone.trim()&&!phoneValid} aria-describedby='ag-phone-formats'/></div>
+                    <div id='ag-phone-formats' className='ag-formats'><span>Formats:</span><code>07XX…</code><code>01XX…</code><code>+254…</code></div>
+                    {phone.trim()&&!phoneValid&&<p className='ag-error-text'>Enter a valid Kenyan mobile number.</p>}
+                    <label className='analysis-paywall__consent' htmlFor='analysis-live-consent'>
+                        <input id='analysis-live-consent' type='checkbox' checked={confirmed} disabled={locked} onChange={e=>setConfirmed(e.target.checked)}/>
+                        <span className='analysis-paywall__consent-copy'><strong>Confirm payment request</strong><span>Send a real M-Pesa prompt for <b>{price}</b> to my phone, payable to the displayed Till.</span><small>{confirmed?'Authorized':'Tap to authorize the payment request.'}</small></span>
+                    </label>
+                </section>
+                <div className='ag-security'><GatewayIcon name='lock'/><p>Only enter your M-Pesa PIN on your phone, never on this website.</p></div>
+                <p className='ag-note'>This is a live payment test. Your Analysis Tool opens after payment is verified.</p>
+            </div>
+            <GatewayActions><button type='button' className='analysis-paywall__primary' disabled={!quote||locked||!confirmed||!phoneValid} onClick={()=>void start()}><GatewayIcon name='phone'/>Pay {price} with M-Pesa</button></GatewayActions>
+        </>:<>
+            <div className='ag-body ag-center'>
+                <div role={failed?'alert':'status'} className='ag-transaction-status'>
+                    <GatewayStatus title={title} tone={stage==='success'?'success':failed?'error':stage==='sending'?'neutral':'pending'} icon={stage==='success'?'check':stage==='sent'?'phone':waiting?'lock':'alert'} loading={stage==='sending'}>
+                        {stage==='sending'?<p>We're sending your M-Pesa request. No need to press Pay again.</p>:
+                         stage==='sent'?<><p>We've sent an M-Pesa prompt{maskedPhone?' to ':'.'}{maskedPhone&&<strong className='ag-mono'>{maskedPhone}</strong>}{maskedPhone?'.':''} Confirm or cancel it on your phone.</p><div className='ag-timer'><strong>00:{String(seconds).padStart(2,'0')}</strong><div className='ag-progress' role='progressbar' aria-label='Initial prompt window remaining' aria-valuemin={0} aria-valuemax={15} aria-valuenow={seconds}><span style={{width:Math.max(0,Math.min(100,seconds/15*100))+'%'}}/></div><small>Waiting for your phone · verification continues after the timer.</small></div></>:
+                         stage==='success'?<p>Your payment has been verified. Your Analysis Tool is unlocked.</p>:
+                         stage==='verifying'?<p>We're checking your existing payment. You don't need to pay again.</p>:
+                         failed?<p>Your payment was {stage}. No license was issued for this transaction.</p>:<p>We need to check your payment before you try again.</p>}
+                        {price&&<div className='ag-summary-row'><span>{stage==='success'?'Amount paid':'Payment amount'}</span><strong>{price}</strong></div>}
+                        {stage==='success'&&<div className='ag-summary-row'><span>Access status</span><strong className='ag-success-text'>Active</strong></div>}
+                        {paymentId&&<div className='ag-reference'><span>Payment reference</span><code>{paymentId}</code></div>}
+                        {message&&<p className='ag-note'>{message}</p>}
+                    </GatewayStatus>
+                </div>
+                {waiting&&<p className='ag-note'>Enter your M-Pesa PIN only on your phone. If you've already paid, we'll check the same payment reference.</p>}
+            </div>
+            <GatewayActions>
+                {stage==='sending'&&<button type='button' className='analysis-paywall__primary' disabled aria-busy='true'><span className='analysis-paywall__spinner' aria-hidden='true'/>Sending STK push…</button>}
+                {waiting&&<button type='button' className='ag-pending-button' disabled={manualBusy} aria-busy={manualBusy} onClick={verifyNow}>{manualBusy?<><span className='analysis-paywall__spinner' aria-hidden='true'/>Verifying payment…</>:<><GatewayIcon name='check'/>I’ve paid — verify payment</>}</button>}
+                {failed&&<button type='button' className='analysis-paywall__primary' onClick={retry}>Try again</button>}
+                {stage==='review'&&<button type='button' className='analysis-paywall__primary' onClick={onRefresh}>Refresh access</button>}
+                {stage==='success'&&<button type='button' className='analysis-paywall__primary' disabled><GatewayIcon name='check'/>Opening Analysis Tool…</button>}
+            </GatewayActions>
+        </>}
+    </>;
 }

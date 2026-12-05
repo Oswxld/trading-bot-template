@@ -51,7 +51,6 @@ export default function AnalysisSessionMonitor({ session, currency, simulated, o
         <div className='quant-session-grid quant-overall-grid'>
             {metric('Overall net P/L',money(all?.profit,currency),plTone(all?.profit))}
             {metric('Total runs',count(all?.purchased))}
-            {metric('Gross losses',money(all?-all.grossLoss:undefined,currency),all?.grossLoss?'negative':'neutral')}
             {metric('Overall win rate',rate(all?.wins,all?.settled))}
             {metric('Total losses',count(all?.losses))}
             {metric('Total wins',count(all?.wins))}

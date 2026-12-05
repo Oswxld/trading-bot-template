@@ -16,7 +16,7 @@ const signed=x=>Number.isFinite(x)?(x>=0?'+':'')+pct(x):'—';
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const unresolved=x=>!x.reconciled&&['buying','open','unconfirmed'].includes(x.status);
 let serial=0;
-export default function PaperAnalysisTrader({family,symbol,marketName,ticks,latestTick,tickStatus,prediction}){
+export default function PaperAnalysisTrader({family,symbol,marketName,ticks,latestTick,tickStatus,prediction,marketRecovering=false,onRunMarketCheck}){
  const matches=family==='matches',contracts=matches?MATCH_CONTRACTS:CONTRACTS,title=matches?'Matches & Differs':'Over & Under';
  const [account,setAccount]=useState(paperAccount),[mode,setMode]=useState(matches?'next-digit':'smart'),[manual,setManual]=useState(matches?'match:5':'over:2'),[side,setSide]=useState('match');
  const [stake,setStake]=useState('0.50'),[limit,setLimit]=useState('5'),[loss,setLoss]=useState('2.50'),[target,setTarget]=useState('1.00'),[streak,setStreak]=useState('3'),[execution,setExecution]=useState('sequential'),[cap,setCap]=useState('5'),[min,setMin]=useState('0'),[filter,setFilter]=useState('off'),[roi,setRoi]=useState('0');
@@ -84,7 +84,9 @@ export default function PaperAnalysisTrader({family,symbol,marketName,ticks,late
   void cycle();return()=>{canceled=true;clearTimeout(timer);scanRef.current=false;};
  },[account?.key,account?.api,symbol,amount,mode,manual,side,contracts,refresh]);
  async function start(){
+  onRunMarketCheck?.();
   setReportsOpen(true);setExpandRequest(n=>n+1);
+  if(!symbol)return setStatus('No market selected. Reconnecting market data automatically; choose a supported market before running.');
   if(arming.current||runRef.current||!account||!samePaperAccount(account,paperAccount())||mode==='observe'||blocked)return;
   const n=Number(limit),l=Number(loss),t=Number(target),m=Number(min),c=execution==='sequential'?1:Number(cap),st=Number(streak);
   if(!validStake(amount)||!validSessionLimits(n,st)||!validConcurrency(c)||streak.trim()===''||!Number.isFinite(l)||l<amount||!Number.isFinite(t)||t<=0||!Number.isFinite(m)||m<0||m>100||!validRoiFilter(filter,Number(roi)/100)||(filter==='custom'&&roi.trim()===''))return setStatus('Check stake, session limit (1–20,000), simultaneous limit, stops and filters.');
@@ -197,7 +199,7 @@ export default function PaperAnalysisTrader({family,symbol,marketName,ticks,late
  {blocked&&<div className='digit-analyzer__auto-warning'>Unresolved simulated purchase. Review the test kit records. <button type='button' disabled={locked} onClick={acknowledge}>I reviewed simulated records</button></div>}
 </div>
 <div className='quant-reporting'>
-<div ref={reportRef} className='digit-analyzer__auto-reports over-under__reports'><BulkReports records={records} journal={journal} accountId={account?.id||''} currency='USD' balance={account?paperBalance(account):null} isRunning={locked} onReset={reset} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} inline={true} simulated={true} expandRequest={expandRequest} analysisSession={{identity:overallAccount,family,hasCurrent:monitorMatches,wallet:account?paperBalance(account):null,canRerun,onRerun:rerun,rows:monitorMatches?[...full.current.values()]:[],summary:monitorMatches?view:{limit:Number(limit),cap:execution==='sequential'?1:Number(cap),execution,balance:account?paperBalance(account):undefined},status,running,locked,canStop:locked,onStop:()=>{arming.current=false;stop(runRef.current,'Stopped by user');}}} reportTitle={'SIMULATED — '+title+' Reports'} emptyMessage={status} resetMessage='Clear local simulated analysis reports? Simulated account balances are not reset.'/></div>
+<div ref={reportRef} className='digit-analyzer__auto-reports over-under__reports'><BulkReports records={records} journal={journal} accountId={account?.id||''} currency='USD' balance={account?paperBalance(account):null} isRunning={locked} onReset={reset} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} inline={true} simulated={true} expandRequest={expandRequest} analysisSession={{marketRecovering,identity:overallAccount,family,hasCurrent:monitorMatches,wallet:account?paperBalance(account):null,canRerun,onRerun:rerun,rows:monitorMatches?[...full.current.values()]:[],summary:monitorMatches?view:{limit:Number(limit),cap:execution==='sequential'?1:Number(cap),execution,balance:account?paperBalance(account):undefined},status,running,locked,canStop:locked,onStop:()=>{arming.current=false;stop(runRef.current,'Stopped by user');}}} reportTitle={'SIMULATED — '+title+' Reports'} emptyMessage={status} resetMessage='Clear local simulated analysis reports? Simulated account balances are not reset.'/></div>
  {records.length>0&&<div className='digit-analyzer__auto-history'><h4>Recent simulated {title} orders</h4><ul>{records.slice(0,8).map(r=><li key={r.localId}><span>{r.symbol} · {r.contractType} {r.prediction} · {r.contractId?'#'+r.contractId:'No confirmed ID'}</span><strong>{r.status.toUpperCase()} · {money(r.profit)}</strong></li>)}</ul></div>}
  <p className='digit-analyzer__auto-disclaimer'>SIMULATED: all trades and settlements are fictional. The Admin Test Kit win/loss slider controls results; these do not establish prediction accuracy. No genuine Deriv orders are submitted.</p>
 </div>

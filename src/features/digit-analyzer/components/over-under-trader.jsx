@@ -35,7 +35,7 @@ const ownLog=r=>r.message?.startsWith('[Over & Under]');
 const unresolved=r=>!r.reconciled&&['buying','open','unconfirmed'].includes(r.status);
 const err=e=>e instanceof Error?e.message:'Broker request failed.';
 let jid=Date.now();
-export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tickStatus,readOnly=false}){
+export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tickStatus,marketRecovering=false,onRunMarketCheck,readOnly=false}){
  const [account,setAccount]=useState(accountNow),[mode,setMode]=useState('smart'),[manualKey,setManualKey]=useState('over:2'),[stake,setStake]=useState('0.50'),[limit,setLimit]=useState('5'),[loss,setLoss]=useState('2.50'),[target,setTarget]=useState('1.00'),[minimum,setMinimum]=useState('0');
  const [execution,setExecution]=useState('sequential'),[lossLimit,setLossLimit]=useState('3'),[maxConcurrent,setMaxConcurrent]=useState('5');
  const [filterChoice,setFilterChoice]=useState(null),[customRoi,setCustomRoi]=useState('0');
@@ -160,9 +160,11 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
   void cycle();return()=>{cancelled=true;clearTimeout(timer);scan.active=false;};
  },[account.id,account.currency,account.mode,account.verified,symbol,amount,refresh,readOnly,mode,manualKey]);
  async function start(){
+  onRunMarketCheck?.();
   setExpandRequest(n=>n+1);
   showReports();
-  if(readOnly||mode==='observe'||runRef.current||armRef.current||!account.verified||!symbol)return setStatus('Select a trading mode and connect a genuine account.');
+  if(!symbol)return setStatus('No market selected. Reconnecting market data automatically; select a market before authorizing a run.');
+  if(readOnly||mode==='observe'||runRef.current||armRef.current||!account.verified)return setStatus('Select a trading mode and connect a genuine account.');
   const count=Number(limit),maxLoss=Number(loss),tp=Number(target),min=Number(minimum)/100,streak=Number(lossLimit),concurrentCap=execution==='sequential'?1:Number(maxConcurrent);
   if(!validStake(amount)||!validSessionLimits(count,streak)||lossLimit.trim()===''||!['sequential','concurrent'].includes(execution)||!Number.isFinite(maxLoss)||maxLoss<amount||maxLoss>50000||!Number.isFinite(tp)||tp<=0||tp>50000||!Number.isFinite(min)||min<0||min>1)return setStatus('Valid stake, 1–20,000 trades, 0–20,000 consecutive-loss limit, loss stop at least one stake, positive take profit and 0–100% minimum required.');
   if(!validConcurrency(concurrentCap))return setStatus('Maximum simultaneous trades must be a whole number from 1 to 20,000.');
@@ -321,7 +323,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
  {blocked&&<div className='digit-analyzer__auto-warning'><strong>Trading blocked — previous purchase requires review.</strong><p>{blocked}</p><button type='button' disabled={locked} onClick={acknowledge}>I checked my Deriv statement — clear block</button></div>}
 </div>
 <div className='quant-reporting'>
-<div ref={reportsRef} className='digit-analyzer__auto-reports over-under__reports'><BulkReports records={records} journal={journal} accountId={account.id} currency={account.currency||'USD'} balance={summary.balance} isRunning={locked} onReset={reset} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} inline={true} expandRequest={expandRequest} analysisSession={{identity:overallAccount,family:overallFamily,hasCurrent:monitorMatches,canRerun,onRerun:rerun,rows:monitorMatches?[...archive.current.values()]:[],summary:monitorMatches?{...summary,settled:summary.count,losses:summary.lost,cap:summary.maxConcurrent,limit:summary.limit||Number(limit)}:{limit:Number(limit),cap:execution==='sequential'?1:Number(maxConcurrent),execution},status,running,locked,canStop:running||arming,onStop:stop}} reportTitle='Over & Under Auto Trader Reports' emptyMessage={status}/></div>
+<div ref={reportsRef} className='digit-analyzer__auto-reports over-under__reports'><BulkReports records={records} journal={journal} accountId={account.id} currency={account.currency||'USD'} balance={summary.balance} isRunning={locked} onReset={reset} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} inline={true} expandRequest={expandRequest} analysisSession={{marketRecovering,identity:overallAccount,family:overallFamily,hasCurrent:monitorMatches,canRerun,onRerun:rerun,rows:monitorMatches?[...archive.current.values()]:[],summary:monitorMatches?{...summary,settled:summary.count,losses:summary.lost,cap:summary.maxConcurrent,limit:summary.limit||Number(limit)}:{limit:Number(limit),cap:execution==='sequential'?1:Number(maxConcurrent),execution},status,running,locked,canStop:running||arming,onStop:stop}} reportTitle='Over & Under Auto Trader Reports' emptyMessage={status}/></div>
  {records.length>0&&<div className='digit-analyzer__auto-history'><h4>Recent Over &amp; Under orders</h4><ul>{records.slice(0,8).map(r=><li key={r.localId}><span>{r.symbol} · {r.contractType} {r.prediction} · {r.contractId?'#'+r.contractId:'No confirmed ID'}</span><strong>{r.status.toUpperCase()} · {money(r.profit,account.currency)}</strong></li>)}</ul></div>}
  <p className='digit-analyzer__auto-disclaimer'>Estimated probabilities and ROI are uncalibrated estimates, not verified future win rates. Historical random fluctuations may have no predictive value. All outcomes are broker-confirmed; one pending purchase confirmation at a time, independent settlement monitoring in concurrent mode, no retry of ambiguous buys. Consecutive losses count in settlement order. Stops new orders at session limits or when leaving this mode.</p>
 </div>

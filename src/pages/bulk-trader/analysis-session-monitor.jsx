@@ -15,6 +15,7 @@ export default function AnalysisSessionMonitor({ session, currency, simulated, o
     const totals=historical?.totals||liveTotals;
     const s=historical?{...historical.totals,limit:Number(historical.settings.limit??historical.settings.maxTrades),cap:historical.settings.execution==='concurrent'?Number(historical.settings.maxConcurrent??historical.settings.cap):1,execution:historical.settings.execution||'sequential'}:session.summary||{};
     const all=overall?.totals;
+    const hypothetical=simulated||session.identity?.kind==='paper'||session.identity?.mode==='demo';
     const resetAll=()=>{
         if(session.locked||!window.confirm('Reset overall Analyser statistics for this account? The last execution, local reports and wallet balance will not be changed.'))return;
         if(!resetOverall(session.identity,readLiveAnalysisWallet(session)))window.alert('Overall statistics could not be reset while another execution is active or storage is unavailable.');
@@ -44,6 +45,7 @@ export default function AnalysisSessionMonitor({ session, currency, simulated, o
             {timer && <strong aria-label='Estimated cooldown remaining'>{timer}</strong>}
             <p>{status}</p>
         </div>
+        {session.marketRecovering&&<div className='quant-session-status' data-tone='warning' role='status'><span>Market data · reconnecting automatically</span><p>Waiting for fresh public ticks. No new purchase uses a disconnected feed. Existing settlements and API cooldown safeguards remain in effect.</p></div>}
         <div className='quant-session-scroll'>
         <h4 className='quant-session-heading'>Overall performance <small>{simulated?'Simulated · ':''}Since login / last reset</small></h4>
         <div className='quant-session-grid quant-overall-grid'>
@@ -93,13 +95,14 @@ export default function AnalysisSessionMonitor({ session, currency, simulated, o
             <p className='quant-overall-note'>Recorded Analyser orders in this browser tab from the start of tracking. Transfers and other trades affect the wallet, not these totals.</p>
             <button type='button' className='quant-session-more' disabled={session.locked||!overall} onClick={resetAll}>Reset overall statistics</button>
             <details className='quant-markup-details'>
-                <summary>Platform revenue · 3% markup estimate</summary>
+                <summary>{hypothetical?'Potential platform revenue · hypothetical 3% markup':'Platform revenue · 3% markup estimate'}</summary>
                 <div className='quant-session-grid'>
                     {metric('Markup rate','3%')}
                     {metric('Realised payout base',money(all?.payout,currency))}
-                    {metric('Estimated commission',money(overall?realizedMarkupEstimate(all,session.identity):undefined,currency))}
+                    {metric(hypothetical?'Could have earned':'Estimated commission',money(overall?realizedMarkupEstimate(all,session.identity):undefined,currency))}
+                    {hypothetical&&metric('Actual earned commission','0.00 '+currency)}
                 </div>
-                <p className='quant-overall-note'>{simulated||session.identity?.mode==='demo'?'No actual commission is earned on these Demo or simulated results.':'Estimate = 3% × overall realised payout. Actual Deriv markup may differ because its basis is potential payout. Not verified earnings; no additional charge is deducted.'}</p>
+                <p className='quant-overall-note'>{hypothetical?'Hypothetical estimate = 3% × overall realised payout. These '+(simulated?'simulated':'Demo')+' trades earned no actual commission. Real trading results and actual Deriv markup may differ; this is not a revenue forecast.':'Estimate = 3% × overall realised payout. Actual Deriv markup may differ because its basis is potential payout. Not verified earnings; no additional charge is deducted.'}</p>
             </details>
         </div>}
         </div>

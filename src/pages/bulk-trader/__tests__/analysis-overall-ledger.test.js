@@ -22,12 +22,14 @@ describe('Cumulative Analyser reporting',()=>{
   expect(resetOverall(id,100)).toBe(false);completeOverall(a);
   expect(resetOverall(id,100)).toBe(true);expect(readOverall(id).last.matches).toBeDefined();
  });
- it('prevents old login handles from writing to a new period and only estimates genuine real markup',()=>{
+ it('prevents old login handles from writing to a new period and calculates hypothetical demo and simulated markup',()=>{
   const a=beginOverall(id,'matches','R_100',settings,100);newAnalysisPeriod('broker');
   recordOverall(a,{localId:'a',contractId:'1',status:'won',price:1,profit:0.5});completeOverall(a);
   expect(readOverall(id).totals.purchased).toBe(0);
   expect(realizedMarkupEstimate({payout:2350},id)).toBe(70.5);
-  expect(realizedMarkupEstimate({payout:2350},{...id,mode:'demo'})).toBe(0);
-  expect(realizedMarkupEstimate({payout:2350},{...id,kind:'paper'})).toBe(0);
+  expect(realizedMarkupEstimate({payout:2350},{...id,mode:'demo'})).toBe(70.5);
+  expect(realizedMarkupEstimate({payout:2350},{...id,kind:'paper'})).toBe(70.5);
+  expect(realizedMarkupEstimate({payout:0},id)).toBe(0);
+  expect(realizedMarkupEstimate({payout:2350},null)).toBeNull();
  });
 });

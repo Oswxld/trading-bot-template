@@ -12,6 +12,7 @@ import { detectDigitPatternLeaders } from '../services/digit-pattern-leaders';
 import { calculateNextDigitPrediction } from '../services/next-digit-transition';
 import { useMarketCatalog } from '../hooks/use-market-catalog';
 import { useLiveTicks } from '../hooks/use-live-ticks';
+import { useMarketRecovery } from '../hooks/use-market-recovery';
 import type { AnalyzerSampleSize } from '../types/digit-analyzer.types';
 import AnalyzerControls from './analyzer-controls';
 import AnalyzerHeader from './analyzer-header';
@@ -45,11 +46,11 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
     } = useMarketCatalog();
     const [sampleSize, setSampleSize] = useState<AnalyzerSampleSize>(1000);
     const {
-        latestTick,
+        latestTick: rawLatestTick,
         recentTicks,
         sampleCount,
         rollingTicks,
-        status: tickStatus,
+        status: rawTickStatus,
         error: tickError,
         historyPhase,
         historyError,
@@ -59,6 +60,10 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
         phase === 'ready' && connectionState === 'live',
         sampleSize
     );
+    const {recovering:marketRecovering,checkOnRun:checkMarketOnRun}=useMarketRecovery({phase,connection:connectionState,status:rawTickStatus,symbol:selectedSymbol,tickId:rawLatestTick?.id??null,reload:reloadMarkets});
+    // Mask a disconnected/stalled observation until the replacement live feed arrives.
+    const tickStatus=marketRecovering&&rawTickStatus==='streaming'?'subscribing':rawTickStatus;
+    const latestTick=marketRecovering?null:rawLatestTick;
     const [analysisMode, setAnalysisMode] = useState<'matches' | 'over-under'>('matches');
     const [selectedDigit, setSelectedDigit] = useState(5);
     const [threshold, setThreshold] = useState(5);
@@ -126,10 +131,11 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
     return (
         <section className='digit-analyzer' aria-labelledby='digit-analyzer-title'>
             <div className='digit-analyzer__content'>
-                <AnalyzerHeader connectionState={connectionState} />
+                <AnalyzerHeader connectionState={marketRecovering?'reconnecting':connectionState} />
 
                 <div className={`digit-analyzer__notice digit-analyzer__notice--${phase}`} role='note'>
                     <div className='digit-analyzer__notice-copy'>
+                        {marketRecovering && <p role='status'>Reconnecting public market data automatically. New purchases wait for fresh verified ticks.</p>}
                         {phase === 'loading' && (
                             <p>Connecting to Deriv and loading available synthetic markets. Live ticks are not streaming yet.</p>
                         )}
@@ -143,7 +149,7 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
                                     : tickStatus === 'subscribing'
                                         ? 'Subscribing to live ticks...'
                                         : tickStatus === 'error'
-                                            ? 'Tick stream unavailable; reload markets to reconnect.'
+                                            ? 'Tick stream unavailable; automatic reconnect is enabled.'
                                             : 'Preparing live market stream.'}
                             </p>
                         )}
@@ -228,7 +234,7 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
                 </div>
                 {analysisMode === 'matches' ? <>
                 {!readOnly && (paperOnly ? (
-                    <PaperAnalysisTrader key='paper-matches' family='matches' symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} prediction={nextPrediction} />
+                    <PaperAnalysisTrader key='paper-matches' family='matches' symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} marketRecovering={marketRecovering} onRunMarketCheck={checkMarketOnRun} prediction={nextPrediction} />
                 ) : (
                 <NextDigitTrader
                     symbol={selectedSymbol}
@@ -236,10 +242,12 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
                     prediction={nextPrediction}
                     latestTick={latestTick}
                     tickStatus={tickStatus}
+                    marketRecovering={marketRecovering}
+                    onRunMarketCheck={checkMarketOnRun}
                 />
                 ))}
 
-                </> : paperOnly && !readOnly ? <PaperAnalysisTrader key='paper-over-under' family='over-under' symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} prediction={nextPrediction} /> : <OverUnderTrader symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} readOnly={readOnly} />}
+                </> : paperOnly && !readOnly ? <PaperAnalysisTrader key='paper-over-under' family='over-under' symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} marketRecovering={marketRecovering} onRunMarketCheck={checkMarketOnRun} prediction={nextPrediction} /> : <OverUnderTrader symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} marketRecovering={marketRecovering} onRunMarketCheck={checkMarketOnRun} readOnly={readOnly} />}
                 </div>
                 <p className='digit-analyzer__disclaimer'>
                     Historical digit frequencies describe past ticks and do not guarantee future outcomes.

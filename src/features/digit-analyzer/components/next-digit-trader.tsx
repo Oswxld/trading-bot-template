@@ -162,13 +162,15 @@ const readAccount = (): Account => {
 };
 
 const NextDigitTrader = ({
-    symbol, marketName, prediction, latestTick, tickStatus,
+    symbol, marketName, prediction, latestTick, tickStatus, marketRecovering=false, onRunMarketCheck,
 }: {
     symbol: string;
     marketName: string;
     prediction: NextDigitPrediction | null;
     latestTick: AnalyzerTick | null;
     tickStatus: string;
+    marketRecovering?: boolean;
+    onRunMarketCheck?: ()=>void;
 }) => {
     const [account, setAccount] = useState<Account>(readAccount);
     const [stake, setStake] = useState('0.50');
@@ -349,6 +351,7 @@ const NextDigitTrader = ({
         // Run always opens the familiar reports immediately, including failed preflight.
         setReportsOpen(true);
         setExpandRequest(n => n + 1);
+        onRunMarketCheck?.();
         const runError = (message: string) => {
             setStatus(message);
             log(readAccount().id, message);
@@ -369,7 +372,7 @@ const NextDigitTrader = ({
             return;
         }
         if (!symbol) {
-            runError('Select an available Deriv market before running the auto trader.');
+            runError('No market selected. Market data is reconnecting automatically; choose a market and press Run when available.');
             return;
         }
         // Run can arm while the read-only history and tick stream are loading.
@@ -710,7 +713,7 @@ const NextDigitTrader = ({
                     inline={true}
                     simulated={account.simulated}
                     expandRequest={expandRequest}
-                    analysisSession={{ identity:overallAccount,family:'matches',hasCurrent:sessionLimit!==null,wallet:account.simulated&&account.verified?getAdminTestBalances()[account.id]:null,canRerun,onRerun:rerun,rows: Array.from(sessionRows.current.values()), summary: { limit: sessionLimit ?? (Number.isFinite(Number(maxTrades)) ? Number(maxTrades) : undefined), cap: 1, execution: 'sequential' }, status, running, locked: running || arming, canStop: running, onStop: stop }}
+                    analysisSession={{ marketRecovering, identity:overallAccount,family:'matches',hasCurrent:sessionLimit!==null,wallet:account.simulated&&account.verified?getAdminTestBalances()[account.id]:null,canRerun,onRerun:rerun,rows: Array.from(sessionRows.current.values()), summary: { limit: sessionLimit ?? (Number.isFinite(Number(maxTrades)) ? Number(maxTrades) : undefined), cap: 1, execution: 'sequential' }, status, running, locked: running || arming, canStop: running, onStop: stop }}
                     reportTitle='Next Digit Auto Trader Reports'
                     emptyMessage={status}
                     resetMessage={"Clear this auto trader account's local report? Deriv contracts and statements will not be changed."}

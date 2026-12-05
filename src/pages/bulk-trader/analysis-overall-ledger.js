@@ -51,4 +51,6 @@ export function resetOverall(i,balance){
  const old=load(i,epoch),d=fresh(epoch);d.last=old?.last||{};if(finite(balance))d.startBalance=balance;bad.delete(keyFor(i)+'|'+epoch);return save(i,epoch,d);}catch{return false;}
 }
 export const sameConfiguration=(a,b)=>!!a&&!!b&&JSON.stringify(a)===JSON.stringify(b);
-export const realizedMarkupEstimate=(total,identity)=>identity?.kind==='broker'&&identity.mode==='real'&&finite(total?.payout)?Math.max(0,total.payout)*.03:0;
+// Realised-payout scenario only, not Deriv's verified commission. Demo and
+// paper results are explicitly hypothetical; no actual revenue is implied.
+export const realizedMarkupEstimate=(total,identity)=>identity&&['broker','paper'].includes(identity.kind)&&['real','demo'].includes(identity.mode)&&finite(total?.payout)?Math.max(0,total.payout)*.03:null;

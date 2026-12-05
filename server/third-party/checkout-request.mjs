@@ -2,6 +2,7 @@
 import {randomUUID} from 'node:crypto';
 import {signSiteRequest} from './site-request-signature.mjs';
 import {pilotConfig} from './identity-client.mjs';
+import {paymentAmount} from './checkout-catalog.mjs';
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const ACCOUNT=/^[A-Za-z0-9_-]{1,128}$/;
 export function buildMpesaCheckoutRequest(session,input,{env=process.env,clock=Date.now,nonce=randomUUID}={}){
@@ -10,7 +11,7 @@ export function buildMpesaCheckoutRequest(session,input,{env=process.env,clock=D
  /_ADMIN_TEST$/i.test(session.activeAccountId)||!(/^[A-Za-z0-9._~+/=-]{1,8192}$/).test(session.accessToken??''))throw Error('GENUINE_SESSION_REQUIRED');
  if(!input||Object.keys(input).sort().join(',')!=='amount,channelId,paymentId,phone'||
  !UUID.test(input.paymentId??'')||!UUID.test(input.channelId??'')||typeof input.amount!=='string'||
- !/^\d{1,10}(?:\.0{1,2})?$/.test(input.amount)||Number(input.amount)<=0||
+ !paymentAmount(input.amount,'mpesa','KES')||
  typeof input.phone!=='string'||input.phone.length>24)throw Error('INVALID_CHECKOUT');
  const phone=input.phone.replace(/[ -]/g,'').replace(/^\+/,'').replace(/^0/,'254');
  if(!/^254[17]\d{8}$/.test(phone))throw Error('INVALID_PHONE');

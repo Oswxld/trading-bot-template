@@ -15,4 +15,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/third-party-identity.test.mjs tests/third-party-checkout.test.mjs
+      - run: node --test tests/third-party-identity.test.mjs tests/third-party-checkout.test.mjs server/third-party/phase5-identity.test.mjs server/third-party/phase6-checkout.test.mjs

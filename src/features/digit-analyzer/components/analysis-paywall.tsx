@@ -4,13 +4,13 @@ import { AnalysisSimulationContext, verifiedAnalysisSimulation } from './analysi
 import { OAuthTokenExchangeService } from '@/services/oauth-token-exchange.service';
 import { parseAnalysisAccess, type AnalysisAccess } from './analysis-access';
 import AnalysisCheckoutPreview from './analysis-checkout-preview';
-import { parsePreviewPaymentMethods } from './analysis-payment-methods';
-import { parsePilotQuote, type PilotResult, type CheckPilotStatus } from './analysis-live-checkout-types';
+import { parseCheckoutCatalog, parsePaymentSummary, type CheckoutCatalog, type SubmitCheckout, type CheckPilotStatus } from './analysis-live-checkout-types';
+import { getCheckoutAttempt, saveCheckoutAttempt, clearCheckoutAttempt } from './analysis-checkout-recovery';
 import { GatewayHeader, GatewayStatus, GatewayActions } from './analysis-gateway-ui';
 import './analysis-paywall.scss';
 
 type Props = { accountId: string; authorized: boolean; onLogin: () => void; children: ReactNode };
-type Result = { receipt: string; accountId: string; attempt: number; access: AnalysisAccess | null };
+type Result = { receipt: string; accountId: string; attempt: number; access: AnalysisAccess | null; catalog: CheckoutCatalog | null };
 
 export default function AnalysisPaywall({ accountId, authorized, onLogin, children }: Props) {
     const simulated = isAdminTestRequested() || /_ADMIN_TEST$/i.test(accountId);
@@ -44,14 +44,22 @@ export default function AnalysisPaywall({ accountId, authorized, onLogin, childr
         };
         const verify = async () => {
             let access: AnalysisAccess | null = null;
+            let catalog: CheckoutCatalog | null = null;
             try {
                 let { response, data } = await request('check');
                 if (current() && data?.code === 'CUSTOMER_NOT_FOUND') {
                     ({ response, data } = await request('register'));
                 }
                 if (response.ok && data?.success === true) access = parseAnalysisAccess(data.analysis);
+                // Registration returns access; fetch the checkout catalog separately.
+                if(current() && access?.reason==='purchase_required' && !data.checkout_catalog){
+                    ({response,data}=await request('check'));
+                    access=response.ok&&data?.success===true?parseAnalysisAccess(data.analysis):null;
+                }
+                if(access?.reason==='purchase_required')catalog=parseCheckoutCatalog(data,access);
+                if(access?.has_purchased){const saved=getCheckoutAttempt(accountId);if(saved)clearCheckoutAttempt(accountId,saved);}
             } catch { /* A network failure never grants access. */ }
-            if (current()) setResult({ receipt, accountId, attempt, access });
+            if (current()) setResult({ receipt, accountId, attempt, access, catalog });
         };
         void verify();
         return () => controller.abort();
@@ -69,27 +77,34 @@ export default function AnalysisPaywall({ accountId, authorized, onLogin, childr
         const data = await response.json();
         const latest = response.ok && data?.success === true ? parseAnalysisAccess(data.analysis) : null;
         if (signal.aborted || isAdminTestRequested() ||
-            OAuthTokenExchangeService.getAuthInfo()?.identity_receipt !== receipt ||
-            !latest || latest.reason !== 'purchase_required' || latest.price !== access.price ||
-            latest.currency !== access.currency) throw new Error('Access or price changed. Return and refresh access.');
-        const methods = parsePreviewPaymentMethods(data.payment_methods);
-        if (methods === null) throw new Error('Payment configurations could not be retrieved.');
-        const pending = data.pending_payment;
-        if (pending != null && (typeof pending.id !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(pending.id) || pending.status !== 'pending')) throw new Error('Invalid pending payment');
-        return { methods, pilot: parsePilotQuote(data.pilot_checkout), pendingPaymentId: pending?.id ?? null };
+            OAuthTokenExchangeService.getAuthInfo()?.identity_receipt !== receipt || !latest) throw new Error('Access unavailable.');
+        if(latest.reason!=='purchase_required'||latest.price!==access.price||latest.currency!==access.currency){
+            setAttempt(a=>a+1);throw new Error('Access or price changed.');
+        }
+        const catalog=parseCheckoutCatalog(data,latest);
+        if(!catalog)throw new Error('Payment configurations could not be retrieved.');
+        return catalog;
     }, [ready, access, accountId, receipt, token]);
-    const submitCheckout = useCallback(async (phone: string, paymentId: string): Promise<PilotResult> => {
-        if (!ready || !access || access.price !== '5.00' || access.currency !== 'KES' || isAdminTestRequested() ||
-            OAuthTokenExchangeService.getAuthInfo()?.identity_receipt !== receipt) throw new Error('CHECKOUT_OUTCOME_UNKNOWN');
+    const submitCheckout: SubmitCheckout = useCallback(async (phone, paymentId, quote) => {
+        if (!ready || !access || access.reason!=='purchase_required' || isAdminTestRequested() ||
+            OAuthTokenExchangeService.getAuthInfo()?.identity_receipt !== receipt) throw new Error('SESSION_CHANGED');
+        if(Date.parse(quote.expiresAt)<=Date.now())throw new Error('QUOTE_EXPIRED');
+        if(!saveCheckoutAttempt(accountId,paymentId))throw new Error('RECOVERY_UNAVAILABLE');
         const res = await fetch('/api/third-party/identity', {
             method: 'POST', cache: 'no-store', credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-            body: JSON.stringify({ action: 'checkout', accountId, receipt, paymentId, phone }),
+            body: JSON.stringify({ action: 'checkout', accountId, receipt, paymentId, phone, quoteToken:quote.quoteToken }),
         });
         const data = await res.json();
-        if (!res.ok || data?.success !== true) throw new Error(typeof data?.code === 'string' ? data.code : 'CHECKOUT_OUTCOME_UNKNOWN');
-        if (data.payment?.id !== paymentId || data.payment?.status !== 'pending' ||
-            (data.outcome !== 'accepted' && data.outcome !== 'unknown')) throw new Error('CHECKOUT_OUTCOME_UNKNOWN');
+        if (!res.ok || data?.success !== true){
+            const code=typeof data?.code==='string'?data.code:'CHECKOUT_OUTCOME_UNKNOWN';
+            // Only explicit pre-dispatch rejection allows this local attempt to be cleared.
+            if(['QUOTE_CONFIRMATION_REQUIRED','QUOTE_EXPIRED','PRICE_CHANGED','PRICE_OR_CHANNEL_CHANGED','METHOD_UNAVAILABLE','ALREADY_PURCHASED','PAYMENT_PENDING','BAD_REQUEST'].includes(code))clearCheckoutAttempt(accountId,paymentId);
+            throw new Error(code);
+        }
+        const payment=parsePaymentSummary(data.payment);
+        if (!payment || payment.id !== paymentId || payment.payment_method!=='mpesa'|| payment.currency!=='KES'||Number(payment.amount)!==Number(quote.amount)||
+            !['accepted','unknown','check_status'].includes(data.outcome)) throw new Error('CHECKOUT_OUTCOME_UNKNOWN');
         return { outcome: data.outcome, paymentId };
     }, [ready, access, accountId, receipt, token]);
     const checkPaymentStatus: CheckPilotStatus = useCallback(async (paymentId, signal) => {
@@ -102,7 +117,11 @@ export default function AnalysisPaywall({ accountId, authorized, onLogin, childr
         const data = await response.json();
         const latest = response.ok && data?.success === true ? parseAnalysisAccess(data.analysis) : null;
         if (signal.aborted || isAdminTestRequested() || OAuthTokenExchangeService.getAuthInfo()?.identity_receipt !== receipt || !latest || data.payment?.id !== paymentId || !['pending','paid','failed','cancelled','expired','refunded','partially_refunded','chargeback'].includes(data.payment.status)) throw new Error('Status unavailable');
-        return { status: data.payment.status, hasAccess: latest.has_access && latest.has_purchased };
+        const payment=parsePaymentSummary(data.payment);
+        if(!payment)throw new Error('Status unavailable');
+        const hasAccess=latest.has_access&&latest.has_purchased;
+        if(['failed','cancelled','expired'].includes(data.payment.status)||(data.payment.status==='paid'&&hasAccess))clearCheckoutAttempt(accountId,paymentId);
+        return { status: data.payment.status, hasAccess, payment };
     }, [ready, accountId, receipt, token]);
     if (simulated && paperReady && verifiedAnalysisSimulation(accountId)) return <AnalysisSimulationContext.Provider value={true}>{children}</AnalysisSimulationContext.Provider>;
     if (access?.has_access && !simulated) return <>{children}</>;
@@ -112,7 +131,7 @@ export default function AnalysisPaywall({ accountId, authorized, onLogin, childr
             <div className='analysis-paywall__card'>
                 {!simulated && ready && current && access?.reason === 'purchase_required' ? (
                     <AnalysisCheckoutPreview key={JSON.stringify([receipt, accountId, access.price, access.currency, attempt])}
-                        accountId={accountId} access={access} loadMethods={loadMethods} submitCheckout={submitCheckout}
+                        accountId={accountId} access={access} initialCatalog={current.catalog} recoveryId={getCheckoutAttempt(accountId)} loadMethods={loadMethods} submitCheckout={submitCheckout}
                         checkPaymentStatus={checkPaymentStatus} onRefresh={() => setAttempt(a => a + 1)} />
                 ) : <>
                     <GatewayHeader accountId={ready ? accountId : undefined}/>

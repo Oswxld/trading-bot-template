@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { normalizePreviewPhone } from './analysis-checkout-phone';
 import { GatewayHeader, GatewayStatus, GatewayIcon, GatewayActions } from './analysis-gateway-ui';
-import type { PilotQuote, PilotResult, CheckPilotStatus } from './analysis-live-checkout-types';
+import { formatCheckoutAmount, type PilotQuote, type SubmitCheckout, type CheckPilotStatus, type PaymentSummary } from './analysis-live-checkout-types';
 
 type Stage = 'idle' | 'sending' | 'sent' | 'verifying' | 'success' | 'failed' | 'cancelled' | 'expired' | 'review';
-type Props = { accountId?: string; onBack?:()=>void; quote: PilotQuote | null; initialPendingId?: string | null; submitCheckout: (phone: string, id: string) => Promise<PilotResult>; checkPaymentStatus: CheckPilotStatus; onRefresh: () => void };
-export default function AnalysisLiveCheckout({ accountId, onBack, quote, initialPendingId, submitCheckout, checkPaymentStatus, onRefresh }: Props) {
+type Props = { accountId?: string; onBack?:()=>void; quote: PilotQuote | null; initialPendingId?: string | null; initialPayment?: PaymentSummary | null; submitCheckout: SubmitCheckout; checkPaymentStatus: CheckPilotStatus; onRefresh: () => void; onQuoteRefresh?:()=>void };
+export default function AnalysisLiveCheckout({ accountId, onBack, quote, initialPendingId, initialPayment, submitCheckout, checkPaymentStatus, onRefresh, onQuoteRefresh }: Props) {
     const [phone, setPhone] = useState('');
+    const [payment,setPayment]=useState<PaymentSummary|null>(initialPayment??null);
+    const [quoteExpired,setQuoteExpired]=useState(()=>!!quote&&Date.parse(quote.expiresAt)<=Date.now());
     const [maskedPhone,setMaskedPhone]=useState('');
     const [confirmed, setConfirmed] = useState(false);
     const [stage, setStage] = useState<Stage>(initialPendingId ? 'verifying' : 'idle');
@@ -22,6 +24,7 @@ export default function AnalysisLiveCheckout({ accountId, onBack, quote, initial
     useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
     const refreshRef = useRef(onRefresh);
     refreshRef.current = onRefresh;
+    useEffect(()=>{if(!quote||stage!=='idle')return;const tick=()=>setQuoteExpired(Date.parse(quote.expiresAt)<=Date.now());tick();const timer=window.setInterval(tick,1000);return()=>window.clearInterval(timer);},[quote,stage]);
     const waiting = stage === 'sent' || stage === 'verifying';
     const locked = stage !== 'idle';
     useEffect(() => {
@@ -44,6 +47,7 @@ export default function AnalysisLiveCheckout({ accountId, onBack, quote, initial
             try {
                 const status = await checkPaymentStatus(paymentId, controller.signal);
                 if (controller.signal.aborted) return;
+                if(status.payment)setPayment(status.payment);
                 const wasManual = manualRequest.current;
                 manualRequest.current = false;
                 setManualBusy(false);
@@ -71,18 +75,23 @@ export default function AnalysisLiveCheckout({ accountId, onBack, quote, initial
     const start = async () => {
         const normalized = normalizePreviewPhone(phone);
         if (!quote || !normalized || !confirmed || inFlight.current || locked) return;
+        if(Date.parse(quote.expiresAt)<=Date.now()){setConfirmed(false);onQuoteRefresh?.();return;}
         inFlight.current = true; setStage('sending'); setMessage('');
         setMaskedPhone('0'+normalized.slice(3,6)+' ••• •'+normalized.slice(-2));
         const id = crypto.randomUUID(); setPaymentId(id);
         try {
-            const result = await submitCheckout(normalized, id);
+            const result = await submitCheckout(normalized, id, quote);
             if (!mounted.current) return;
             if (result.outcome === 'accepted') { setDeadline(Date.now() + 15000); setSeconds(15); setStage('sent'); }
-            else { setStage('verifying'); setMessage('Request outcome unknown. Check your phone and wait for verification.'); }
+            else { setStage('verifying'); setMessage(result.outcome==='check_status'?'Checking the recorded payment. Do not pay again.':'Request outcome unknown. Check your phone and wait for verification.'); }
         } catch (e) {
             if (!mounted.current) return;
             const code = e instanceof Error ? e.message : 'CHECKOUT_OUTCOME_UNKNOWN';
-            if (['METHOD_UNAVAILABLE','PRICE_CHANGED','ALREADY_PURCHASED','PAYMENT_PENDING','CHECKOUT_CONFLICT','BAD_REQUEST'].includes(code)) {
+            if (['QUOTE_EXPIRED','QUOTE_CONFIRMATION_REQUIRED','PRICE_CHANGED','PRICE_OR_CHANNEL_CHANGED'].includes(code)) {
+                setConfirmed(false);
+                if(onQuoteRefresh){onQuoteRefresh();return;}
+                setStage('review');setMessage('Payment details changed. Refresh and confirm the updated quote.');
+            } else if (['METHOD_UNAVAILABLE','ALREADY_PURCHASED','PAYMENT_PENDING','BAD_REQUEST','SESSION_CHANGED','RECOVERY_UNAVAILABLE'].includes(code)) {
                 setStage('review'); setMessage(code === 'PAYMENT_PENDING' ? 'A payment is already pending. Refresh access to resume it; do not pay again.' : 'Checkout could not be started. Refresh access or contact support before retrying.');
             } else { setStage('verifying'); setMessage('Request outcome unknown. Check your phone and wait for verification.'); }
         } finally {
@@ -96,14 +105,13 @@ export default function AnalysisLiveCheckout({ accountId, onBack, quote, initial
         manualRequest.current = true; setManualBusy(true); setMessage('Checking your existing payment with the provider…');
         setPollCycle(n => n + 1);
     };
-    // The recovery response provides a reference and status, not the historical paid amount.
-    const price=quote&&!initialPendingId?'KSh '+quote.amount:null;
+    const price=payment?formatCheckoutAmount(payment.amount,payment.currency):quote&&!initialPendingId?formatCheckoutAmount(quote.amount,quote.currency):null;
     const failed=stage==='failed'||stage==='cancelled'||stage==='expired';
     const phoneValid=!!normalizePreviewPhone(phone);
     const title=stage==='sending'?'Sending your payment prompt':stage==='sent'?'Check your phone':stage==='verifying'?"We're checking your payment":stage==='success'?"You're all set!":stage==='failed'?'Payment failed':stage==='cancelled'?'Payment cancelled':stage==='expired'?'Payment expired':"Let's check your payment";
     return <>
         <GatewayHeader accountId={accountId} back={stage==='idle'&&!initialPendingId?onBack:undefined} step={stage==='idle'?'Step 2 of 2':undefined}>
-            <div className='ag-order-band'><div><h2>{stage==='idle'&&quote?quote.recipient:'Analysis Tool'}</h2><p>{stage==='idle'&&quote?'Till '+quote.shortcode+' · Live payment test':initialPendingId?'Existing M-Pesa payment':'One-time access · M-Pesa'}</p></div>{price&&<div className='ag-price'><small>Amount</small><strong>{price}</strong></div>}</div>
+            <div className='ag-order-band'><div><h2>{stage==='idle'&&quote?quote.recipient:'Analysis Tool'}</h2><p>{stage==='idle'&&quote?'Till '+quote.shortcode+' · M-Pesa':initialPendingId?'Existing payment':'One-time access · M-Pesa'}</p></div>{price&&<div className='ag-price'><small>Amount</small><strong>{price}</strong></div>}</div>
         </GatewayHeader>
         {stage==='idle'&&quote&&!initialPendingId?<>
             <div className='ag-body'>
@@ -119,9 +127,10 @@ export default function AnalysisLiveCheckout({ accountId, onBack, quote, initial
                     </label>
                 </section>
                 <div className='ag-security'><GatewayIcon name='lock'/><p>Only enter your M-Pesa PIN on your phone, never on this website.</p></div>
-                <p className='ag-note'>This is a live payment test. Your Analysis Tool opens after payment is verified.</p>
+                <p className='ag-note'>Your Analysis Tool opens after payment is verified.</p>
+                {quoteExpired&&<p role='alert' className='ag-error-text'>This payment quote has expired. Refresh the details before paying.</p>}
             </div>
-            <GatewayActions><button type='button' className='analysis-paywall__primary' disabled={!quote||locked||!confirmed||!phoneValid} onClick={()=>void start()}><GatewayIcon name='phone'/>Pay {price} with M-Pesa</button></GatewayActions>
+            <GatewayActions>{quoteExpired?<button type='button' className='analysis-paywall__primary' onClick={onQuoteRefresh??onRefresh}>Refresh payment details</button>:<button type='button' className='analysis-paywall__primary' disabled={!quote||locked||!confirmed||!phoneValid} onClick={()=>void start()}><GatewayIcon name='phone'/>Pay {price} with M-Pesa</button>}</GatewayActions>
         </>:<>
             <div className='ag-body ag-center'>
                 <div role={failed?'alert':'status'} className='ag-transaction-status'>

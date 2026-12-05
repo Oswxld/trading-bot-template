@@ -265,7 +265,7 @@ export class OAuthTokenExchangeService {
                 // customer's verification state.
                 sessionStorage.removeItem('third_party_identity_access');
                 sessionStorage.removeItem('third_party_identity_registered');
-                if (!isLocalDev && window.location.origin === 'https://oswaldtest.vercel.app' &&
+                if (!isLocalDev &&
                     typeof data.identity_receipt === 'string' && data.identity_receipt.length <= 1024) {
                     authInfo.identity_receipt = data.identity_receipt;
                 }

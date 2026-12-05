@@ -429,7 +429,7 @@ const AppWrapper = observer(() => {
                                 id='id-analysis'
                             >
                                 <Suspense fallback={<ChunkLoader message={localize('Loading Digit Analyzer...')} />}>
-                                    {window.location.origin === 'https://oswaldtest.vercel.app' ? (
+                                    {process.env.PUBLIC_ANALYSIS_GATEWAY_ENABLED === 'true' ? (
                                         active_tab === DBOT_TABS.ANALYSIS && (
                                             <AnalysisPaywall accountId={activeLoginid} authorized={isAuthorized} onLogin={handleLoginGeneration}>
                                                 <DigitAnalyzer />

@@ -2,7 +2,6 @@ import { useEffect } from 'react';
 import { isAdminTestRequested } from '@/services/admin-test-kit';
 import { OAuthTokenExchangeService } from '@/services/oauth-token-exchange.service';
 
-const ORIGIN = 'https://oswaldtest.vercel.app';
 const REGISTERED = 'third_party_identity_registered';
 const ACCESS = 'third_party_identity_access';
 const validAccount = (id: string) => /^[A-Za-z0-9_-]{1,128}$/.test(id) && !/_ADMIN_TEST$/i.test(id);
@@ -11,7 +10,7 @@ const validAccount = (id: string) => /^[A-Za-z0-9_-]{1,128}$/.test(id) && !/_ADM
 // automatically on genuine sign-in and account changes. No extra prompt,
 // tracking of page views, or client-side authorization of paid features.
 const ThirdPartyIdentityStatus = ({ accountId, authorized }: { accountId: string; authorized: boolean }) => {
-    const enabled = window.location.origin === ORIGIN && authorized && validAccount(accountId) && !isAdminTestRequested();
+    const enabled = process.env.PUBLIC_ANALYSIS_GATEWAY_ENABLED === 'true' && authorized && validAccount(accountId) && !isAdminTestRequested();
     const auth = enabled ? OAuthTokenExchangeService.getAuthInfo() : null;
     const receipt = auth?.identity_receipt ?? '';
     const token = auth?.access_token ?? '';

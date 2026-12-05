@@ -1,45 +1,41 @@
 import { useEffect, useState } from 'react';
 import type { PreviewPaymentMethod } from './analysis-payment-methods';
 import type { AnalysisAccess } from './analysis-access';
-import { normalizePreviewPhone } from './analysis-checkout-phone';
-import type { CheckoutCatalog, PilotQuote, PilotResult, CheckPilotStatus } from './analysis-live-checkout-types';
+import { formatCheckoutAmount, type CheckoutCatalog, type PilotQuote, type CheckPilotStatus, type SubmitCheckout, type PaymentSummary } from './analysis-live-checkout-types';
 import AnalysisLiveCheckout from './analysis-live-checkout';
 import { GatewayHeader, GatewayIcon, GatewayStatus, GatewayActions } from './analysis-gateway-ui';
 
-type Props = { accountId?: string; access: AnalysisAccess; onRefresh: () => void; loadMethods: (signal: AbortSignal) => Promise<CheckoutCatalog>; submitCheckout: (phone: string, paymentId: string) => Promise<PilotResult>; checkPaymentStatus: CheckPilotStatus };
+type Props = { accountId?: string; access: AnalysisAccess; initialCatalog?: CheckoutCatalog | null; recoveryId?: string | null; onRefresh: () => void; loadMethods: (signal: AbortSignal) => Promise<CheckoutCatalog>; submitCheckout: SubmitCheckout; checkPaymentStatus: CheckPilotStatus };
 
-// Local form validation and read-only catalog preview. No payment submission or entitlement changes.
-export default function AnalysisCheckoutPreview({ accountId, access, onRefresh, loadMethods, submitCheckout, checkPaymentStatus }: Props) {
-    const [open, setOpen] = useState(false);
+// Dynamic catalog and recovery; only the signed, displayed quote can be submitted.
+export default function AnalysisCheckoutPreview({ accountId, access, initialCatalog, recoveryId, onRefresh, loadMethods, submitCheckout, checkPaymentStatus }: Props) {
+    const initialId=initialCatalog?.pendingPaymentId??recoveryId??null;
+    const [open, setOpen] = useState(!!initialId);
     const [phoneStep,setPhoneStep]=useState(false);
     const [verificationOnly, setVerificationOnly] = useState(false);
     const [methods, setMethods] = useState<PreviewPaymentMethod[] | null>(null);
     const [pilot, setPilot] = useState<PilotQuote | null>(null);
-    const [pendingPaymentId, setPendingPaymentId] = useState<string | null>(null);
+    const [pendingPaymentId, setPendingPaymentId] = useState<string | null>(initialId);
+    const [pendingPayment,setPendingPayment]=useState<PaymentSummary|null>(initialCatalog?.pendingPayment??null);
     const [failed, setFailed] = useState(false);
     const [retry, setRetry] = useState(0);
-    const [testPhone, setTestPhone] = useState('');
-    const [validated, setValidated] = useState(false);
-    const resetPhone = () => { setTestPhone(''); setValidated(false); };
+    const [notice,setNotice]=useState('');
     useEffect(() => {
-        if (!open) return;
+        if (!open || initialId) return;
         const controller = new AbortController();
-        setPhoneStep(false); setMethods(null); setPilot(null); setPendingPaymentId(null); setFailed(false); setTestPhone(''); setValidated(false);
+        setPhoneStep(false); setMethods(null); setPilot(null); setPendingPaymentId(null); setPendingPayment(null); setFailed(false);
         void loadMethods(controller.signal).then(result => {
-            if (!controller.signal.aborted) { setMethods(result.methods); setPilot(result.pilot); setPendingPaymentId(result.pendingPaymentId); }
+            if (!controller.signal.aborted) { setMethods(result.methods); setPilot(result.pilot); setPendingPaymentId(result.pendingPaymentId??recoveryId??null); setPendingPayment(result.pendingPayment??null); }
         }).catch(() => {
             if (!controller.signal.aborted) setFailed(true);
         });
         return () => controller.abort();
-    }, [open, retry, loadMethods]);
-    const amount = new Intl.NumberFormat('en-KE', {
-        minimumFractionDigits: 2, maximumFractionDigits: 2,
-    }).format(Number(access.price));
-    const price = access.currency === 'KES' ? `KSh ${amount}` : `${access.currency} ${amount}`;
+    }, [open, retry, loadMethods, initialId, recoveryId]);
+    const price=formatCheckoutAmount(access.price,access.currency);
     if (access.reason !== 'purchase_required' || !access.website_active || access.has_access) return null;
 
-    const back=()=>{resetPhone();setPhoneStep(false);setVerificationOnly(false);setOpen(false);};
-    const openCheckout=(verify:boolean)=>{setMethods(null);setPilot(null);setPendingPaymentId(null);setFailed(false);resetPhone();setPhoneStep(false);setVerificationOnly(verify);setOpen(true);};
+    const back=()=>{setNotice('');setPhoneStep(false);setVerificationOnly(false);setOpen(false);};
+    const openCheckout=(verify:boolean)=>{setMethods(null);setPilot(null);setPendingPaymentId(null);setPendingPayment(null);setFailed(false);setNotice('');setPhoneStep(false);setVerificationOnly(verify);setOpen(true);};
     const live=!!pendingPaymentId||(!verificationOnly&&!!pilot&&phoneStep);
     const features=[
         {icon:'spark',title:'Live market intelligence',copy:'Follow live ticks, digit distributions and historical market patterns.'},
@@ -57,11 +53,13 @@ export default function AnalysisCheckoutPreview({ accountId, access, onRefresh, 
         </div>
         <GatewayActions><button className='analysis-paywall__primary' type='button' onClick={()=>openCheckout(false)}>Continue to payment · {price}<GatewayIcon name='arrow'/></button></GatewayActions>
     </>;
-    if(live&&!failed)return <AnalysisLiveCheckout key={pendingPaymentId??'new'} accountId={accountId} quote={pilot} initialPendingId={pendingPaymentId}
-        submitCheckout={submitCheckout} checkPaymentStatus={checkPaymentStatus} onRefresh={onRefresh} onBack={()=>setPhoneStep(false)}/>;
+    if(live&&!failed)return <AnalysisLiveCheckout key={pendingPaymentId??'new'} accountId={accountId} quote={pendingPaymentId?null:pilot} initialPendingId={pendingPaymentId} initialPayment={pendingPayment}
+        submitCheckout={submitCheckout} checkPaymentStatus={checkPaymentStatus} onRefresh={onRefresh} onBack={()=>setPhoneStep(false)}
+        onQuoteRefresh={()=>{setNotice('Payment information changed or expired. Review the new details before confirming again.');setPhoneStep(false);setMethods(null);setPilot(null);setRetry(n=>n+1);}}/>;
     return <>
         <GatewayHeader accountId={accountId} back={back} step={verificationOnly?undefined:'Step 1 of 2'}><div className='ag-order-band'><div><h2>Analysis Tool</h2><p>One-time access</p></div><div className='ag-price'><small>Total</small><strong>{price}</strong></div></div></GatewayHeader>
         <div className='ag-body'>
+            {notice&&<p className='ag-note' role='status'>{notice}</p>}
             <div className='ag-intro'><h2>{verificationOnly?'Already paid?':'How would you like to pay?'}</h2><p>{verificationOnly?'We’ll look for your existing payment.':'Choose a payment method to continue.'}</p></div>
             {failed ? <>
                 <div role='alert'><GatewayStatus title="Couldn't load payment options" tone='error'><p>Your access or price may have changed. Try again or refresh access.</p></GatewayStatus></div>
@@ -75,19 +73,19 @@ export default function AnalysisCheckoutPreview({ accountId, access, onRefresh, 
                         const available=!!pilot&&method.method==='mpesa';
                         return <div key={method.method} className='ag-method-row' data-selected={available} aria-disabled={!available}>
                             <span className='ag-feature-icon'><GatewayIcon name={method.method==='mpesa'?'phone':'coin'}/></span>
-                            <div className='ag-method-copy'><strong>{method.method==='mpesa'?'M-Pesa':'Binance Pay'}</strong><small>{method.currency} · {available?'Phone payment prompt':method.status==='inactive'?'Inactive':'Integration pending'}</small></div>
+                            <div className='ag-method-copy'><strong>{method.method==='mpesa'?'M-Pesa':'Binance Pay'}</strong><small>{method.currency} · {available?'Phone payment prompt':method.status==='inactive'?'Inactive':'Currently unavailable'}</small></div>
                             <span className='ag-pill' data-tone={available?'success':'neutral'}>{available?'Selected':'Unavailable'}</span>
                         </div>;
                     })}
                 </div>
-                {pilot&&<p className='ag-note'>Live payment test: a real M-Pesa request will be sent for KSh {pilot.amount}. Access opens only after verification.</p>}
-                {!pilot&&methods.some(m=>m.method==='mpesa')&&<section className='ag-panel' aria-label='Local phone format test'>
-                    <h3>Test M-Pesa phone format</h3><p>Use a sample number, not your personal number. This checks the format on your device only; no number is sent or saved.</p>
-                    <label htmlFor='analysis-preview-phone'>Sample phone number</label><input id='analysis-preview-phone' type='tel' inputMode='tel' maxLength={24} value={testPhone} placeholder='+254 7XX XXX XXX' autoComplete='off' aria-invalid={validated&&!normalizePreviewPhone(testPhone)} onChange={e=>{setTestPhone(e.target.value);setValidated(false);}}/>
-                    <button type='button' disabled={!testPhone.trim()} onClick={()=>setValidated(true)}>Validate test number</button>
-                    {validated&&<p role={normalizePreviewPhone(testPhone)?'status':'alert'}>{normalizePreviewPhone(testPhone)?'Phone format accepted. No payment request or STK push was sent.':'Enter a Kenyan mobile number in 07, 01 or +254 format.'}</p>}
+                {pilot&&<section className='ag-panel' aria-label='Payment details'>
+                    <div className='ag-summary-row'><span>Payable amount</span><strong>{formatCheckoutAmount(pilot.amount,pilot.currency)}</strong></div>
+                    <div className='ag-summary-row'><span>Recipient</span><strong>{pilot.recipient}</strong></div>
+                    <div className='ag-summary-row'><span>Till number</span><strong>{pilot.shortcode}</strong></div>
+                    <p className='ag-note'>Pay once for lifetime access. The amount and recipient will be confirmed before sending your M-Pesa prompt.</p>
                 </section>}
-                {!pilot&&<p className='ag-note'>Checkout preview only. Payment submission is unavailable.</p>}
+                {!pilot&&<p className='ag-note'>No payment option is currently available. Please try again later.</p>}
+
             </>}
             <p className='analysis-paywall__disclaimer'>Historical observations and model estimates do not guarantee trading profits.</p>
         </div>

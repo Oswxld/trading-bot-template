@@ -233,7 +233,13 @@ nonce = uuid(req.headers.get('x-client-nonce'));
 catch {
 fail('UNAUTHORIZED');
 }
-const payload = JSON.stringify(['tp-v2', req.method, path, id, appId, sessionId, issued, nonce, await sha256(token), await sha256(body)]);
+// Historic checkout fixture: exercise the current origin-bound signer without
+// changing the historical provider/checkout behavior being tested.
+const version=req.headers.get('x-client-signature-version');
+const origin=req.headers.get('x-client-origin');
+if(version!==null&&version!=='3')fail('UNAUTHORIZED');
+if(version==='3'&&origin!=='https://oswaldtest.vercel.app')fail('FORBIDDEN');
+const payload = JSON.stringify(version==='3'?['tp-v3', req.method, path, id, appId, sessionId, issued, nonce, await sha256(token), await sha256(body),origin]:['tp-v2', req.method, path, id, appId, sessionId, issued, nonce, await sha256(token), await sha256(body)]);
 if (!await crypto.subtle.verify('HMAC', key, hexBytes(sig), utf8(payload)))
 fail('UNAUTHORIZED');
 const client = await store.getClient(id);

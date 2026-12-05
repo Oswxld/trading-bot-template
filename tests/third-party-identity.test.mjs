@@ -16,7 +16,11 @@ test('receipt binds one genuine token, website, app, expiry and login UUID witho
  assert.throws(()=>verifyLoginReceipt(receipt,'other-token',{env,clock}),/GENUINE_SESSION_REQUIRED/);
  assert.throws(()=>verifyLoginReceipt(receipt,token,{env:{...env,CLIENT_ID:'another-app'},clock}),/GENUINE_SESSION_REQUIRED/);
  assert.throws(()=>verifyLoginReceipt(receipt,token,{env,clock:()=>clock()+3600000}),/GENUINE_SESSION_REQUIRED/);
- assert.equal(issueLoginReceipt(token,3600,{env:{...env,OAUTH_REDIRECT_URI:'https://another.example.com'},clock}),null);
+ const otherEnv={...env,OAUTH_REDIRECT_URI:'https://another.example.com'};
+ const other=issueLoginReceipt(token,3600,{env:otherEnv,clock});
+ assert.ok(other);
+ assert.throws(()=>verifyLoginReceipt(receipt,token,{env:otherEnv,clock}),/GENUINE_SESSION_REQUIRED/);
+ assert.throws(()=>verifyLoginReceipt(other,token,{env,clock}),/GENUINE_SESSION_REQUIRED/);
 });
 function harness(){
  const calls=[];

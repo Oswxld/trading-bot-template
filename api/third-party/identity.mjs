@@ -11,7 +11,13 @@ const ACCOUNT=/^[A-Za-z0-9_-]{1,128}$/;
 function presentCatalog(result,session,env,clock){
  const c=result.checkout_catalog;
  if(!c)return result;
- const methods=c.payment_methods.map(q=>{const quote_token=issueCheckoutQuote(c,q,session,{env,clock});return quote_token?{...q,quote_token}:{...q,available:false,reason:q.reason??'PRICING_UNAVAILABLE',estimated_amount:null,exchange_rate:null,quote_valid_until:null};});
+ const issuedAt=clock();
+ const methods=c.payment_methods.map(q=>{
+  const expiry=Date.parse(q.quote_valid_until??'');
+  const effective=q.available&&Number.isFinite(expiry)?{...q,quote_valid_until:new Date(Math.min(expiry,issuedAt+300000)).toISOString()}:q;
+  const quote_token=issueCheckoutQuote(c,effective,session,{env,clock:()=>issuedAt});
+  return quote_token?{...effective,quote_token}:{...q,available:false,reason:q.reason??'PRICING_UNAVAILABLE',estimated_amount:null,exchange_rate:null,quote_valid_until:null};
+ });
  const ready=methods.filter(q=>q.available),expiry=ready.map(q=>q.quote_valid_until).sort()[0]??null;
  return {...result,pilot_checkout:ready.length?result.pilot_checkout:null,checkout_catalog:{...c,payment_methods:methods,quote_available:ready.length>0,pricing:{estimated:true,quote_valid_until:expiry}}};
 }
@@ -65,9 +71,17 @@ export function createIdentityHandler({env=process.env,fetcher=fetch,clock=Date.
      const code=['METHOD_UNAVAILABLE','PRICE_CHANGED','PRICE_OR_CHANNEL_CHANGED','PAYMENT_PENDING','CHECKOUT_CONFLICT','ALREADY_PURCHASED','BAD_REQUEST'].includes(data?.code)?data.code:'CHECKOUT_OUTCOME_UNKNOWN';
      return respond({success:false,code,...(['PRICE_CHANGED','PRICE_OR_CHANNEL_CHANGED'].includes(code)?{requires_confirmation:true}:{})},code==='CHECKOUT_OUTCOME_UNKNOWN'?503:409);
     }
-    const p=parsePaymentRecord({...data.payment,payment_method:data.payment?.method},body.paymentId),outcome=data.checkout?.outcome;
-    if(!p||p.payment_method!=='mpesa'||p.currency!=='KES'||!sameAmount(p.amount,confirmed.amount,'mpesa','KES'))return fail('CHECKOUT_OUTCOME_UNKNOWN',503);
-    if(p.status!=='pending')return respond({success:true,payment:p,outcome:'check_status'});
+    const rawPayment=data.payment;
+    if(!rawPayment||rawPayment.id!==body.paymentId||rawPayment.method!=='mpesa'||rawPayment.currency!=='KES'||!sameAmount(rawPayment.amount,confirmed.amount,'mpesa','KES'))return fail('CHECKOUT_OUTCOME_UNKNOWN',503);
+    // Checkout replies omit paid_at. For terminal records read the full
+    // authenticated status instead of inventing payment evidence.
+    if(rawPayment.status!=='pending'){
+     const status=await client.paymentStatus(session,body.paymentId);
+     if(!sameAmount(status.payment.amount,confirmed.amount,'mpesa','KES'))return fail('CHECKOUT_OUTCOME_UNKNOWN',503);
+     return respond({success:true,payment:status.payment,outcome:'check_status'});
+    }
+    const p=parsePaymentRecord({...rawPayment,payment_method:rawPayment.method},body.paymentId),outcome=data.checkout?.outcome;
+    if(!p)return fail('CHECKOUT_OUTCOME_UNKNOWN',503);
     if(!['accepted','unknown'].includes(outcome))return fail('CHECKOUT_OUTCOME_UNKNOWN',503);
     return respond({success:true,payment:p,outcome},res.status===202?202:200);
    }

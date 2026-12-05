@@ -7,6 +7,7 @@ import {acquireBulkRun,releaseBulkRun} from '@/pages/bulk-trader/bulk-request-sa
 import {makePendingBulkRecord,upsertBulkRecord} from '@/pages/bulk-trader/bulk-trade-records';
 import BulkReports from '@/pages/bulk-trader/bulk-reports';
 import QuantTradingActions from './quant-trading-actions';
+import { overallIdentity, readOverall, beginOverall, recordOverall, completeOverall, sameConfiguration } from '@/pages/bulk-trader/analysis-overall-ledger';
 import {estimate,rank,CONTRACTS,MODES,validStake,ROI_FILTERS,MODE_REASONS,defaultRoiFilter,validRoiFilter,brokerTickAge,isFreshBrokerTick} from '../services/over-under-model';
 import {quote,preflight,execute,skip,syncBrokerClock,readBrokerBalance} from '../services/over-under-order';
 import {MAX_SESSION_TRADES,validSessionLimits,availableFunds,affordable,stopReason,canStartPurchase,createSessionSummary,pruneReport,validConcurrency,concurrencyLimit,hasPurchaseSlot} from '../services/over-under-session';
@@ -78,6 +79,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
   const previous=read(key(id));
   const rows=pruneReport(upsertBulkRecord(previous,row,previous.length+1));
   const session=runRef.current;
+  if(session?.account.id===id)recordOverall(session.overallTracker,row);
   if(session?.account.id===id&&row.localId.startsWith('over-under:')){
    const old=archive.current.get(row.localId);
    if(old||['buying','open','won','lost','unconfirmed'].includes(row.status))archive.current.set(row.localId,{...old,...row});
@@ -96,7 +98,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
  function drain(r){
   publish(r);
   if(!r.running&&!r.busy&&r.open.size===0&&r.locked){
-   releaseBulkRun(r.account.id);r.locked=false;
+   releaseBulkRun(r.account.id);r.locked=false;completeOverall(r.overallTracker);
    if(runRef.current===r){runRef.current=null;if(mounted.current){setBusy(false);setStatus(r.stopMessage+' · '+r.count+' settled / '+r.purchased+' confirmed · net '+money(r.profit,r.account.currency));}}
   }
  }
@@ -184,6 +186,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
    archive.current=new Map();
    monitorOwner.current={id:a.id,currency:a.currency,symbol};
    runRef.current={account:a,api,symbol,clock,mode,manualKey,min,roiFilter,minRoi,stake:amount,limit:count,maxLoss,target:tp,execution,maxConcurrent:concurrentCap,lossLimit:streak,profit:0,count:0,purchased:0,wins:0,lost:0,losses:0,balance:initialBalance,brokerBalance:initialBalance,reserved:0,open:new Map(),startedAt:performance.now(),lastTick:latest.current?.id||'',running:true,busy:false,locked:true,waitSince:Date.now(),lastWaitLog:0};
+   runRef.current.overallTracker=beginOverall(overallIdentity(a),'over-under',symbol,{mode,manualKey,stake,limit,loss,target,minimum,execution,lossLimit,maxConcurrent,roiFilter,customRoi},initialBalance);
    publish(runRef.current);setRunning(true);setStatus('Waiting for fresh ticks and eligible contracts.');log(a.id,'Deriv server clock synchronized (uncertainty ±'+Math.round(clock.uncertainty)+'ms).');log(a.id,'Authorized '+mode+' / '+execution+' · simultaneous trade cap '+concurrentCap+' on '+symbol+'; maximum '+count+' trades; ROI filter '+filterLabel+(roiFilter==='custom'?' '+signed(minRoi):'')+'.');
   }catch(e){if(mounted.current)setStatus(err(e));log(a.id,err(e));}finally{if(armRef.current===arm)armRef.current=null;if(mounted.current)setArming(false);}
  }
@@ -274,6 +277,15 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
   setRecords(rows.filter(own));setBlocked('');setStatus('Acknowledged. Automatic trading is OFF.');
  }
  function reset(){if(locked||blocked)return;try{sessionStorage.setItem(key(account.id),JSON.stringify(read(key(account.id)).filter(x=>!own(x)||unresolved(x))));sessionStorage.setItem(jkey(account.id),JSON.stringify(read(jkey(account.id)).filter(x=>!ownLog(x))));}catch{return;}setRecords(read(key(account.id)).filter(own));setJournal([]);}
+ const overallAccount=overallIdentity(account),overallFamily='over-under',previousExecution=readOverall(overallAccount)?.last[overallFamily];
+ const canRerun=!!previousExecution?.ended&&!locked&&!blocked&&account.verified&&!readOnly&&!runRef.current&&!armRef.current;
+ function rerun(){
+  if(!canRerun)return;
+  if(previousExecution.symbol!==symbol)return setStatus('Select the previous market '+previousExecution.symbol+' before rerunning.');
+  const c=previousExecution.settings;
+  if(!sameConfiguration(c,{mode,manualKey,stake,limit,loss,target,minimum,execution,lossLimit,maxConcurrent,roiFilter,customRoi})){setMode(c.mode);setManualKey(c.manualKey);setStake(c.stake);setLimit(c.limit);setLoss(c.loss);setTarget(c.target);setMinimum(c.minimum);setExecution(c.execution);setLossLimit(c.lossLimit);setMaxConcurrent(c.maxConcurrent);setFilterChoice({accountId:account.id,value:c.roiFilter});setCustomRoi(c.customRoi);setStatus('Previous configuration restored. Press Rerun again to authorize it.');return;}
+  void start();
+ }
  const monitorMatches=monitorOwner.current?.id===account.id&&monitorOwner.current?.currency===account.currency&&monitorOwner.current?.symbol===symbol;
  return <section className='digit-analyzer__next-trader over-under quant-trader' aria-label='Over and Under analysis'>
 <div className='quant-intelligence'>
@@ -309,7 +321,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
  {blocked&&<div className='digit-analyzer__auto-warning'><strong>Trading blocked — previous purchase requires review.</strong><p>{blocked}</p><button type='button' disabled={locked} onClick={acknowledge}>I checked my Deriv statement — clear block</button></div>}
 </div>
 <div className='quant-reporting'>
-<div ref={reportsRef} className='digit-analyzer__auto-reports over-under__reports'><BulkReports records={records} journal={journal} accountId={account.id} currency={account.currency||'USD'} balance={summary.balance} isRunning={locked} onReset={reset} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} inline={true} expandRequest={expandRequest} analysisSession={{rows:monitorMatches?[...archive.current.values()]:[],summary:monitorMatches?{...summary,settled:summary.count,losses:summary.lost,cap:summary.maxConcurrent,limit:summary.limit||Number(limit)}:{limit:Number(limit),cap:execution==='sequential'?1:Number(maxConcurrent),execution},status,running,locked,canStop:running||arming,onStop:stop}} reportTitle='Over & Under Auto Trader Reports' emptyMessage={status}/></div>
+<div ref={reportsRef} className='digit-analyzer__auto-reports over-under__reports'><BulkReports records={records} journal={journal} accountId={account.id} currency={account.currency||'USD'} balance={summary.balance} isRunning={locked} onReset={reset} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} inline={true} expandRequest={expandRequest} analysisSession={{identity:overallAccount,family:overallFamily,hasCurrent:monitorMatches,canRerun,onRerun:rerun,rows:monitorMatches?[...archive.current.values()]:[],summary:monitorMatches?{...summary,settled:summary.count,losses:summary.lost,cap:summary.maxConcurrent,limit:summary.limit||Number(limit)}:{limit:Number(limit),cap:execution==='sequential'?1:Number(maxConcurrent),execution},status,running,locked,canStop:running||arming,onStop:stop}} reportTitle='Over & Under Auto Trader Reports' emptyMessage={status}/></div>
  {records.length>0&&<div className='digit-analyzer__auto-history'><h4>Recent Over &amp; Under orders</h4><ul>{records.slice(0,8).map(r=><li key={r.localId}><span>{r.symbol} · {r.contractType} {r.prediction} · {r.contractId?'#'+r.contractId:'No confirmed ID'}</span><strong>{r.status.toUpperCase()} · {money(r.profit,account.currency)}</strong></li>)}</ul></div>}
  <p className='digit-analyzer__auto-disclaimer'>Estimated probabilities and ROI are uncalibrated estimates, not verified future win rates. Historical random fluctuations may have no predictive value. All outcomes are broker-confirmed; one pending purchase confirmation at a time, independent settlement monitoring in concurrent mode, no retry of ambiguous buys. Consecutive losses count in settlement order. Stops new orders at session limits or when leaving this mode.</p>
 </div>

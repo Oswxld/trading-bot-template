@@ -1,6 +1,7 @@
 import { clearCodeVerifier, getCodeVerifier, getOAuthRedirectURI, isProduction } from '@/components/shared';
 import { ErrorLogger } from '@/utils/error-logger';
 import brandConfig from '../../brand.config.json';
+import { newAnalysisPeriod } from '@/utils/analysis-report-period';
 
 /**
  * Response from OAuth2 token exchange endpoint
@@ -75,6 +76,7 @@ export class OAuthTokenExchangeService {
      * Clear authentication info from sessionStorage
      */
     static clearAuthInfo(): void {
+        newAnalysisPeriod('broker');
         sessionStorage.removeItem('auth_info');
         sessionStorage.removeItem('third_party_identity_access');
         sessionStorage.removeItem('third_party_identity_registered');
@@ -268,6 +270,7 @@ export class OAuthTokenExchangeService {
                     authInfo.identity_receipt = data.identity_receipt;
                 }
                 // Store as JSON string
+                newAnalysisPeriod('broker');
                 sessionStorage.setItem('auth_info', JSON.stringify(authInfo));
 
                 // Immediately fetch accounts and initialize WebSocket after token exchange

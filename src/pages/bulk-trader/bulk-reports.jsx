@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import AnalysisSessionMonitor from './analysis-session-monitor';
+import AnalysisWallet from './analysis-wallet';
 import './analysis-session-monitor.scss';
 import DraggableResizeWrapper from '@/components/draggable/draggable-resize-wrapper';
 import { StatisticsSummary } from '@/components/run-panel/run-panel';
@@ -306,6 +307,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                 </header>
 
                 {simulated&&<p role='note' style={{padding:'8px',fontWeight:700}}>SIMULATED — NO REAL FUNDS · All outcomes and balances are fictional.</p>}
+                {expandedAnalysis && <AnalysisWallet session={analysisSession} currency={currency} simulated={simulated}/>}
                 <nav className='bulk-reports__tabs' aria-label='Bulk trading report sections'>
                     {sections.map((section, index) => (
                         <button key={section} type='button'
@@ -398,7 +400,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                 <div className='bulk-reports__info-dialog' role='dialog' aria-modal='true' aria-label='Statistics information' onClick={e => e.stopPropagation()}>
                     <button type='button' onClick={() => setShowInfo(false)} aria-label='Close'>×</button>
                     <h3>About these statistics</h3>
-                    {expandedAnalysis?<p>{simulated?'SIMULATED — no real funds. ':' '}The bottom monitor counts this session only, including confirmed purchases beyond the retained report history. Total payout and win rate count settled contracts only. Transactions and detailed reports may include earlier locally retained orders. {simulated?'These fictional outcomes do not measure prediction accuracy.':'The Deriv statement remains authoritative.'}</p>:simulated?<p>SIMULATED — these statistics describe local fictional purchases and payouts only. They are not broker results or prediction accuracy.</p>:<p>These statistics are for purchases placed with this Bulk Trader only. Total stake is the cost of confirmed contracts. Total payout is the realized return calculated from the confirmed buy price plus Deriv's settled profit, not the potential payout quoted before settlement. Profit/loss counts verified settled contracts only; Deriv's account statement remains authoritative.</p>}
+                    {expandedAnalysis?<p>{simulated?'SIMULATED — no real funds. ':' '}Current execution and overall performance are separate. Overall figures accumulate confirmed Analyser orders across both modes in this browser tab's authenticated login period; they exclude external trades, transfers and deposits. Total payout and win rate count settled contracts only. Transactions and detailed reports may include earlier locally retained orders. The markup estimate is 3% of realised payout, not verified commission or an additional deduction. {simulated?'These fictional outcomes do not measure prediction accuracy.':'The Deriv statement remains authoritative.'}</p>:simulated?<p>SIMULATED — these statistics describe local fictional purchases and payouts only. They are not broker results or prediction accuracy.</p>:<p>These statistics are for purchases placed with this Bulk Trader only. Total stake is the cost of confirmed contracts. Total payout is the realized return calculated from the confirmed buy price plus Deriv's settled profit, not the potential payout quoted before settlement. Profit/loss counts verified settled contracts only; Deriv's account statement remains authoritative.</p>}
                 </div>
             </div>}
         </>

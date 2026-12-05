@@ -15,6 +15,8 @@ import { acquireBulkRun, releaseBulkRun } from '@/pages/bulk-trader/bulk-request
 import { makePendingBulkRecord, recoverInterruptedBulkRecords, upsertBulkRecord } from '@/pages/bulk-trader/bulk-trade-records';
 import BulkReports from '@/pages/bulk-trader/bulk-reports';
 import QuantTradingActions from './quant-trading-actions';
+import { overallIdentity, readOverall, beginOverall, recordOverall, completeOverall, sameConfiguration } from '@/pages/bulk-trader/analysis-overall-ledger';
+import { getAdminAuthUser } from '@/services/admin-supabase-auth';
 import { placeNextDigitMatch, preflightNextDigitAccount } from '../services/next-digit-order';
 import type { NextDigitPrediction } from '../services/next-digit-transition';
 import type { AnalyzerTick } from '../types/digit-analyzer.types';
@@ -49,6 +51,7 @@ type ReportRow = {
 };
 type JournalRow = { id: number; timestamp: number; message: string };
 type RunState = {
+    overallTracker?: ReturnType<typeof beginOverall>;
     id: string;
     mode: Exclude<AccountMode, 'unavailable'>;
     simulated: boolean;
@@ -196,6 +199,7 @@ const NextDigitTrader = ({
     const report = (id: string, entry: ReportRow) => {
         if (!id) return;
         if (runRef.current?.id === id && (sessionRows.current.has(entry.localId) || entry.localId.startsWith('next-digit:'))) {
+            recordOverall(runRef.current.overallTracker, entry);
             sessionRows.current.set(entry.localId, { ...sessionRows.current.get(entry.localId), ...entry });
         }
         const rows = upsertBulkRecord(readReportRows(id), entry, 200) as ReportRow[];
@@ -231,6 +235,7 @@ const NextDigitTrader = ({
         if (!run.busy && run.locked) {
             releaseBulkRun(run.id);
             run.locked = false;
+            completeOverall(run.overallTracker);
             if (runRef.current === run) runRef.current = null;
         }
     };
@@ -457,7 +462,7 @@ const NextDigitTrader = ({
                     throw new Error('Selected account type/currency could not be verified with Deriv.');
                 }
             }
-            await preflightNextDigitAccount({
+            const initialBalance = await preflightNextDigitAccount({
                 api, symbol, accountId: current.id, currency: current.currency,
                 stake: amount, maxTrades: limit,
                 canSend: () => safeSocket(current.id, current.currency, api, current.simulated) &&
@@ -477,6 +482,7 @@ const NextDigitTrader = ({
                 count: 0, profit: 0, losses: 0,
                 stake: amount, limit, stopLoss: maxLoss,
             };
+            run.overallTracker = beginOverall(overallIdentity(current,current.simulated,current.simulated?getAdminAuthUser()?.id:''),'matches',symbol,{stake,maxTrades,stopLoss},initialBalance);
             sessionRows.current = new Map();
             setSessionLimit(limit);
             runRef.current = run;
@@ -599,6 +605,7 @@ const NextDigitTrader = ({
                 if (!run.running && run.locked) {
                     releaseBulkRun(run.id);
                     run.locked = false;
+            completeOverall(run.overallTracker);
                     if (runRef.current === run) runRef.current = null;
                 }
             }
@@ -624,6 +631,17 @@ const NextDigitTrader = ({
         setBlocked('');
         setStatus('Statement reconciliation acknowledged. Trading remains OFF until you press Start.');
         log(account.id, 'User acknowledged Deriv account statement reconciliation. Unconfirmed order block cleared.');
+    };
+
+    const overallAccount=overallIdentity(account,account.simulated,account.simulated?getAdminAuthUser()?.id:'');
+    const previousExecution=readOverall(overallAccount)?.last.matches;
+    const canRerun=!!previousExecution?.ended&&!running&&!arming&&!blocked&&account.verified&&!runRef.current&&!armingRef.current;
+    const rerun=()=>{
+        if(!canRerun)return;
+        if(previousExecution.symbol!==symbol){setStatus('Select the previous market '+previousExecution.symbol+' before rerunning.');return;}
+        const c=previousExecution.settings;
+        if(!sameConfiguration(c,{stake,maxTrades,stopLoss})){setStake(c.stake);setMaxTrades(c.maxTrades);setStopLoss(c.stopLoss);setStatus('Previous configuration restored. Press Rerun again to authorize it.');return;}
+        void start();
     };
 
     return (
@@ -692,7 +710,7 @@ const NextDigitTrader = ({
                     inline={true}
                     simulated={account.simulated}
                     expandRequest={expandRequest}
-                    analysisSession={{ rows: Array.from(sessionRows.current.values()), summary: { limit: sessionLimit ?? (Number.isFinite(Number(maxTrades)) ? Number(maxTrades) : undefined), cap: 1, execution: 'sequential' }, status, running, locked: running || arming, canStop: running, onStop: stop }}
+                    analysisSession={{ identity:overallAccount,family:'matches',hasCurrent:sessionLimit!==null,wallet:account.simulated&&account.verified?getAdminTestBalances()[account.id]:null,canRerun,onRerun:rerun,rows: Array.from(sessionRows.current.values()), summary: { limit: sessionLimit ?? (Number.isFinite(Number(maxTrades)) ? Number(maxTrades) : undefined), cap: 1, execution: 'sequential' }, status, running, locked: running || arming, canStop: running, onStop: stop }}
                     reportTitle='Next Digit Auto Trader Reports'
                     emptyMessage={status}
                     resetMessage={"Clear this auto trader account's local report? Deriv contracts and statements will not be changed."}

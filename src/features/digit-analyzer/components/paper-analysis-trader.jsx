@@ -4,6 +4,7 @@ import {acquireBulkRun,releaseBulkRun} from '@/pages/bulk-trader/bulk-request-sa
 import {makePendingBulkRecord,upsertBulkRecord} from '@/pages/bulk-trader/bulk-trade-records';
 import BulkReports from '@/pages/bulk-trader/bulk-reports';
 import QuantTradingActions from './quant-trading-actions';
+import { overallIdentity, readOverall, beginOverall, recordOverall, completeOverall, sameConfiguration } from '@/pages/bulk-trader/analysis-overall-ledger';
 import {estimate,rank,CONTRACTS,MATCH_CONTRACTS,MODES,MODE_REASONS,ROI_FILTERS,validStake,validRoiFilter} from '../services/over-under-model';
 import {MAX_SESSION_TRADES,validConcurrency,validSessionLimits,pruneReport} from '../services/over-under-session';
 import {paperAccount,samePaperAccount,paperBalance,paperRequest,paperQuote,paperSettlement,paperCapacity,paperStopReason} from '../services/paper-analysis-order';
@@ -47,12 +48,12 @@ export default function PaperAnalysisTrader({family,symbol,marketName,ticks,late
  function save(a,row,required=false){
   const previous=read(storage(a,'reports')),rows=pruneReport(upsertBulkRecord(previous,row,previous.length+1));
   try{sessionStorage.setItem(storage(a,'reports'),JSON.stringify(rows));}catch(e){if(required)throw Error('Cannot persist simulated order safety record.');}
-  if(runRef.current&&samePaperAccount(a,runRef.current.account))full.current.set(row.localId,{...full.current.get(row.localId),...row});
+  if(runRef.current&&samePaperAccount(a,runRef.current.account)){recordOverall(runRef.current.overallTracker,row);full.current.set(row.localId,{...full.current.get(row.localId),...row});}
   if(mounted.current&&samePaperAccount(a,paperAccount()))setRecords(rows);
  }
  function drain(r){
   update(r);
-  if(!r.running&&!r.pending&&!r.open.size&&runRef.current===r){releaseBulkRun(r.account.id);runRef.current=null;if(mounted.current){setLocked(false);setRunning(false);setStatus(r.reason+' · '+r.settled+' settled / '+r.purchased+' simulated purchases');}}
+  if(!r.running&&!r.pending&&!r.open.size&&runRef.current===r){releaseBulkRun(r.account.id);completeOverall(r.overallTracker);runRef.current=null;if(mounted.current){setLocked(false);setRunning(false);setStatus(r.reason+' · '+r.settled+' settled / '+r.purchased+' simulated purchases');}}
  }
  function stop(r,reason){
   if(!r)return;r.running=false;r.reason=r.reason||reason;
@@ -100,6 +101,7 @@ export default function PaperAnalysisTrader({family,symbol,marketName,ticks,late
    full.current=new Map();
    monitorOwner.current={key:account.key,symbol};
    const r={account,symbol,startedAt:performance.now(),stake:amount,limit:n,loss:l,target:t,streakLimit:st,execution,cap:c,purchased:0,settled:0,wins:0,profit:0,streak:0,pending:false,open:new Map(),lastTick:last.current.id,running:true};
+   r.overallTracker=beginOverall(overallIdentity(account,true,account.owner),family,symbol,{mode,manual,side,stake,limit,loss,target,streak,execution,cap,min,filter,roi},paperBalance(account));
    runRef.current=r;update(r);log(account,'Started '+title+' / '+execution+'; max '+n+' simulated trades; simultaneous cap '+c+'. No real funds.');
    setStatus('Waiting for fresh public market observation.');requestAnimationFrame(()=>reportRef.current?.scrollIntoView?.({behavior:'smooth',block:'start'}));
   }catch(e){if(mounted.current){setStatus(e.message);setLocked(false);}}finally{arming.current=false;}
@@ -149,6 +151,15 @@ export default function PaperAnalysisTrader({family,symbol,marketName,ticks,late
  function download(){const columns=['executionSource','number','timestamp','symbol','contractType','prediction','contractId','price','profit','payout','status'];const csv=x=>{const v=String(x??'');return '"'+(/^[=+@\-]/.test(v)?"'":'')+v.replace(/"/g,'""')+'"';};const rows=[...full.current.values()];const url=URL.createObjectURL(new Blob([[columns.join(','),...rows.map(x=>columns.map(k=>csv(x[k])).join(','))].join('\r\n')],{type:'text/csv'}));const a=document.createElement('a');a.href=url;a.download='SIMULATED-'+family+'-session.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
  const modes=matches?[['next-digit','Next-digit prediction'],...MODES]:MODES;
  const view=summary||{execution,perMinute:0,purchased:0,settled:0,wins:0,losses:0,profit:0,open:0,pending:0,cap:execution==='sequential'?1:Number(cap)||0,limit:Number(limit)||0,balance:account?paperBalance(account):NaN,slots:0,exposure:0};
+ const overallAccount=overallIdentity(account,true,account?.owner),previousExecution=readOverall(overallAccount)?.last[family];
+ const canRerun=!!previousExecution?.ended&&!locked&&!blocked&&!!account&&!runRef.current&&!arming.current;
+ function rerun(){
+  if(!canRerun)return;
+  if(previousExecution.symbol!==symbol)return setStatus('Select the previous market '+previousExecution.symbol+' before rerunning.');
+  const c=previousExecution.settings;
+  if(!sameConfiguration(c,{mode,manual,side,stake,limit,loss,target,streak,execution,cap,min,filter,roi})){setMode(c.mode);setManual(c.manual);setSide(c.side);setStake(c.stake);setLimit(c.limit);setLoss(c.loss);setTarget(c.target);setStreak(c.streak);setExecution(c.execution);setCap(c.cap);setMin(c.min);setFilter(c.filter);setRoi(c.roi);setStatus('Previous simulated configuration restored. Press Rerun again.');return;}
+  void start();
+ }
  const monitorMatches=!!account&&monitorOwner.current?.key===account.key&&monitorOwner.current?.symbol===symbol;
  return <section className='digit-analyzer__next-trader over-under quant-trader' aria-label={'Simulated '+title}>
 <div className='quant-intelligence'>
@@ -186,7 +197,7 @@ export default function PaperAnalysisTrader({family,symbol,marketName,ticks,late
  {blocked&&<div className='digit-analyzer__auto-warning'>Unresolved simulated purchase. Review the test kit records. <button type='button' disabled={locked} onClick={acknowledge}>I reviewed simulated records</button></div>}
 </div>
 <div className='quant-reporting'>
-<div ref={reportRef} className='digit-analyzer__auto-reports over-under__reports'><BulkReports records={records} journal={journal} accountId={account?.id||''} currency='USD' balance={account?paperBalance(account):null} isRunning={locked} onReset={reset} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} inline={true} simulated={true} expandRequest={expandRequest} analysisSession={{rows:monitorMatches?[...full.current.values()]:[],summary:monitorMatches?view:{limit:Number(limit),cap:execution==='sequential'?1:Number(cap),execution,balance:account?paperBalance(account):undefined},status,running,locked,canStop:locked,onStop:()=>{arming.current=false;stop(runRef.current,'Stopped by user');}}} reportTitle={'SIMULATED — '+title+' Reports'} emptyMessage={status} resetMessage='Clear local simulated analysis reports? Simulated account balances are not reset.'/></div>
+<div ref={reportRef} className='digit-analyzer__auto-reports over-under__reports'><BulkReports records={records} journal={journal} accountId={account?.id||''} currency='USD' balance={account?paperBalance(account):null} isRunning={locked} onReset={reset} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} inline={true} simulated={true} expandRequest={expandRequest} analysisSession={{identity:overallAccount,family,hasCurrent:monitorMatches,wallet:account?paperBalance(account):null,canRerun,onRerun:rerun,rows:monitorMatches?[...full.current.values()]:[],summary:monitorMatches?view:{limit:Number(limit),cap:execution==='sequential'?1:Number(cap),execution,balance:account?paperBalance(account):undefined},status,running,locked,canStop:locked,onStop:()=>{arming.current=false;stop(runRef.current,'Stopped by user');}}} reportTitle={'SIMULATED — '+title+' Reports'} emptyMessage={status} resetMessage='Clear local simulated analysis reports? Simulated account balances are not reset.'/></div>
  {records.length>0&&<div className='digit-analyzer__auto-history'><h4>Recent simulated {title} orders</h4><ul>{records.slice(0,8).map(r=><li key={r.localId}><span>{r.symbol} · {r.contractType} {r.prediction} · {r.contractId?'#'+r.contractId:'No confirmed ID'}</span><strong>{r.status.toUpperCase()} · {money(r.profit)}</strong></li>)}</ul></div>}
  <p className='digit-analyzer__auto-disclaimer'>SIMULATED: all trades and settlements are fictional. The Admin Test Kit win/loss slider controls results; these do not establish prediction accuracy. No genuine Deriv orders are submitted.</p>
 </div>

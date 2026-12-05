@@ -1,3 +1,4 @@
+import { newAnalysisPeriod } from '@/utils/analysis-report-period';
 /**
  * Dedicated Supabase Auth for the hidden admin portal.
  * Never uses Deriv OAuth and never embeds a service-role key in the browser.
@@ -50,6 +51,7 @@ const storeSession = session => {
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(currentSession));
 };
 const clearSession = () => {
+    newAnalysisPeriod('paper');
     sessionEpoch++;
     currentSession = null;
     verifiedUser = null;

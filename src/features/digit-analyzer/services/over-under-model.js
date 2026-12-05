@@ -3,11 +3,15 @@ export const CONTRACTS=Object.freeze([
  ...Array.from({length:9},(_,barrier)=>({key:'over:'+barrier,side:'Over',type:'DIGITOVER',barrier,baseline:(9-barrier)/10})),
  ...Array.from({length:9},(_,i)=>({key:'under:'+(i+1),side:'Under',type:'DIGITUNDER',barrier:i+1,baseline:(i+1)/10}))
 ]);
+export const MATCH_CONTRACTS=Object.freeze([
+ ...Array.from({length:10},(_,barrier)=>({key:'match:'+barrier,side:'Matches',type:'DIGITMATCH',barrier,baseline:.1})),
+ ...Array.from({length:10},(_,barrier)=>({key:'differ:'+barrier,side:'Differs',type:'DIGITDIFF',barrier,baseline:.9}))
+]);
 export const MODES=[['smart','Smart Auto'],['probability','Probability Priority'],['roi','ROI Priority'],['balanced','Balanced'],['manual','Manual Barrier'],['observe','Observation Only']];
 export const validStake=s=>Number.isFinite(s)&&s>0&&s<=1000;
 const hist=(t,prior)=>{const a=Array(10).fill(prior/10);for(const x of t)a[x.digit]++;return a.map(x=>x/(t.length+prior));};
-const sum=(a,c)=>a.reduce((s,v,i)=>s+((c.side==='Over'?i>c.barrier:i<c.barrier)?v:0),0);
-export function estimate(symbol,ticks){
+const sum=(a,c)=>a.reduce((s,v,i)=>s+((c.type==='DIGITOVER'?i>c.barrier:c.type==='DIGITUNDER'?i<c.barrier:c.type==='DIGITMATCH'?i===c.barrier:i!==c.barrier)?v:0),0);
+export function estimate(symbol,ticks,contracts=CONTRACTS){
  if(!/^[A-Za-z0-9_]{2,30}$/.test(symbol)||!Array.isArray(ticks))return null;
  const ids=new Set();let epoch=0;
  for(const t of ticks){
@@ -21,7 +25,7 @@ export function estimate(symbol,ticks){
  const weight=.15*transitions.length/(transitions.length+50);
  const distribution=a.map((v,i)=>.55*v+.20*b[i]+(.25-weight)*c[i]+weight*d[i]);
  const observed=hist(all,0),recent=hist(short,0),medium=hist(mid,0);
- const rows=CONTRACTS.map(c=>{
+ const rows=contracts.map(c=>{
   const p=sum(distribution,c),o=sum(observed,c);
   const uncertainty=Math.min(1,1.645*Math.sqrt(p*(1-p)/Math.min(all.length,500))+.25*Math.max(Math.abs(sum(recent,c)-o),Math.abs(sum(medium,c)-o)));
   return {...c,p,observed:o,uncertainty,lower:Math.max(0,p-uncertainty)};

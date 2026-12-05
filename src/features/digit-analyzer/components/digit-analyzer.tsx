@@ -1,4 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
+import { isAdminTestRequested } from '@/services/admin-test-kit';
+import { AnalysisSimulationContext } from './analysis-simulation-access';
+import PaperAnalysisTrader from './paper-analysis-trader';
 import { countDigitFrequencies } from '../services/digit-frequency';
 import { calculateDigitPercentages } from '../services/digit-percentages';
 import { calculateDigitParity } from '../services/digit-parity';
@@ -28,6 +31,7 @@ import '../styles/digit-analyzer.scss';
  * describe past ticks; they are not predictive trading probabilities.
  */
 const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
+    const paperOnly = useContext(AnalysisSimulationContext) || isAdminTestRequested();
     const {
         markets,
         selectedSymbol,
@@ -219,7 +223,9 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
                 </div>
 
                 <NextDigitPredictionPanel prediction={nextPrediction} />
-                {!readOnly && (
+                {!readOnly && (paperOnly ? (
+                    <PaperAnalysisTrader key='paper-matches' family='matches' symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} prediction={nextPrediction} />
+                ) : (
                 <NextDigitTrader
                     symbol={selectedSymbol}
                     marketName={selectedMarket?.displayName ?? selectedSymbol}
@@ -227,9 +233,9 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
                     latestTick={latestTick}
                     tickStatus={tickStatus}
                 />
-                )}
+                ))}
 
-                </> : <OverUnderTrader symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} readOnly={readOnly} />}
+                </> : paperOnly && !readOnly ? <PaperAnalysisTrader key='paper-over-under' family='over-under' symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} prediction={nextPrediction} /> : <OverUnderTrader symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} readOnly={readOnly} />}
                 <p className='digit-analyzer__disclaimer'>
                     Historical digit frequencies describe past ticks and do not guarantee future outcomes.
                 </p>

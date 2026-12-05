@@ -1,0 +1,169 @@
+import {useEffect,useMemo,useRef,useState} from 'react';
+import {api_base} from '@/external/bot-skeleton/services/api/api-base';
+import {acquireBulkRun,releaseBulkRun} from '@/pages/bulk-trader/bulk-request-safety';
+import {makePendingBulkRecord,upsertBulkRecord} from '@/pages/bulk-trader/bulk-trade-records';
+import BulkReports from '@/pages/bulk-trader/bulk-reports';
+import {estimate,rank,CONTRACTS,MATCH_CONTRACTS,MODES,ROI_FILTERS,validStake,validRoiFilter} from '../services/over-under-model';
+import {MAX_SESSION_TRADES,validConcurrency,validSessionLimits,pruneReport} from '../services/over-under-session';
+import {paperAccount,samePaperAccount,paperBalance,paperRequest,paperQuote,paperSettlement,paperCapacity,paperStopReason} from '../services/paper-analysis-order';
+import './over-under-trader.scss';
+const read=k=>{try{const x=JSON.parse(sessionStorage.getItem(k)||'[]');return Array.isArray(x)?x:[];}catch{return [];}};
+const pct=x=>Number.isFinite(x)?(100*x).toFixed(2)+'%':'—';
+const money=x=>Number.isFinite(x)?x.toFixed(2)+' simulated USD':'—';
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const unresolved=x=>!x.reconciled&&['buying','open','unconfirmed'].includes(x.status);
+let serial=0;
+export default function PaperAnalysisTrader({family,symbol,marketName,ticks,latestTick,tickStatus,prediction}){
+ const matches=family==='matches',contracts=matches?MATCH_CONTRACTS:CONTRACTS,title=matches?'Matches & Differs':'Over & Under';
+ const [account,setAccount]=useState(paperAccount),[mode,setMode]=useState(matches?'next-digit':'smart'),[manual,setManual]=useState(matches?'match:5':'over:2'),[side,setSide]=useState('match');
+ const [stake,setStake]=useState('0.50'),[limit,setLimit]=useState('5'),[loss,setLoss]=useState('2.50'),[target,setTarget]=useState('1.00'),[streak,setStreak]=useState('3'),[execution,setExecution]=useState('sequential'),[cap,setCap]=useState('5'),[min,setMin]=useState('0'),[filter,setFilter]=useState('off'),[roi,setRoi]=useState('0');
+ const [quotes,setQuotes]=useState({}),[status,setStatus]=useState('Simulated auto trading is OFF.'),[locked,setLocked]=useState(false),[running,setRunning]=useState(false),[records,setRecords]=useState([]),[journal,setJournal]=useState([]),[reportsOpen,setReportsOpen]=useState(true),[summary,setSummary]=useState(null),[beat,setBeat]=useState(0),[blocked,setBlocked]=useState(false);
+ const runRef=useRef(null),mounted=useRef(true),arming=useRef(false),scanRef=useRef(false),cache=useRef({}),full=useRef(new Map()),reportRef=useRef(null),last=useRef({id:'',at:0}),current=useRef(null);
+ if(latestTick?.id&&last.current.id!==latestTick.id)last.current={id:latestTick.id,at:performance.now()};
+ const amount=Number(stake),model=useMemo(()=>tickStatus==='streaming'?estimate(symbol,ticks,contracts):null,[symbol,ticks,tickStatus,contracts]);
+ const selected=mode==='next-digit'&&prediction?.status==='ready'&&prediction.symbol===symbol?side+':'+prediction.nextDigit:mode==='next-digit'?'':manual;
+ const opts={mode:mode==='next-digit'?'manual':mode,manualKey:selected,min:Number(min)/100,stake:amount,roiFilter:filter,minRoi:Number(roi)/100};
+ const ranking=rank(model,quotes,opts);
+ current.current={symbol,latestTick,tickStatus,model,opts,selected};
+ const storage=(a,kind)=>a.key+':'+family+':'+kind;
+ function update(r){
+  if(!mounted.current||runRef.current!==r)return;
+  const balance=paperBalance(r.account);
+  setSummary({purchased:r.purchased,settled:r.settled,wins:r.wins,losses:r.settled-r.wins,profit:r.profit,open:r.open.size,pending:r.pending?1:0,cap:r.execution==='sequential'?1:r.cap,limit:r.limit,balance,slots:paperCapacity(r,balance),exposure:(r.pending?r.stake:0)+[...r.open.values()].reduce((n,x)=>n+x.price,0)});
+  setLocked(r.running||r.pending||r.open.size>0);setRunning(r.running);
+ }
+ function log(a,message){
+  const rows=[{id:++serial,timestamp:Date.now(),message:'[SIMULATED] '+message},...read(storage(a,'journal'))].slice(0,300);
+  try{sessionStorage.setItem(storage(a,'journal'),JSON.stringify(rows));}catch{}
+  if(mounted.current&&samePaperAccount(a,paperAccount()))setJournal(rows);
+ }
+ function save(a,row,required=false){
+  const previous=read(storage(a,'reports')),rows=pruneReport(upsertBulkRecord(previous,row,previous.length+1));
+  try{sessionStorage.setItem(storage(a,'reports'),JSON.stringify(rows));}catch(e){if(required)throw Error('Cannot persist simulated order safety record.');}
+  if(runRef.current&&samePaperAccount(a,runRef.current.account))full.current.set(row.localId,{...full.current.get(row.localId),...row});
+  if(mounted.current&&samePaperAccount(a,paperAccount()))setRecords(rows);
+ }
+ function drain(r){
+  update(r);
+  if(!r.running&&!r.pending&&!r.open.size&&runRef.current===r){releaseBulkRun(r.account.id);runRef.current=null;if(mounted.current){setLocked(false);setRunning(false);setStatus(r.reason+' · '+r.settled+' settled / '+r.purchased+' simulated purchases');}}
+ }
+ function stop(r,reason){
+  if(!r)return;r.running=false;r.reason=r.reason||reason;
+  if(mounted.current){setRunning(false);setStatus(r.reason+(r.pending||r.open.size?' · settling existing simulated orders…':''));}
+  drain(r);
+ }
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;arming.current=false;stop(runRef.current,'Analysis closed');};},[]);
+ useEffect(()=>{const timer=setInterval(()=>{const a=paperAccount();setAccount(p=>samePaperAccount(p,a)||(!p&&!a)?p:a);setBeat(n=>n+1);},500);return()=>clearInterval(timer);},[]);
+ useEffect(()=>{
+  const r=runRef.current;if(r&&(!samePaperAccount(r.account,account)||r.symbol!==symbol))stop(r,'Simulated account or market changed');
+  setRecords(account?read(storage(account,'reports')):[]);setJournal(account?read(storage(account,'journal')):[]);
+  setBlocked(!!account&&read(storage(account,'reports')).some(unresolved));if(!r)setSummary(null);
+ },[account?.key,account?.api,symbol]);
+ useEffect(()=>{
+  let canceled=false,timer,index=0;cache.current={};setQuotes({});
+  if(!account||!symbol||!validStake(amount))return;
+  const ready=()=>!canceled&&samePaperAccount(account,paperAccount())&&current.current.symbol===symbol&&!runRef.current?.pending;
+  const cycle=async()=>{
+   if(canceled)return;
+   if(!ready()){timer=setTimeout(cycle,500);return;}
+   const list=mode==='manual'||mode==='next-digit'?contracts.filter(c=>c.key===current.current.selected):contracts;
+   if(!list.length){timer=setTimeout(cycle,500);return;}
+   const c=list[index++%list.length];scanRef.current=true;
+   try{const q=await paperQuote(account,symbol,amount,c,ready);if(ready()){cache.current={...cache.current,[c.key]:q};setQuotes(cache.current);}}catch(e){if(ready())setStatus('Simulated payout unavailable: '+e.message);}
+   finally{scanRef.current=false;}
+   if(!canceled)timer=setTimeout(cycle,250);
+  };
+  void cycle();return()=>{canceled=true;clearTimeout(timer);scanRef.current=false;};
+ },[account?.key,account?.api,symbol,amount,mode,manual,side,contracts]);
+ async function start(){
+  if(arming.current||runRef.current||!account||!samePaperAccount(account,paperAccount())||mode==='observe'||blocked)return;
+  const n=Number(limit),l=Number(loss),t=Number(target),m=Number(min),c=execution==='sequential'?1:Number(cap),st=Number(streak);
+  if(!validStake(amount)||!validSessionLimits(n,st)||!validConcurrency(c)||streak.trim()===''||!Number.isFinite(l)||l<amount||!Number.isFinite(t)||t<=0||!Number.isFinite(m)||m<0||m>100||!validRoiFilter(filter,Number(roi)/100))return setStatus('Check stake, session limit (1–20,000), simultaneous limit, stops and filters.');
+  if(read(storage(account,'reports')).some(unresolved)){setBlocked(true);return setStatus('Review unresolved simulated orders before restarting.');}
+  arming.current=true;setLocked(true);setStatus('Verifying isolated simulated account…');setReportsOpen(true);
+  try{
+   const ok=()=>mounted.current&&arming.current&&samePaperAccount(account,paperAccount())&&current.current.symbol===symbol&&!api_base.is_running;
+   const markets=await paperRequest(account,{active_symbols:'brief'},ok);
+   if(!markets?.active_symbols?.some(x=>x.symbol===symbol))throw Error('This public market is not supported by the Admin Test Kit simulator. Choose a supported volatility market.');
+   const available=await paperRequest(account,{contracts_for:symbol},ok);
+   if(!available?.contracts_for?.available?.some(x=>contracts.some(c=>c.type===x.contract_type)))throw Error('Simulated contracts unavailable.');
+   if(!ok()||paperBalance(account)<amount)throw Error('Insufficient simulated funds or account changed.');
+   if(!acquireBulkRun(account.id))throw Error('Another trader is active on this simulated account.');
+   full.current=new Map();
+   const r={account,symbol,stake:amount,limit:n,loss:l,target:t,streakLimit:st,execution,cap:c,purchased:0,settled:0,wins:0,profit:0,streak:0,pending:false,open:new Map(),lastTick:last.current.id,running:true};
+   runRef.current=r;update(r);log(account,'Started '+title+' / '+execution+'; max '+n+' simulated trades; simultaneous cap '+c+'. No real funds.');
+   setStatus('Waiting for fresh public market observation.');requestAnimationFrame(()=>reportRef.current?.scrollIntoView?.({behavior:'smooth',block:'start'}));
+  }catch(e){if(mounted.current){setStatus(e.message);setLocked(false);}}finally{arming.current=false;}
+ }
+ useEffect(()=>{
+  const r=runRef.current;if(!r?.running)return;
+  if(!samePaperAccount(r.account,paperAccount())||r.symbol!==symbol||api_base.is_running)return stop(r,'Simulated account or market changed');
+  const reason=paperStopReason(r);if(reason)return stop(r,reason);
+  if(r.pending||scanRef.current)return;
+  const balance=paperBalance(r.account);
+  if(!Number.isFinite(balance))return stop(r,'Simulated balance unavailable');
+  if(paperCapacity(r,balance)<1){if(!r.open.size)return stop(r,'Insufficient simulated balance');setStatus('Waiting for simulated funds / open contract slots');return;}
+  if(!model||tickStatus!=='streaming'||!latestTick||latestTick.id===r.lastTick||model.tickId!==latestTick.id||performance.now()-last.current.at>5000)return;
+  const chosen=rank(model,cache.current,opts).find(x=>x.eligible);
+  if(!chosen){setStatus('Waiting for eligible simulated quote under selected settings');return;}
+  r.lastTick=latestTick.id;r.pending=true;update(r);
+  const row={...makePendingBulkRecord({localId:'paper:'+family+':'+Date.now()+':'+(++serial),number:r.purchased+1,symbol,symbolName:marketName,contractType:chosen.side,prediction:String(chosen.barrier)}),simulated:true,executionSource:'SIMULATED — NO REAL FUNDS'};
+  let confirmed=false,buySent=false,released=false;
+  const release=()=>{if(!released){released=true;r.pending=false;update(r);}};
+  const observe=()=>samePaperAccount(r.account,paperAccount());
+  const allowed=()=>r.running&&mounted.current&&observe()&&!api_base.is_running&&current.current.symbol===r.symbol&&current.current.tickStatus==='streaming'&&performance.now()-last.current.at<=5000&&!paperStopReason(r);
+  void(async()=>{
+   try{
+    const q=await paperQuote(r.account,symbol,r.stake,chosen,allowed);
+    const eligible=rank(current.current.model,{...cache.current,[chosen.key]:q},current.current.opts).some(x=>x.key===chosen.key&&x.eligible);
+    if(!allowed()||!eligible||paperBalance(r.account)+1e-9<r.stake||r.open.size>=r.cap){setStatus('Signal, funds or slot changed; waiting for next tick');return;}
+    save(r.account,{...row,status:'buying',price:q.ask},true);buySent=true;
+    const reply=await paperRequest(r.account,{buy:q.id,price:q.ask},allowed);
+    const id=String(reply?.buy?.contract_id||''),price=Number(reply?.buy?.buy_price);
+    if(!id||!Number.isFinite(price)||price<=0||price>r.stake+1e-9)throw Error('Simulated purchase response was incomplete.');
+    confirmed=true;r.purchased++;r.open.set(row.localId,{id,price});
+    save(r.account,{...row,status:'open',contractId:id,price},true);log(r.account,'Local simulator confirmed '+chosen.side+' '+chosen.barrier+' #'+id);
+    release();if(paperStopReason(r))stop(r,paperStopReason(r));
+    let result=null;
+    for(let i=0;i<30&&observe();i++){await pause(1000);if(!observe())break;result=paperSettlement(r.account,id,await paperRequest(r.account,{proposal_open_contract:1,contract_id:Number(id)},observe));if(result)break;}
+    if(!result)throw Error('Simulated settlement unavailable; review the test kit records.');
+    save(r.account,{...row,...result,contractId:id,price,payout:Math.max(0,price+result.profit)});r.open.delete(row.localId);r.settled++;r.profit+=result.profit;r.streak=result.profit<0?r.streak+1:0;if(result.profit>=0)r.wins++;
+    log(r.account,'Fictional settlement #'+id+' '+result.status+' '+money(result.profit));if(mounted.current&&r.running)setStatus('Simulated '+result.status+' · '+money(result.profit));if(paperStopReason(r))stop(r,paperStopReason(r));
+   }catch(e){
+    if(buySent){const old=full.current.get(row.localId)||row;save(r.account,{...old,status:'unconfirmed',reason:e.message});if(mounted.current)setBlocked(true);}
+    r.open.delete(row.localId);log(r.account,e.message);stop(r,confirmed||buySent?'Unconfirmed simulated order — review test records':'Simulated execution stopped: '+e.message);
+   }finally{release();drain(r);}
+  })();
+ },[beat,latestTick?.id,model,quotes,account?.key,symbol,tickStatus]);
+ function reset(){if(locked||!account||blocked)return;sessionStorage.removeItem(storage(account,'reports'));sessionStorage.removeItem(storage(account,'journal'));setRecords([]);setJournal([]);full.current.clear();setSummary(null);}
+ function acknowledge(){if(locked||!account||!window.confirm('Review the isolated simulator records before clearing this paper-only block. Continue?'))return;const rows=read(storage(account,'reports')).map(x=>unresolved(x)?{...x,reconciled:true,status:'unconfirmed',reason:'Simulated records manually reviewed; no settlement inferred.'}:x);try{sessionStorage.setItem(storage(account,'reports'),JSON.stringify(rows));setRecords(rows);setBlocked(false);}catch{}}
+ function download(){const columns=['executionSource','number','timestamp','symbol','contractType','prediction','contractId','price','profit','payout','status'];const csv=x=>'"'+String(x??'').replace(/"/g,'""')+'"';const rows=[...full.current.values()];const url=URL.createObjectURL(new Blob([[columns.join(','),...rows.map(x=>columns.map(k=>csv(x[k])).join(','))].join('\r\n')],{type:'text/csv'}));const a=document.createElement('a');a.href=url;a.download='SIMULATED-'+family+'-session.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ const modes=matches?[['next-digit','Next-digit prediction'],...MODES]:MODES;
+ return <section className='digit-analyzer__next-trader over-under' aria-label={'Simulated '+title}>
+ <div className='digit-analyzer__next-trader-header'><div><span className='digit-analyzer__next-kicker'>SIMULATED · ADMIN TEST KIT</span><h3>{title} Analysis</h3></div><strong>{running?'SIMULATED AUTO TRADING':'SIMULATED TRADING OFF'}</strong></div>
+ <div className='digit-analyzer__auto-warning' role='note'><strong>SIMULATED — NO REAL FUNDS</strong><p>Public market ticks are used for analysis only. All orders, payouts, balances, contract entry/exit spots and outcomes are fictional. The Admin Test Kit win/loss slider controls settlements; they do not measure prediction accuracy or represent genuine Deriv trading.</p></div>
+ <p className='digit-analyzer__auto-account'>{account?'SIMULATED '+account.mode.toUpperCase()+' · '+account.id+' · Balance '+money(paperBalance(account)):'Waiting for the authenticated Admin Test Kit account.'}</p>
+ <div className='digit-analyzer__auto-form'>
+ <label>Trading mode<select value={mode} disabled={locked} onChange={e=>setMode(e.target.value)}>{modes.map(([v,n])=><option key={v} value={v}>{n}</option>)}</select></label>
+ {mode==='next-digit'&&<label>Prediction contract<select value={side} disabled={locked} onChange={e=>setSide(e.target.value)}><option value='match'>Matches predicted digit</option><option value='differ'>Differs from predicted digit</option></select></label>}
+ {mode==='manual'&&<label>Contract<select value={manual} disabled={locked} onChange={e=>setManual(e.target.value)}>{contracts.map(c=><option key={c.key} value={c.key}>{c.side} {c.barrier}</option>)}</select></label>}
+ <label>Stake (simulated USD)<input type='number' min='.01' step='.01' value={stake} disabled={locked} onChange={e=>setStake(e.target.value)}/></label>
+ <label>Execution mode<select value={execution} disabled={locked} onChange={e=>setExecution(e.target.value)}><option value='sequential'>Sequential</option><option value='concurrent'>Concurrent</option></select></label>
+ {execution==='concurrent'&&<label>Maximum simultaneous trades<input type='number' min='1' max={MAX_SESSION_TRADES} step='1' value={cap} disabled={locked} onChange={e=>setCap(e.target.value)}/></label>}
+ <label>Maximum trades<input type='number' min='1' max={MAX_SESSION_TRADES} step='1' value={limit} disabled={locked} onChange={e=>setLimit(e.target.value)}/></label>
+ <label>Stop loss<input type='number' min='.01' step='.01' value={loss} disabled={locked} onChange={e=>setLoss(e.target.value)}/></label>
+ <label>Take profit<input type='number' min='.01' step='.01' value={target} disabled={locked} onChange={e=>setTarget(e.target.value)}/></label>
+ <label>Consecutive-loss limit (0 disables)<input type='number' min='0' max={MAX_SESSION_TRADES} value={streak} disabled={locked} onChange={e=>setStreak(e.target.value)}/></label>
+ <label>ROI filter<select value={filter} disabled={locked} onChange={e=>setFilter(e.target.value)}>{ROI_FILTERS.map(([v,n])=><option key={v} value={v}>{n}</option>)}</select></label>
+ {filter==='custom'&&<label>Minimum estimated ROI (%)<input type='number' min='-100' max='1000' step='.01' value={roi} disabled={locked} onChange={e=>setRoi(e.target.value)}/></label>}
+ <label>Minimum estimated probability (%)<input type='number' min='0' max='100' value={min} disabled={locked} onChange={e=>setMin(e.target.value)}/></label></div>
+ {execution==='concurrent'&&<p className='digit-analyzer__auto-disclaimer'>Open simulated contracts may settle after the stop-loss or take-profit trigger. A purchase confirmation occupies one pending slot until the local simulator responds.</p>}
+ <div className='digit-analyzer__auto-actions'><button type='button' disabled={locked||!account||blocked||mode==='observe'} onClick={()=>void start()}>Run Simulated Auto Trader</button><button type='button' disabled={!locked} onClick={()=>{arming.current=false;stop(runRef.current,'Stopped by user');}}>Stop</button><button type='button' onClick={()=>{setReportsOpen(true);requestAnimationFrame(()=>reportRef.current?.scrollIntoView?.({behavior:'smooth'}));}}>Summary / Transactions / Journal</button></div>
+ <p role='status' className='digit-analyzer__auto-status'>{status}</p>
+ {blocked&&<div className='digit-analyzer__auto-warning'>Unresolved simulated purchase. Review the test kit records. <button type='button' disabled={locked} onClick={acknowledge}>I reviewed simulated records</button></div>}
+ {summary&&<div className='digit-analyzer__auto-summary'><strong>Simulated purchases: {summary.purchased}/{summary.limit}</strong><strong>Settled: {summary.settled}</strong><strong>Open: {summary.open} · Pending: {summary.pending} · Limit: {summary.cap}</strong><strong>Available slots: {summary.slots}</strong><strong>Simulated exposure: {money(summary.exposure)}</strong><strong>Simulated balance: {money(summary.balance)}</strong><strong>Wins: {summary.wins} · Losses: {summary.losses}</strong><strong>Simulated win rate: {summary.settled?pct(summary.wins/summary.settled):'—'}</strong><strong>Simulated P/L: {money(summary.profit)}</strong></div>}
+ <button type='button' disabled={!full.current.size} onClick={download}>Download simulated session CSV</button>
+ <div ref={reportRef} className='digit-analyzer__auto-reports over-under__reports'><BulkReports records={records} journal={journal} accountId={account?.id||''} currency='USD' balance={account?paperBalance(account):null} isRunning={locked} onReset={reset} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} inline={true} simulated={true} reportTitle={'SIMULATED — '+title+' Reports'} emptyMessage={status} resetMessage='Clear local simulated analysis reports? Simulated account balances are not reset.'/></div>
+ <h4>Contract rankings · illustrative simulated payouts</h4><div className='over-under__table'><table><thead><tr><th>Contract</th><th>Estimated probability</th><th>Simulated payout</th><th>Estimated ROI</th><th>Risk-adjusted ROI</th><th>Eligible / reason</th></tr></thead><tbody>{ranking.map(c=><tr key={c.key}><td>{c.side} {c.barrier}</td><td>{pct(c.p)}</td><td>{money(c.quote?.payout)}</td><td>{pct(c.roi)}</td><td>{pct(c.risk)}</td><td>{c.eligible?'Yes':c.reasons.join('; ')}</td></tr>)}</tbody></table></div>
+ </section>;
+}

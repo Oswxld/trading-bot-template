@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { isAdminTestRequested } from '@/services/admin-test-kit';
+import { AnalysisSimulationContext, verifiedAnalysisSimulation } from './analysis-simulation-access';
 import { OAuthTokenExchangeService } from '@/services/oauth-token-exchange.service';
 import { parseAnalysisAccess, type AnalysisAccess } from './analysis-access';
 import AnalysisCheckoutPreview from './analysis-checkout-preview';
@@ -18,6 +19,13 @@ export default function AnalysisPaywall({ accountId, authorized, onLogin, childr
     const ready = authorized && !simulated && /^[A-Za-z0-9_-]{1,128}$/.test(accountId) && !!receipt && !!token;
     const [attempt, setAttempt] = useState(0);
     const [result, setResult] = useState<Result | null>(null);
+    const [paperReady, setPaperReady] = useState(false);
+    useEffect(() => {
+        const check = () => setPaperReady(verifiedAnalysisSimulation(accountId));
+        check();
+        const timer = window.setInterval(check, 500);
+        return () => window.clearInterval(timer);
+    }, [accountId]);
 
     useEffect(() => {
         if (!ready) return;
@@ -95,7 +103,8 @@ export default function AnalysisPaywall({ accountId, authorized, onLogin, childr
         if (signal.aborted || isAdminTestRequested() || OAuthTokenExchangeService.getAuthInfo()?.identity_receipt !== receipt || !latest || data.payment?.id !== paymentId || !['pending','paid','failed','cancelled','expired','refunded','partially_refunded','chargeback'].includes(data.payment.status)) throw new Error('Status unavailable');
         return { status: data.payment.status, hasAccess: latest.has_access && latest.has_purchased };
     }, [ready, accountId, receipt, token]);
-    if (access?.has_access) return <>{children}</>;
+    if (simulated && paperReady && verifiedAnalysisSimulation(accountId)) return <AnalysisSimulationContext.Provider value={true}>{children}</AnalysisSimulationContext.Provider>;
+    if (access?.has_access && !simulated) return <>{children}</>;
 
     return (
         <section className='analysis-paywall' aria-labelledby='analysis-paywall-title'>
@@ -103,7 +112,7 @@ export default function AnalysisPaywall({ accountId, authorized, onLogin, childr
                 <p className='analysis-paywall__eyebrow'>ANALYSIS TOOL</p>
                 <h2 id='analysis-paywall-title'>Market analysis access</h2>
                 {simulated ? (
-                    <p>Use a genuine Deriv sign-in to check your analysis license. Simulated accounts cannot purchase or verify access.</p>
+                    <p>Waiting for an authenticated Admin Test Kit session and its isolated simulated account. Sign in through the admin portal if needed. No genuine licence or payment is created.</p>
                 ) : !ready ? (
                     <>
                         <p>Sign in with Deriv to check your analysis access.</p>

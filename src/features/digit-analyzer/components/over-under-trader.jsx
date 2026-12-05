@@ -6,6 +6,7 @@ import {isAdminTestActive,isAdminTestRequested} from '@/services/admin-test-kit'
 import {acquireBulkRun,releaseBulkRun} from '@/pages/bulk-trader/bulk-request-safety';
 import {makePendingBulkRecord,upsertBulkRecord} from '@/pages/bulk-trader/bulk-trade-records';
 import BulkReports from '@/pages/bulk-trader/bulk-reports';
+import QuantTradingActions from './quant-trading-actions';
 import {estimate,rank,CONTRACTS,MODES,validStake,ROI_FILTERS,MODE_REASONS,defaultRoiFilter,validRoiFilter,brokerTickAge,isFreshBrokerTick} from '../services/over-under-model';
 import {quote,preflight,execute,skip,syncBrokerClock,readBrokerBalance} from '../services/over-under-order';
 import {MAX_SESSION_TRADES,validSessionLimits,availableFunds,affordable,stopReason,canStartPurchase,createSessionSummary,pruneReport,validConcurrency,concurrencyLimit,hasPurchaseSlot} from '../services/over-under-session';
@@ -40,6 +41,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
  const roiFilter=filterChoice?.accountId===account.id?filterChoice.value:defaultRoiFilter(account.mode,mode),minRoi=Number(customRoi)/100;
  const filterLabel=ROI_FILTERS.find(([v])=>v===roiFilter)?.[1]||roiFilter;
  const [quotes,setQuotes]=useState({}),[quoteStatus,setQuoteStatus]=useState('Connect a genuine account for broker payout quotes.'),[refresh,setRefresh]=useState(0);
+ const [expandRequest,setExpandRequest]=useState(0);
  const [status,setStatus]=useState('Automatic trading is OFF.'),[running,setRunning]=useState(false),[arming,setArming]=useState(false),[busy,setBusy]=useState(false),[reportsOpen,setReportsOpen]=useState(true),[blocked,setBlocked]=useState('');
  const [records,setRecords]=useState(()=>read(key(accountNow().id)).filter(own)),[journal,setJournal]=useState(()=>read(jkey(accountNow().id)).filter(ownLog)),[summary,setSummary]=useState({count:0,profit:0,purchased:0,wins:0,lost:0,open:0,pending:0,exposure:0,balance:null,perMinute:0,limit:0,execution:'sequential',maxConcurrent:1,slots:0});
  const mounted=useRef(false),runRef=useRef(null),armRef=useRef(null),scanRef=useRef(null),latest=useRef(latestTick),market=useRef(symbol),modelRef=useRef(null),qr=useRef({}),archive=useRef(new Map());
@@ -155,6 +157,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
   void cycle();return()=>{cancelled=true;clearTimeout(timer);scan.active=false;};
  },[account.id,account.currency,account.mode,account.verified,symbol,amount,refresh,readOnly,mode,manualKey]);
  async function start(){
+  setExpandRequest(n=>n+1);
   showReports();
   if(readOnly||mode==='observe'||runRef.current||armRef.current||!account.verified||!symbol)return setStatus('Select a trading mode and connect a genuine account.');
   const count=Number(limit),maxLoss=Number(loss),tp=Number(target),min=Number(minimum)/100,streak=Number(lossLimit),concurrentCap=execution==='sequential'?1:Number(maxConcurrent);
@@ -209,7 +212,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
    return waiting(r,'No eligible contract · '+available+'/18 fresh quotes · '+describe(near)+' · '+(near?.reasons.join('; ')||'Waiting for valid quotes')+(scanRef.current?.error?' · '+scanRef.current.error:''));
   }
   r.lastTick=latestTick.id;r.waitSince=0;r.lastWaitLog=0;
-  r.busy=true;r.reserved=r.stake;publish(r);setReportsOpen(true);
+  r.busy=true;r.reserved=r.stake;publish(r);
   const row=makePendingBulkRecord({localId:'over-under:'+r.account.id+':'+signal.id+':'+Date.now(),number:r.purchased+1,symbol:r.symbol,symbolName:marketName,contractType:c.side,prediction:String(c.barrier)});
   save(r.account.id,row);
   let purchaseReleased=false,confirmed=false;
@@ -303,10 +306,10 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
  {blocked&&<div className='digit-analyzer__auto-warning'><strong>Trading blocked — previous purchase requires review.</strong><p>{blocked}</p><button type='button' disabled={locked} onClick={acknowledge}>I checked my Deriv statement — clear block</button></div>}
 </div>
 <div className='quant-reporting'>
-<div ref={reportsRef} className='digit-analyzer__auto-reports over-under__reports'><BulkReports records={records} journal={journal} accountId={account.id} currency={account.currency||'USD'} balance={summary.balance} isRunning={locked} onReset={reset} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} inline={true} reportTitle='Over & Under Auto Trader Reports' emptyMessage={status}/></div>
+<div ref={reportsRef} className='digit-analyzer__auto-reports over-under__reports'><BulkReports records={records} journal={journal} accountId={account.id} currency={account.currency||'USD'} balance={summary.balance} isRunning={locked} onReset={reset} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} inline={true} expandRequest={expandRequest} analysisSession={{rows:[...archive.current.values()],summary:{...summary,settled:summary.count,losses:summary.lost,cap:summary.maxConcurrent,limit:summary.limit||Number(limit)},status,running,locked,canStop:running||arming,onStop:stop}} reportTitle='Over & Under Auto Trader Reports' emptyMessage={status}/></div>
  {records.length>0&&<div className='digit-analyzer__auto-history'><h4>Recent Over &amp; Under orders</h4><ul>{records.slice(0,8).map(r=><li key={r.localId}><span>{r.symbol} · {r.contractType} {r.prediction} · {r.contractId?'#'+r.contractId:'No confirmed ID'}</span><strong>{r.status.toUpperCase()} · {money(r.profit,account.currency)}</strong></li>)}</ul></div>}
  <p className='digit-analyzer__auto-disclaimer'>Estimated probabilities and ROI are uncalibrated estimates, not verified future win rates. Historical random fluctuations may have no predictive value. All outcomes are broker-confirmed; one pending purchase confirmation at a time, independent settlement monitoring in concurrent mode, no retry of ambiguous buys. Consecutive losses count in settlement order. Stops new orders at session limits or when leaving this mode.</p>
 </div>
-<div className='digit-analyzer__auto-actions quant-actions' aria-label='Trading actions'><button type='button' disabled={locked||mode==='observe'||readOnly||!account.verified||!!blocked} onClick={()=>void start()}>{arming?'Verifying Deriv…':'Run Auto Trader'}</button><button className='digit-analyzer__auto-stop' type='button' disabled={!running&&!arming} onClick={stop}>Stop</button></div>
+<QuantTradingActions><button type='button' disabled={locked||mode==='observe'||readOnly||!account.verified||!!blocked} onClick={()=>void start()}>{arming?'Verifying Deriv…':'Run Auto Trader'}</button><button className='digit-analyzer__auto-stop' type='button' disabled={!running&&!arming} onClick={stop}>Stop</button></QuantTradingActions>
  </section>;
 }

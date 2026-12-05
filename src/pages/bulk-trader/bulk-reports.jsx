@@ -1,4 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import AnalysisSessionMonitor from './analysis-session-monitor';
+import './analysis-session-monitor.scss';
 import DraggableResizeWrapper from '@/components/draggable/draggable-resize-wrapper';
 import { StatisticsSummary } from '@/components/run-panel/run-panel';
 import { MarketIcon } from '@/components/market/market-icon';
@@ -225,11 +228,31 @@ const exportCsv = (records, currency, simulated = false) => {
     URL.revokeObjectURL(url);
 };
 
-function BulkReports({ records, journal, accountId, currency, balance, isRunning, onReset, reportsOpen, onReportsToggle, reportTitle = 'Bulk Trader Reports', emptyMessage = 'No bulk trades yet. Select an account and place a trade to see its summary.', inline = false, simulated = false, resetMessage = 'Reset the bulk trader report for this account? This only clears this website\'s local report. Deriv account statements are not changed.' }) {
+function BulkReports({ records, journal, accountId, currency, balance, isRunning, onReset, reportsOpen, onReportsToggle, reportTitle = 'Bulk Trader Reports', emptyMessage = 'No bulk trades yet. Select an account and place a trade to see its summary.', inline = false, simulated = false, analysisSession = null, expandRequest = 0, resetMessage = 'Reset the bulk trader report for this account? This only clears this website\'s local report. Deriv account statements are not changed.' }) {
     const [active, setActive] = useState(0);
     const [detail, setDetail] = useState(false);
     const [maximized, setMaximized] = useState(false);
     const [showInfo, setShowInfo] = useState(false);
+    useEffect(() => {
+        if (!analysisSession || !expandRequest) return;
+        setActive(0);
+        setMaximized(true);
+        setDetail(false);
+        setShowInfo(false);
+        // Only an explicit Run request expands and selects Summary again.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [expandRequest]);
+    const expandedAnalysis = !!analysisSession && maximized && reportsOpen;
+    const [viewport, setViewport] = useState(null);
+    useEffect(() => {
+        if (!expandedAnalysis || typeof window === 'undefined') return;
+        const v = window.visualViewport;
+        const update = () => setViewport({top:v?.offsetTop||0,left:v?.offsetLeft||0,width:v?.width||window.innerWidth,height:v?.height||window.innerHeight});
+        update();
+        window.addEventListener('resize', update);
+        v?.addEventListener('resize',update); v?.addEventListener('scroll',update);
+        return () => { window.removeEventListener('resize',update); v?.removeEventListener('resize',update); v?.removeEventListener('scroll',update); };
+    }, [expandedAnalysis]);
 
     const confirmed = records.filter(r => r.contractId && ['open', 'won', 'lost'].includes(r.status));
     const settled = records.filter(r => r.contractId && ['won', 'lost'].includes(r.status));
@@ -256,11 +279,11 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
     // The previous nested, fixed-position Deriv Drawer could show an empty
     // white overlay because of inherited height/overflow/transform rules.
     // The tabs, stats and draggable detail modal are still the same experience.
-    return (
+    const content = (
         <>
             {reportsOpen && <aside
                 id='bulk-reports-panel'
-                className={`bulk-reports__panel${maximized ? ' bulk-reports__panel--maximized' : ''}`}
+                className={`bulk-reports__panel${maximized ? ' bulk-reports__panel--maximized' : ''}${analysisSession ? ' quant-analysis-report' : ''}`}
                 aria-label={reportTitle}
                 style={inline && !maximized ? {
                     position: 'relative', inset: 'auto', top: 'auto', right: 'auto',
@@ -331,7 +354,8 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                     </div>}
                 </div>
 
-                {active !== 2 && <div className='bulk-reports__stats'>
+                {analysisSession && <AnalysisSessionMonitor session={analysisSession} currency={currency} simulated={simulated} onInfo={()=>setShowInfo(true)} onReset={onClear} canReset={!!(records.length || journal.length) && !isRunning}/>}
+                {(!analysisSession || !expandedAnalysis) && active !== 2 && <div className='bulk-reports__stats'>
                     <StatisticsSummary
                         currency={currency}
                         is_mobile={false}
@@ -345,12 +369,12 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                     />
                 </div>}
 
-                <footer className='bulk-reports__footer'>
+                {!analysisSession && <footer className='bulk-reports__footer'>
                     <button type='button' onClick={onClear} disabled={(!records.length && !journal.length) || isRunning}>Reset</button>
-                </footer>
+                </footer>}
             </aside>}
 
-            {detail && <DraggableResizeWrapper boundary='.main'
+            {detail && <DraggableResizeWrapper boundary={expandedAnalysis?'.quant-fullscreen-report':'.main'}
                 header={simulated?'SIMULATED — Transactions detailed summary':'Transactions detailed summary'}
                 onClose={() => setDetail(false)}
                 modalWidth={880} modalHeight={430} minWidth={320} minHeight={320} enableResizing>
@@ -379,6 +403,9 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
             </div>}
         </>
     );
+    return expandedAnalysis && typeof document !== 'undefined'
+        ? createPortal(<div className='quant-fullscreen-report' style={viewport || undefined}>{content}</div>,document.body)
+        : content;
 }
 
 export default BulkReports;

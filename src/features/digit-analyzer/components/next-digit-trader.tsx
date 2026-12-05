@@ -14,6 +14,7 @@ import {
 import { acquireBulkRun, releaseBulkRun } from '@/pages/bulk-trader/bulk-request-safety';
 import { makePendingBulkRecord, recoverInterruptedBulkRecords, upsertBulkRecord } from '@/pages/bulk-trader/bulk-trade-records';
 import BulkReports from '@/pages/bulk-trader/bulk-reports';
+import QuantTradingActions from './quant-trading-actions';
 import { placeNextDigitMatch, preflightNextDigitAccount } from '../services/next-digit-order';
 import type { NextDigitPrediction } from '../services/next-digit-transition';
 import type { AnalyzerTick } from '../types/digit-analyzer.types';
@@ -176,6 +177,9 @@ const NextDigitTrader = ({
     const [summary, setSummary] = useState({ count: 0, profit: 0 });
     const [history, setHistory] = useState<TradeRecord[]>(() => readHistory(readAccount().id));
     const [reportsOpen, setReportsOpen] = useState(false);
+    const [expandRequest, setExpandRequest] = useState(0);
+    const [sessionLimit, setSessionLimit] = useState<number | null>(null);
+    const sessionRows = useRef(new Map<string, ReportRow>());
     const [records, setRecords] = useState<ReportRow[]>(() => readReportRows(readAccount().id, true));
     const [journal, setJournal] = useState<JournalRow[]>(() => readJournal(readAccount().id));
     const [blocked, setBlocked] = useState(() =>
@@ -191,6 +195,9 @@ const NextDigitTrader = ({
     const reportsRef = useRef<HTMLDivElement>(null);
     const report = (id: string, entry: ReportRow) => {
         if (!id) return;
+        if (runRef.current?.id === id && (sessionRows.current.has(entry.localId) || entry.localId.startsWith('next-digit:'))) {
+            sessionRows.current.set(entry.localId, { ...sessionRows.current.get(entry.localId), ...entry });
+        }
         const rows = upsertBulkRecord(readReportRows(id), entry, 200) as ReportRow[];
         try { sessionStorage.setItem(reportsKey(id), JSON.stringify(rows)); } catch { /* storage may be full */ }
         if (mountedRef.current && readAccount().id === id) setRecords(rows);
@@ -297,6 +304,8 @@ const NextDigitTrader = ({
         setJournal(readJournal(account.id));
         setBlocked(account.id ? sessionStorage.getItem(blockedKey(account.id)) || '' : '');
         setSummary({ count: 0, profit: 0 });
+        sessionRows.current = new Map();
+        setSessionLimit(null);
         // Account/market changes invalidate running instructions even between ticks.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [account.id, account.verified, account.mode, account.simulated, symbol]);
@@ -334,6 +343,7 @@ const NextDigitTrader = ({
     const start = async () => {
         // Run always opens the familiar reports immediately, including failed preflight.
         setReportsOpen(true);
+        setExpandRequest(n => n + 1);
         const runError = (message: string) => {
             setStatus(message);
             log(readAccount().id, message);
@@ -467,6 +477,8 @@ const NextDigitTrader = ({
                 count: 0, profit: 0, losses: 0,
                 stake: amount, limit, stopLoss: maxLoss,
             };
+            sessionRows.current = new Map();
+            setSessionLimit(limit);
             runRef.current = run;
             setRunning(true);
             setSummary({ count: 0, profit: 0 });
@@ -517,7 +529,6 @@ const NextDigitTrader = ({
         }) as ReportRow;
         report(run.id, pending);
         log(run.id, `LIVE DERIV SIGNAL: digit ${latestTick.digit} → candidate ${candidate}. Requesting a ${run.simulated ? 'paper Matches' : 'Deriv Matches'} quote.`);
-        setReportsOpen(true);
         setStatus(`Live Deriv tick ${latestTick.digit} → ${candidate}. Requesting ${run.simulated ? 'simulated' : 'broker'} one-tick Matches proposal…`);
         const canObserve = () => safeSocket(run.id, run.currency, api, run.simulated);
         // A Deriv quote takes network time. Requiring the SAME latest-tick ID
@@ -679,6 +690,9 @@ const NextDigitTrader = ({
                     reportsOpen={reportsOpen}
                     onReportsToggle={setReportsOpen}
                     inline={true}
+                    simulated={account.simulated}
+                    expandRequest={expandRequest}
+                    analysisSession={{ rows: Array.from(sessionRows.current.values()), summary: { limit: sessionLimit ?? (Number.isFinite(Number(maxTrades)) ? Number(maxTrades) : undefined), cap: 1, execution: 'sequential' }, status, running, locked: running || arming, canStop: running, onStop: stop }}
                     reportTitle='Next Digit Auto Trader Reports'
                     emptyMessage={status}
                     resetMessage={"Clear this auto trader account's local report? Deriv contracts and statements will not be changed."}
@@ -694,11 +708,11 @@ const NextDigitTrader = ({
                 )}</ul>
             </div>}
 </div>
-<div className='digit-analyzer__auto-actions quant-actions' aria-label='Trading actions'>
+<QuantTradingActions>
                 <button type='button' onClick={() => void start()} aria-label='Run Auto Trader'>
                     {arming ? 'Verifying Deriv…' : 'Run Auto Trader'}
                 </button>
-                <button type='button' className='digit-analyzer__auto-stop' onClick={stop} disabled={!running}>Stop</button></div>
+                <button type='button' className='digit-analyzer__auto-stop' onClick={stop} disabled={!running}>Stop</button></QuantTradingActions>
         </section>
     );
 };

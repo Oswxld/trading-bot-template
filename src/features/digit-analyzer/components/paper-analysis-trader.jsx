@@ -3,6 +3,7 @@ import {api_base} from '@/external/bot-skeleton/services/api/api-base';
 import {acquireBulkRun,releaseBulkRun} from '@/pages/bulk-trader/bulk-request-safety';
 import {makePendingBulkRecord,upsertBulkRecord} from '@/pages/bulk-trader/bulk-trade-records';
 import BulkReports from '@/pages/bulk-trader/bulk-reports';
+import QuantTradingActions from './quant-trading-actions';
 import {estimate,rank,CONTRACTS,MATCH_CONTRACTS,MODES,MODE_REASONS,ROI_FILTERS,validStake,validRoiFilter} from '../services/over-under-model';
 import {MAX_SESSION_TRADES,validConcurrency,validSessionLimits,pruneReport} from '../services/over-under-session';
 import {paperAccount,samePaperAccount,paperBalance,paperRequest,paperQuote,paperSettlement,paperCapacity,paperStopReason} from '../services/paper-analysis-order';
@@ -18,6 +19,7 @@ export default function PaperAnalysisTrader({family,symbol,marketName,ticks,late
  const matches=family==='matches',contracts=matches?MATCH_CONTRACTS:CONTRACTS,title=matches?'Matches & Differs':'Over & Under';
  const [account,setAccount]=useState(paperAccount),[mode,setMode]=useState(matches?'next-digit':'smart'),[manual,setManual]=useState(matches?'match:5':'over:2'),[side,setSide]=useState('match');
  const [stake,setStake]=useState('0.50'),[limit,setLimit]=useState('5'),[loss,setLoss]=useState('2.50'),[target,setTarget]=useState('1.00'),[streak,setStreak]=useState('3'),[execution,setExecution]=useState('sequential'),[cap,setCap]=useState('5'),[min,setMin]=useState('0'),[filter,setFilter]=useState('off'),[roi,setRoi]=useState('0');
+ const [expandRequest,setExpandRequest]=useState(0);
  const [quotes,setQuotes]=useState({}),[status,setStatus]=useState('Simulated auto trading is OFF.'),[locked,setLocked]=useState(false),[running,setRunning]=useState(false),[records,setRecords]=useState([]),[journal,setJournal]=useState([]),[reportsOpen,setReportsOpen]=useState(true),[summary,setSummary]=useState(null),[beat,setBeat]=useState(0),[refresh,setRefresh]=useState(0),[blocked,setBlocked]=useState(false);
  const runRef=useRef(null),mounted=useRef(true),arming=useRef(false),scanRef=useRef(false),cache=useRef({}),full=useRef(new Map()),reportRef=useRef(null),last=useRef({id:'',at:0}),current=useRef(null);
  if(latestTick?.id&&last.current.id!==latestTick.id)last.current={id:latestTick.id,at:performance.now()};
@@ -80,6 +82,7 @@ export default function PaperAnalysisTrader({family,symbol,marketName,ticks,late
   void cycle();return()=>{canceled=true;clearTimeout(timer);scanRef.current=false;};
  },[account?.key,account?.api,symbol,amount,mode,manual,side,contracts,refresh]);
  async function start(){
+  setReportsOpen(true);setExpandRequest(n=>n+1);
   if(arming.current||runRef.current||!account||!samePaperAccount(account,paperAccount())||mode==='observe'||blocked)return;
   const n=Number(limit),l=Number(loss),t=Number(target),m=Number(min),c=execution==='sequential'?1:Number(cap),st=Number(streak);
   if(!validStake(amount)||!validSessionLimits(n,st)||!validConcurrency(c)||streak.trim()===''||!Number.isFinite(l)||l<amount||!Number.isFinite(t)||t<=0||!Number.isFinite(m)||m<0||m>100||!validRoiFilter(filter,Number(roi)/100)||(filter==='custom'&&roi.trim()===''))return setStatus('Check stake, session limit (1–20,000), simultaneous limit, stops and filters.');
@@ -180,10 +183,10 @@ export default function PaperAnalysisTrader({family,symbol,marketName,ticks,late
  {blocked&&<div className='digit-analyzer__auto-warning'>Unresolved simulated purchase. Review the test kit records. <button type='button' disabled={locked} onClick={acknowledge}>I reviewed simulated records</button></div>}
 </div>
 <div className='quant-reporting'>
-<div ref={reportRef} className='digit-analyzer__auto-reports over-under__reports'><BulkReports records={records} journal={journal} accountId={account?.id||''} currency='USD' balance={account?paperBalance(account):null} isRunning={locked} onReset={reset} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} inline={true} simulated={true} reportTitle={'SIMULATED — '+title+' Reports'} emptyMessage={status} resetMessage='Clear local simulated analysis reports? Simulated account balances are not reset.'/></div>
+<div ref={reportRef} className='digit-analyzer__auto-reports over-under__reports'><BulkReports records={records} journal={journal} accountId={account?.id||''} currency='USD' balance={account?paperBalance(account):null} isRunning={locked} onReset={reset} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} inline={true} simulated={true} expandRequest={expandRequest} analysisSession={{rows:[...full.current.values()],summary:view,status,running,locked,canStop:locked,onStop:()=>{arming.current=false;stop(runRef.current,'Stopped by user');}}} reportTitle={'SIMULATED — '+title+' Reports'} emptyMessage={status} resetMessage='Clear local simulated analysis reports? Simulated account balances are not reset.'/></div>
  {records.length>0&&<div className='digit-analyzer__auto-history'><h4>Recent simulated {title} orders</h4><ul>{records.slice(0,8).map(r=><li key={r.localId}><span>{r.symbol} · {r.contractType} {r.prediction} · {r.contractId?'#'+r.contractId:'No confirmed ID'}</span><strong>{r.status.toUpperCase()} · {money(r.profit)}</strong></li>)}</ul></div>}
  <p className='digit-analyzer__auto-disclaimer'>SIMULATED: all trades and settlements are fictional. The Admin Test Kit win/loss slider controls results; these do not establish prediction accuracy. No genuine Deriv orders are submitted.</p>
 </div>
-<div className='digit-analyzer__auto-actions quant-actions' aria-label='Trading actions'><button type='button' disabled={locked||!account||blocked||mode==='observe'} onClick={()=>void start()}>{arming.current?'Verifying simulated account…':'Run Auto Trader (simulated)'}</button><button className='digit-analyzer__auto-stop' type='button' disabled={!locked} onClick={()=>{arming.current=false;stop(runRef.current,'Stopped by user');}}>Stop</button></div>
+<QuantTradingActions><button type='button' disabled={locked||!account||blocked||mode==='observe'} onClick={()=>void start()}>{arming.current?'Verifying simulated account…':'Run Auto Trader (simulated)'}</button><button className='digit-analyzer__auto-stop' type='button' disabled={!locked} onClick={()=>{arming.current=false;stop(runRef.current,'Stopped by user');}}>Stop</button></QuantTradingActions>
  </section>;
 }

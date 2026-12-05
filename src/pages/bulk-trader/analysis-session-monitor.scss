@@ -131,3 +131,6 @@
  .quant-fullscreen-report .quant-session-footer { grid-template-columns:120px 90px minmax(140px,200px) minmax(140px,200px); }
 }
 @media(max-height:520px) { .quant-fullscreen-report .quant-session-monitor { max-height:55%; } }
+
+.quant-session-monitor > .quant-session-status { flex:0 0 auto; margin:0 0 4px; }
+.quant-session-monitor > .quant-session-status p { max-height:3.9em; overflow:auto; }

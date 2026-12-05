@@ -37,11 +37,13 @@ function withHandle(h,update){
 }
 export function recordOverall(h,row){
  if(!h||!row?.localId||h.ended)return;
+ try {
  const previous=h.rows.get(row.localId);
  if(previous&&analysisSessionMetrics([previous]).settled)return;
  const next={...previous,...row};if(previous&&JSON.stringify(previous)===JSON.stringify(next))return;
  withHandle(h,(d,last)=>{applyOverallDelta(d.totals,previous,next);const mode=d.byMode[h.family]||empty();applyOverallDelta(mode,previous,next);d.byMode[h.family]=mode;applyOverallDelta(last.totals,previous,next);});
  h.rows.set(row.localId,next);
+ }catch{/* reporting errors must not interfere with a purchase or settlement */}
 }
 export function completeOverall(h){if(!h||h.ended)return;withHandle(h,(d,last)=>{last.ended=true;last.endedAt=Date.now();d.completed++;});h.ended=true;active.delete(h);h.rows.clear();}
 export function resetOverall(i,balance){

@@ -39,6 +39,11 @@ export default function AnalysisSessionMonitor({ session, currency, simulated, o
     const plTone = n=>n>0?'positive':n<0?'negative':'neutral';
     const metric = (label, value, color) => <div className='quant-session-metric' key={label}><span>{label}</span><strong data-tone={color}>{value}</strong></div>;
     return <section className='quant-session-monitor' aria-label={simulated?'Simulated session performance':'Live session performance'}>
+        <div className='quant-session-status' data-tone={tone} role='status'>
+            <span>{simulated?'SIMULATED · ':''}{cooling?'API cooldown':session.running?'Session active':session.locked?'Session busy':'Session status'}</span>
+            {timer && <strong aria-label='Estimated cooldown remaining'>{timer}</strong>}
+            <p>{status}</p>
+        </div>
         <div className='quant-session-scroll'>
         <h4 className='quant-session-heading'>Overall performance <small>{simulated?'Simulated · ':''}Since login / last reset</small></h4>
         <div className='quant-session-grid quant-overall-grid'>
@@ -58,11 +63,6 @@ export default function AnalysisSessionMonitor({ session, currency, simulated, o
             {metric('Win rate',rate(wins,settled))}
             {metric('Concurrent open',count(open)+' / '+count(cap))}
             {metric('Settled / pending',count(settled)+' / '+count(pending))}
-        </div>
-        <div className='quant-session-status' data-tone={tone} role='status'>
-            <span>{simulated?'SIMULATED · ':''}{cooling?'API cooldown':session.running?'Session active':session.locked?'Session busy':'Session status'}</span>
-            {timer && <strong aria-label='Estimated cooldown remaining'>{timer}</strong>}
-            <p>{status}</p>
         </div>
         <button type='button' className='quant-session-more' onClick={()=>setMore(v=>!v)} aria-expanded={more}>{more?'Hide additional statistics':'More statistics'} <span aria-hidden='true'>{more?'▴':'▾'}</span></button>
         {more && <div className='quant-more-content'>

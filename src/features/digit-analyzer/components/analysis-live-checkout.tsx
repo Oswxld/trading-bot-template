@@ -96,7 +96,8 @@ export default function AnalysisLiveCheckout({ accountId, onBack, quote, initial
         manualRequest.current = true; setManualBusy(true); setMessage('Checking your existing payment with the provider…');
         setPollCycle(n => n + 1);
     };
-    const price=quote?'KSh '+quote.amount:null;
+    // The recovery response provides a reference and status, not the historical paid amount.
+    const price=quote&&!initialPendingId?'KSh '+quote.amount:null;
     const failed=stage==='failed'||stage==='cancelled'||stage==='expired';
     const phoneValid=!!normalizePreviewPhone(phone);
     const title=stage==='sending'?'Sending your payment prompt':stage==='sent'?'Check your phone':stage==='verifying'?"We're checking your payment":stage==='success'?"You're all set!":stage==='failed'?'Payment failed':stage==='cancelled'?'Payment cancelled':stage==='expired'?'Payment expired':"Let's check your payment";

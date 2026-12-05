@@ -39,7 +39,7 @@ export default function AnalysisCheckoutPreview({ accountId, access, onRefresh, 
     if (access.reason !== 'purchase_required' || !access.website_active || access.has_access) return null;
 
     const back=()=>{resetPhone();setPhoneStep(false);setVerificationOnly(false);setOpen(false);};
-    const openCheckout=(verify:boolean)=>{setPhoneStep(false);setVerificationOnly(verify);setOpen(true);};
+    const openCheckout=(verify:boolean)=>{setMethods(null);setPilot(null);setPendingPaymentId(null);setFailed(false);resetPhone();setPhoneStep(false);setVerificationOnly(verify);setOpen(true);};
     const live=!!pendingPaymentId||(!verificationOnly&&!!pilot&&phoneStep);
     const features=[
         {icon:'spark',title:'Live market intelligence',copy:'Follow live ticks, digit distributions and historical market patterns.'},

@@ -129,7 +129,7 @@ const SpotLine = ({ value, entry, loading }) => (
     </div>
 );
 
-const TradesTable = ({ records, currency, detailed = false }) => (
+const TradesTable = ({ records, currency, detailed = false, simulated = false }) => (
     <div className='bulk-reports__table-scroll'>
         <table className={`bulk-reports__table${detailed
             ? ' bulk-reports__table--detailed'
@@ -172,7 +172,7 @@ const TradesTable = ({ records, currency, detailed = false }) => (
                                         label='Waiting for contract reference' />
                                 </td>
                                 <td><MarketCell item={item} /></td>
-                                <td><TradeTypeCell item={item} /></td>
+                                <td><TradeTypeCell item={item} />{(simulated||item.simulated)&&<small>SIMULATED</small>}</td>
                                 <td><Field value={item.entrySpot}
                                     loading={isBulkRowAwaitingData(item)} label='Waiting for entry spot' /></td>
                                 <td><Field value={item.exitSpot}
@@ -182,7 +182,7 @@ const TradesTable = ({ records, currency, detailed = false }) => (
                             </>
                         ) : (
                             <>
-                                <td><IconPair item={item} /></td>
+                                <td><IconPair item={item} />{(simulated||item.simulated)&&<small>SIMULATED</small>}</td>
                                 <td className='bulk-reports__spot-lines'>
                                     <SpotLine entry value={item.entrySpot}
                                         loading={isBulkRowAwaitingData(item)} />
@@ -318,7 +318,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                                 disabled={!records.length}>Download</button>
                             <button type='button' onClick={() => setDetail(true)}>View Detail</button>
                         </div>
-                        <TradesTable records={records} currency={currency} />
+                        <TradesTable records={records} currency={currency} simulated={simulated} />
                     </div>}
 
                     {active === 2 && <div className='bulk-reports__journal'>
@@ -355,7 +355,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                 onClose={() => setDetail(false)}
                 modalWidth={880} modalHeight={430} minWidth={320} minHeight={320} enableResizing>
                 <div className='bulk-reports__detail'>
-                    <TradesTable records={records} currency={currency} detailed />
+                    <TradesTable records={records} currency={currency} simulated={simulated} detailed />
                     <div className='bulk-reports__detail-stats'>
                         <div><b>Account</b><span>{accountId || '—'}</span></div>
                         <div><b>No. of runs</b><span>{confirmed.length}</span></div>

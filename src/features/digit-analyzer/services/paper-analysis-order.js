@@ -33,5 +33,5 @@ export const paperSettlement=(a,id,reply)=>{
  if(!isVerifiedSettlement(c)||String(c.contract_id)!==String(id))return null;
  return {status:Number(c.profit)>=0?'won':'lost',profit:Number(c.profit),entrySpot:c.entry_spot??null,exitSpot:c.exit_spot??null};
 };
-export const paperCapacity=(r,balance)=>Math.max(0,Math.min(r.limit-r.purchased-(r.pending?1:0),(r.execution==='sequential'?1:r.cap)-r.open.size-(r.pending?1:0),Math.floor((Math.max(0,balance)-(r.pending?r.stake:0)+1e-9)/r.stake)));
+export const paperCapacity=(r,balance)=>!Number.isFinite(balance)||!Number.isFinite(r.stake)||r.stake<=0?0:Math.max(0,Math.min(r.limit-r.purchased-(r.pending?1:0),(r.execution==='sequential'?1:r.cap)-r.open.size-(r.pending?1:0),Math.floor((Math.max(0,balance)-(r.pending?r.stake:0)+1e-9)/r.stake)));
 export const paperStopReason=r=>r.purchased>=r.limit?'Maximum purchases reached':r.profit>=r.target?'Take-profit trigger reached':r.profit<=-r.loss?'Stop-loss trigger reached':r.streakLimit>0&&r.streak>=r.streakLimit?'Consecutive-loss limit reached':r.execution==='sequential'&&r.profit-r.stake < -r.loss-1e-8?'Next stake would exceed sequential stop loss':'';

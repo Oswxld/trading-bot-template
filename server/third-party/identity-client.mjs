@@ -1,9 +1,9 @@
 // Server-only adapter for the genuine Deriv identity integration.
-import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import {signSiteRequest} from './site-request-signature.mjs';
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const ACCOUNT=/^[A-Za-z0-9_-]{1,128}$/;
 const TOKEN=/^[A-Za-z0-9._~+/=-]{1,8192}$/;
-const digest=s=>createHash('sha256').update(s,'utf8').digest('hex');
 const error=code=>Object.assign(new Error(code),{code});
 export function pilotConfig(env=process.env){
  const clientId=env.THIRD_PARTY_CLIENT_ID?.trim(), secret=env.THIRD_PARTY_SITE_SIGNING_SECRET?.trim(), appId=env.CLIENT_ID?.trim();
@@ -45,11 +45,10 @@ export function createPilotIdentityClient({env=process.env,fetcher=fetch,clock=D
   const body=JSON.stringify({active_account_id:session.activeAccountId,...(endpoint==='third-party-authenticate-customer'?{session_id:session.id}:endpoint==='third-party-payment-status'?{payment_id:paymentId}:{})});
   const issued=String(Math.floor(clock()/1000)),n=nonce();
   if(!/^\d{10}$/.test(issued)||!UUID.test(n))throw error('INVALID_REQUEST_METADATA');
-  const payload=JSON.stringify(['tp-v2','POST',url.pathname,config.clientId,config.appId,session.id,issued,n,digest(session.accessToken),digest(body)]);
-  const signature=createHmac('sha256',Buffer.from(config.secret,'hex')).update(payload,'utf8').digest('hex');
+  const signature=signSiteRequest(config,session,{path:url.pathname,body,issued,nonce:n,env});
   let response,data;
   try{
-   response=await fetcher(url.href,{method:'POST',headers:{Authorization:'Bearer '+session.accessToken,'Content-Type':'application/json','x-client-id':config.clientId,'x-deriv-app-id':config.appId,'x-oauth-session-id':session.id,'x-client-issued-at':issued,'x-client-nonce':n,'x-client-signature':signature},body,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});
+   response=await fetcher(url.href,{method:'POST',headers:{Authorization:'Bearer '+session.accessToken,'Content-Type':'application/json','x-client-id':config.clientId,'x-deriv-app-id':config.appId,'x-oauth-session-id':session.id,'x-client-issued-at':issued,'x-client-nonce':n,...signature},body,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});
    data=await response.json();
   }catch{throw error('PILOT_UNAVAILABLE');}
   if(!response.ok||data?.success!==true){

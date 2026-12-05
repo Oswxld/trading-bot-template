@@ -1,6 +1,7 @@
 import {buildMpesaCheckoutRequest} from '../../server/third-party/checkout-request.mjs';
 import {createPilotIdentityClient,pilotConfig} from '../../server/third-party/identity-client.mjs';
-import {IDENTITY_ORIGIN,identityEnabled,verifyLoginReceipt} from '../../server/third-party/login-receipt.mjs';
+import {identityEnabled,verifyLoginReceipt} from '../../server/third-party/login-receipt.mjs';
+import {configuredIdentityOrigin} from '../../server/third-party/identity-origin.mjs';
 const headers={'Cache-Control':'no-store','Content-Type':'application/json; charset=utf-8','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'};
 const respond=(body,status=200)=>new Response(JSON.stringify(body),{status,headers});
 const fail=(code,status)=>respond({success:false,code},status);
@@ -18,7 +19,8 @@ export function createIdentityHandler({env=process.env,fetcher=fetch,clock=Date.
   if(!identityEnabled(env))return fail('NOT_FOUND',404);
   if(request.method!=='POST')return fail('METHOD_NOT_ALLOWED',405);
   const url=new URL(request.url);
-  if(url.origin!==IDENTITY_ORIGIN||request.headers.get('origin')!==IDENTITY_ORIGIN||url.search)return fail('FORBIDDEN',403);
+  const origin=configuredIdentityOrigin(env);
+  if(!origin||url.origin!==origin||request.headers.get('origin')!==origin||url.search||url.pathname!=='/api/third-party/identity')return fail('FORBIDDEN',403);
   if(request.headers.get('sec-fetch-site')&&!['same-origin','none'].includes(request.headers.get('sec-fetch-site')))return fail('FORBIDDEN',403);
   let body;
   try{body=await readBody(request);}catch{return fail('BAD_REQUEST',400);}

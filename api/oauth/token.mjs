@@ -10,6 +10,7 @@
  *   OAUTH_REDIRECT_URI - Exact registered URI, e.g. https://client.example.com
  */
 import { issueLoginReceipt } from '../../server/third-party/login-receipt.mjs';
+import { configuredIdentityOrigin } from '../../server/third-party/identity-origin.mjs';
 
 const noStore = { 'Cache-Control': 'no-store', 'Content-Type': 'application/json; charset=utf-8' };
 
@@ -31,14 +32,8 @@ export default {
             return respond({ error: 'not_configured', error_description: 'OAuth deployment settings are missing.' }, 503);
         }
 
-        let expectedOrigin;
-        try {
-            const redirect = new URL(redirectUri);
-            if (redirect.protocol !== 'https:' || redirect.pathname !== '/' || redirect.search || redirect.hash) {
-                return respond({ error: 'not_configured', error_description: 'Invalid configured redirect URI.' }, 503);
-            }
-            expectedOrigin = redirect.origin;
-        } catch {
+        const expectedOrigin = configuredIdentityOrigin(process.env);
+        if (!expectedOrigin) {
             return respond({ error: 'not_configured', error_description: 'Invalid configured redirect URI.' }, 503);
         }
 
@@ -196,7 +191,11 @@ export default {
             // identity integration must not interrupt ordinary Deriv login.
             let identityReceipt;
             try {
-                identityReceipt = issueLoginReceipt(result.access_token, result.expires_in) || undefined;
+                // Legacy OAuth aliases may keep trading login, but cannot issue
+                // a receipt for a different registered website origin.
+                if (requestOrigin === expectedOrigin && new URL(request.url).origin === expectedOrigin) {
+                    identityReceipt = issueLoginReceipt(result.access_token, result.expires_in) || undefined;
+                }
             } catch {
                 diagnostic('identity_receipt_unavailable');
             }

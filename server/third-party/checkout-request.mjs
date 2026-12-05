@@ -1,9 +1,9 @@
 // Server-only request construction. No transport or payment dispatch in this module.
-import {createHash,createHmac,randomUUID} from 'node:crypto';
+import {randomUUID} from 'node:crypto';
+import {signSiteRequest} from './site-request-signature.mjs';
 import {pilotConfig} from './identity-client.mjs';
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const ACCOUNT=/^[A-Za-z0-9_-]{1,128}$/;
-const hash=s=>createHash('sha256').update(s,'utf8').digest('hex');
 export function buildMpesaCheckoutRequest(session,input,{env=process.env,clock=Date.now,nonce=randomUUID}={}){
  const config=pilotConfig(env);
  if(session?.mode!=='verified-deriv'||!UUID.test(session.id??'')||!ACCOUNT.test(session.activeAccountId??'')||
@@ -18,6 +18,6 @@ export function buildMpesaCheckoutRequest(session,input,{env=process.env,clock=D
  const body=JSON.stringify({active_account_id:session.activeAccountId,payment_id:input.paymentId,payment_method:'mpesa',channel_id:input.channelId,expected_amount:input.amount,expected_currency:'KES',phone_number:phone});
  const issued=String(Math.floor(clock()/1000)),n=nonce();
  if(!/^\d{10}$/.test(issued)||!UUID.test(n))throw Error('INVALID_REQUEST_METADATA');
- const signature=createHmac('sha256',Buffer.from(config.secret,'hex')).update(JSON.stringify(['tp-v2','POST',url.pathname,config.clientId,config.appId,session.id,issued,n,hash(session.accessToken),hash(body)]),'utf8').digest('hex');
- return new Request(url,{method:'POST',headers:{Authorization:'Bearer '+session.accessToken,'Content-Type':'application/json','x-client-id':config.clientId,'x-deriv-app-id':config.appId,'x-oauth-session-id':session.id,'x-client-issued-at':issued,'x-client-nonce':n,'x-client-signature':signature},body,redirect:'error',cache:'no-store'});
+ const signature=signSiteRequest(config,session,{path:url.pathname,body,issued,nonce:n,env});
+ return new Request(url,{method:'POST',headers:{Authorization:'Bearer '+session.accessToken,'Content-Type':'application/json','x-client-id':config.clientId,'x-deriv-app-id':config.appId,'x-oauth-session-id':session.id,'x-client-issued-at':issued,'x-client-nonce':n,...signature},body,redirect:'error',cache:'no-store'});
 }

@@ -17,9 +17,9 @@ import BulkReports from '@/pages/bulk-trader/bulk-reports';
 import QuantTradingActions from './quant-trading-actions';
 import { overallIdentity, readOverall, beginOverall, recordOverall, completeOverall, sameConfiguration } from '@/pages/bulk-trader/analysis-overall-ledger';
 import { getAdminAuthUser } from '@/services/admin-supabase-auth';
-import { placeNextDigitMatch, preflightNextDigitAccount, selectNextDigitBatchCandidate } from '../services/next-digit-order';
+import { placeNextDigitMatch, preflightNextDigitAccount, selectNextDigitBatchCandidate, prepareNextDigitBatchQuotes } from '../services/next-digit-order';
 import { nextDigitCandidates, nextDigitLabel } from '../services/next-digit-contract-choice';
-import { MAX_NEXT_DIGIT_TRADES, validateNextDigitSettings, stopReason, slots, funds, waveSize, batchTarget, canStartBatch, nextDigitSummary, singleBatchOutcome, pairedPurchaseCapacity } from '../services/next-digit-session.mjs';
+import { MAX_NEXT_DIGIT_TRADES, validateNextDigitSettings, stopReason, slots, funds, waveSize, batchTarget, canStartBatch, nextDigitSummary, singleBatchOutcome, pairedPurchaseCapacity, waitForBatchDispatchTick } from '../services/next-digit-session.mjs';
 import { overUnderRequest, overUnderWaitMs, safeToPause } from '../services/over-under-rate-limit';
 import { readBrokerBalance, syncBrokerClock } from '../services/over-under-order';
 import { isFreshBrokerTick } from '../services/over-under-model';
@@ -58,12 +58,13 @@ type ReportRow = {
     reconciled?: boolean;
     batchId?:number;
     signalTickId?:string;
+    dispatchTickId?:string;
     entryTickTime?:number|null;
     exitTickTime?:number|null;
 };
 type JournalRow = { id: number; timestamp: number; message: string };
 type Candidate = {contractType:string;digit:number;p?:number};
-type Batch = {id:number; signal:AnalyzerTick;requested:number;attempted:number;confirmed:number;settled:number;closed:boolean;choice:Candidate|null;candidates:Candidate[];exitKnown:number;exitGroups:Map<string,number>};
+type Batch = {id:number; signal:AnalyzerTick; dispatchTick:AnalyzerTick|null;requested:number;attempted:number;confirmed:number;settled:number;closed:boolean;choice:Candidate|null;candidates:Candidate[];exitKnown:number;exitGroups:Map<string,number>};
 type RunState = {
     api:NonNullable<typeof api_base.api>;
     clock:Awaited<ReturnType<typeof syncBrokerClock>>;
@@ -609,14 +610,15 @@ const NextDigitTrader = ({
             publish(run);
         };
         if(run.bulk&&run.batch&&!run.batch.closed){
-            if(run.batchExecution==='same-tick'&&(!live()||latestRef.current?.id!==run.batch.signal.id))closeBatch(run.batch,'Signal tick changed or expired; unsent contracts skipped');
+            if(run.batchExecution==='same-tick'&&run.batch.dispatchTick&&(!live()||latestRef.current?.id!==run.batch.dispatchTick.id))closeBatch(run.batch,'Dispatch tick changed; unsent purchases skipped');
+            else if(run.batchExecution==='same-tick'&&!run.batch.dispatchTick&&!isFreshBrokerTick(run.clock,run.batch.signal,performance.now()))closeBatch(run.batch,'Preparation signal expired before dispatch; no buy sent');
             else if(!run.pending&&run.batch.attempted>=run.batch.requested)closeBatch(run.batch,'Requested order attempts reached');
         }
         if(run.bulk&&run.repetition==='single'&&run.batch?.closed){
             const outcome=singleBatchOutcome(run);
             if(outcome==='waiting')return;
             if(outcome==='complete'){finish(run,'Single batch dispatch complete');return;}
-            setStatus('No contracts confirmed on that signal. Waiting for the next eligible live tick.');
+            setStatus('Previous opportunity ended without a confirmed purchase. Preparing the next eligible batch.');
         }
         if(run.pending)return;
         const delay=overUnderWaitMs('purchase',3);
@@ -638,7 +640,7 @@ const NextDigitTrader = ({
             if(!canStartBatch(run)||signal.id===run.lastTickId)return;
             candidates=makeCandidates();if(!candidates.length)return;
             run.lastTickId=signal.id;
-            batch={id:++run.batchCount,signal,requested:batchTarget(run),attempted:0,confirmed:0,settled:0,closed:false,
+            batch={id:++run.batchCount,signal,dispatchTick:null,requested:batchTarget(run),attempted:0,confirmed:0,settled:0,closed:false,
                 choice:candidates.length===1?candidates[0]:null,candidates,exitKnown:0,exitGroups:new Map()};
             run.batch=batch;
             log(run.id,'Batch '+batch.id+' authorized · '+batch.requested+' requested · '+run.batchExecution+' · '+signal.id);
@@ -649,14 +651,18 @@ const NextDigitTrader = ({
             run.lastTickId=signal.id;
         }else candidates=batch!.choice?[batch!.choice]:batch!.candidates;
         const ownedBatch=batch;
-        const recent=()=>run.bulk&&run.batchExecution==='continuous'?live():
-            live()&&(run.bulk?latestRef.current?.id===ownedBatch?.signal.id:isFreshBrokerTick(run.clock,signal,performance.now()));
+        const sameTick=!!ownedBatch&&run.batchExecution==='same-tick';
+        // Freeze the analysed contract, not the purchase window. Balance and
+        // quote preparation may take place across ticks. Once a fresh dispatch
+        // tick is selected, all unsent buys are cancelled on a tick change.
+        const recent=()=>live()&&(sameTick?(ownedBatch!.dispatchTick?latestRef.current?.id===ownedBatch!.dispatchTick.id:isFreshBrokerTick(run.clock,ownedBatch!.signal,performance.now())):run.bulk||isFreshBrokerTick(run.clock,signal,performance.now()));
         const base=()=>run.running&&!ownedBatch?.closed&&mountedRef.current&&observe()&&symbolRef.current===run.symbol&&recent()&&!stopReason(run);
         run.busy=true;
         // Refresh the authoritative balance once per wave, with no pending buys.
         // The local ledger is conservative between broker reads.
         void(async()=>{
             try{
+                if(sameTick&&mountedRef.current)setStatus('Preparing batch · checking broker balance…');
                 const broker=await readBrokerBalance({api:run.api,accountId:run.id,currency:run.currency,canSend:base});
                 run.brokerBalance=broker;
                 if(!base())return;
@@ -671,14 +677,39 @@ const NextDigitTrader = ({
                     ownedBatch.choice={contractType:selected.contractType,digit:selected.digit};
                     log(run.id,'Batch '+ownedBatch.id+' selected '+nextDigitLabel(selected.contractType)+' '+selected.digit+' before dispatch.');
                 }
-                run.busy=false;
-                const eligible=waveSize(run,ownedBatch);
+                const eligible=waveSize({...run,busy:false},ownedBatch);
                 if(eligible<1){if(!run.open.size&&funds(run)+1e-9<run.stake)finish(run,'Insufficient available broker balance');return;}
                 // Each fresh proposal consumes a request; leave enough room for its buy.
-                const size=ownedBatch?pairedPurchaseCapacity(eligible,(n:number)=>overUnderWaitMs('purchase',n)):eligible;
+                let size=ownedBatch?pairedPurchaseCapacity(eligible,(n:number)=>overUnderWaitMs('purchase',n)):eligible;
                 if(size<1){setStatus('Trading temporarily paused — API cooldown · estimated next window '+Math.ceil(overUnderWaitMs('purchase',2)/1000)+'s');return;}
                 if(ownedBatch&&size<eligible)log(run.id,'Current API capacity permits '+size+' of '+eligible+' eligible proposal/buy pairs; no fixed purchase-pipeline cap.');
-                const jobs:{row:ReportRow;choices:Candidate[]}[]=[];
+                let prepared:Awaited<ReturnType<typeof prepareNextDigitBatchQuotes>>=[];
+                if(sameTick){
+                    if(mountedRef.current)setStatus('Preparing '+size+' individual proposals for '+nextDigitLabel(ownedBatch!.choice!.contractType)+' '+ownedBatch!.choice!.digit+'…');
+                    prepared=await prepareNextDigitBatchQuotes({
+                        api:run.api,symbol:run.symbol,currency:run.currency,stake:run.stake,
+                        candidate:ownedBatch!.choice,count:size,canBuy:base,request:overUnderRequest,
+                    });
+                    if(!base())return;
+                    if(prepared.length<size)log(run.id,'Prepared '+prepared.length+'/'+size+' distinct usable proposals; skipped duplicates or cancelled quotes.');
+                    if(!prepared.length){closeBatch(ownedBatch!,'No distinct usable proposals returned; no buy sent');return;}
+                    if(mountedRef.current)setStatus(prepared.length+' proposals ready · waiting for a fresh dispatch tick…');
+                    const target=await waitForBatchDispatchTick({
+                        readTick:()=>latestRef.current,canWait:base,
+                        isFresh:(tick:AnalyzerTick)=>tick.id.startsWith(run.symbol+':')&&isFreshBrokerTick(run.clock,tick,performance.now()),
+                        quotes:prepared,
+                    });
+                    if(!target||!base()){
+                        closeBatch(ownedBatch!,'Prepared quotes or analysis expired before fresh dispatch tick; no buy sent');return;
+                    }
+                    ownedBatch!.dispatchTick=target;
+                    run.lastTickId=target.id;
+                    size=Math.min(prepared.length,waveSize({...run,busy:false},ownedBatch));
+                    if(!base()||size<1)return;
+                    log(run.id,'Dispatch tick '+target.id+' · '+size+' prepared purchases · frozen analysis '+ownedBatch!.signal.id);
+                    if(mountedRef.current)setStatus('Dispatching '+size+' prepared purchases on one fresh tick…');
+                }
+                const jobs:{row:ReportRow;choices:Candidate[];preparedQuote?:typeof prepared[number]}[]=[];
                 for(let i=0;i<size;i++){
                     const chosen=ownedBatch?.choice?[ownedBatch.choice]:candidates;
                     const row={...makePendingBulkRecord({
@@ -686,8 +717,8 @@ const NextDigitTrader = ({
                         number:run.attempted,symbol:run.symbol,symbolName:marketName,
                         contractType:chosen.length===1?nextDigitLabel(chosen[0].contractType):'Selecting contract',
                         prediction:chosen.length===1?String(chosen[0].digit):null
-                    }),batchId:ownedBatch?.id,signalTickId:ownedBatch?.signal.id??signal.id} as ReportRow;
-                    jobs.push({row,choices:chosen});
+                    }),batchId:ownedBatch?.id,signalTickId:ownedBatch?.signal.id??signal.id,dispatchTickId:ownedBatch?.dispatchTick?.id} as ReportRow;
+                    jobs.push({row,choices:chosen,preparedQuote:prepared[i]});
                 }
                 // Reserve every slot and the full stake before launching workers.
                 run.pending+=jobs.length;run.inFlight+=jobs.length;
@@ -703,7 +734,7 @@ const NextDigitTrader = ({
                         const result=await placeNextDigitMatch({
                             api:run.api,symbol:run.symbol,accountId:run.id,currency:run.currency,
                             digit:job.choices[0].digit,stake:run.stake,contractType:job.choices[0].contractType,
-                            candidates:job.choices.length===2?job.choices:null,request:overUnderRequest,
+                            candidates:job.choices.length===2?job.choices:null,request:overUnderRequest,preparedQuote:job.preparedQuote??null,
                             canBuy,canObserve:observe,
                             onSelected:(selected:Candidate)=>{
                                 if(ownedBatch&&!ownedBatch.choice)ownedBatch.choice={contractType:selected.contractType,digit:selected.digit};
@@ -751,7 +782,15 @@ const NextDigitTrader = ({
                         release();run.inFlight--;publish(run);drain(run);
                     }
                 })();
-            }catch(e){if(run.running&&!safeToPause(e)&&!(e as {staleSignal?:boolean})?.staleSignal)finish(run,messageOf(e));}
+            }catch(e){
+                if(run.running){
+                    if(safeToPause(e)||(e as {staleSignal?:boolean})?.staleSignal){
+                        log(run.id,'Batch preparation skipped: '+messageOf(e));
+                        if(sameTick&&ownedBatch&&!ownedBatch.dispatchTick)closeBatch(ownedBatch,messageOf(e));
+                        if(mountedRef.current)setStatus(messageOf(e));
+                    }else finish(run,messageOf(e));
+                }
+            }
             finally{run.busy=false;publish(run);drain(run);}
         })();
     },[latestTick?.id,prediction,tickStatus,account.id,account.verified,symbol,heartbeat,running,marketRecovering]);
@@ -836,7 +875,7 @@ const NextDigitTrader = ({
                 <p className='quant-static-setting'>Requested batch stake: {Number.isFinite(Number(stake)*Number(batchSize))?(Number(stake)*Number(batchSize)).toFixed(2):'—'} {account.currency}</p>
                 <label>Batch execution<select value={batchExecution} disabled={locked} onChange={e=>setBatchExecution(e.target.value as typeof batchExecution)}><option value='same-tick'>Same-tick targeting</option><option value='continuous'>Continuous batch</option></select></label>
                 <label>Batch repetition<select value={repetition} disabled={locked} onChange={e=>setRepetition(e.target.value as typeof repetition)}><option value='single'>Single batch</option><option value='repeat'>Repeat batches</option></select></label>
-                <p className='quant-static-setting'>The selected barrier is frozen per batch. Same-tick targeting stops unsent orders when the observed tick changes; actual broker settlement may span ticks. Continuous batches can span ticks. Each contract counts toward the session maximum.</p>
+                <p className='quant-static-setting'>The selected barrier is frozen per batch. Same-tick targeting prepares quotes first, then attempts purchases on a fresh dispatch tick. Unsent buys stop when that tick changes; actual broker settlement may span ticks. Continuous batches can span ticks. Each contract counts toward the session maximum.</p>
                 </>}
               </div></details>
               <details className='quant-settings-group' open><summary>Risk management</summary><div className='digit-analyzer__auto-form'>

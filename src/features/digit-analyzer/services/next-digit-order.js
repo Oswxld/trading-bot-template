@@ -51,8 +51,40 @@ const quoteNextDigitCandidate = async ({api,symbol,currency,stake,canBuy,request
     if (!proposal?.id || !Number.isFinite(ask) || ask <= 0 || ask > stake + 1e-9) {
         throw new Error('Deriv returned no valid or appropriately priced ' + nextDigitLabel(candidate.contractType) + ' proposal.');
     }
-    return {...candidate,id:String(proposal.id),ask,payout:Number(proposal.payout),quotedAt:Date.now()};
+    return {...candidate,id:String(proposal.id),ask,payout:Number(proposal.payout),quotedAt:Date.now(),symbol,currency,stake};
 };
+
+/**
+ * Prepare individual broker quotes ahead of the dispatch tick. No purchase
+ * is sent here. Duplicate proposal IDs are not reused within a batch.
+ */
+export async function prepareNextDigitBatchQuotes({api,symbol,currency,stake,candidate,count,canBuy,request=nextDigitRequest}){
+    if(!/^[A-Za-z0-9_]{2,30}$/.test(symbol)||!currency||!Number.isFinite(stake)||stake<=0||
+       !Number.isInteger(count)||count<1||count>2000||typeof canBuy!=='function'||
+       !candidate||!['DIGITMATCH','DIGITDIFF'].includes(candidate.contractType)||
+       !Number.isInteger(candidate.digit)||candidate.digit<0||candidate.digit>9)throw Error('Invalid batch quote preparation.');
+    const results=await Promise.allSettled(Array.from({length:count},()=>quoteNextDigitCandidate({api,symbol,currency,stake,canBuy,request},candidate)));
+    if(!canBuy())throw Object.assign(Error('Batch preparation expired or stopped before any purchase.'),{staleSignal:true});
+    const quotes=[];
+    const seen=new Set();
+    for(const result of results){
+        if(result.status==='rejected'){
+            const error=result.reason;
+            if(error?.staleSignal||error?.overUnderCooldown)continue;
+            throw error;
+        }
+        const q=result.value;
+        if(seen.has(q.id))continue;
+        seen.add(q.id);quotes.push(q);
+    }
+    return quotes;
+}
+
+export function isPreparedNextDigitQuote(q,{symbol,currency,stake,contractType,digit},now=Date.now()){
+    return !!q?.id&&q.symbol===symbol&&q.currency===currency&&q.stake===stake&&
+        q.contractType===contractType&&q.digit===digit&&Number.isFinite(q.ask)&&q.ask>0&&q.ask<=stake+1e-9&&
+        Number.isFinite(q.quotedAt)&&now-q.quotedAt>=0&&now-q.quotedAt<=4000;
+}
 
 /** Quote-only Auto selection for a whole batch. No buy is submitted here.
  * Each order worker must obtain its own fresh, stake-bounded proposal.
@@ -81,7 +113,7 @@ export async function selectNextDigitBatchCandidate({api,symbol,currency,stake,c
  */
 export const placeNextDigitMatch = async ({
     api, symbol, accountId, currency, digit, stake, canBuy, canObserve,
-    contractType = 'DIGITMATCH', candidates = null, request = nextDigitRequest,
+    contractType = 'DIGITMATCH', candidates = null, request = nextDigitRequest, preparedQuote = null,
     beforeBuy = /** @type {(details: {price:number,proposalId:string}) => void} */ (() => {}),
     onSelected = /** @type {(details: {contractType: string, digit: number, p?: number, roi?: number}) => void} */ (() => {}),
     onBought = /** @type {(details: {contractId: string, price: number, symbol: string, digit: number, accountId: string}) => void} */ (() => {}),
@@ -107,9 +139,10 @@ export const placeNextDigitMatch = async ({
     const quote = candidate => quoteNextDigitCandidate({api,symbol,currency,stake,canBuy,request},candidate);
     // Both quotes use the same existing shared rate-budget gate. A missing
     // quote or expired signal cannot trigger a fallback purchase.
-    const selected = automatic
+    if(preparedQuote&&(automatic||!isPreparedNextDigitQuote(preparedQuote,{symbol,currency,stake,contractType,digit})))throw Object.assign(Error('Prepared quote expired or mismatched; no buy sent.'),{staleSignal:true});
+    const selected = preparedQuote || (automatic
         ? chooseNextDigitQuote(await Promise.all(candidates.map(quote)))
-        : await quote({contractType,digit});
+        : await quote({contractType,digit}));
     if (!selected) throw new Error('Both fresh payouts are required for automatic Matches / Differs selection.');
     const { id: proposalId, ask } = selected;
     const freshBuy=()=>canBuy()&&Date.now()-selected.quotedAt<=4000;

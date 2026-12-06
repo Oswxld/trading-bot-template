@@ -37,7 +37,7 @@ export const preflightNextDigitAccount = async ({
 };
 
 /**
- * One proposal per candidate (two in Auto), and at most one buy per signaled tick. A missing buy reply
+ * One proposal per candidate (two in Auto), and at most one buy per worker. A missing buy reply
  * is UNCONFIRMED, never retried. Settlement is only derived from the broker's
  * verified contract status and profit; no simulated/random outcomes.
  *
@@ -56,11 +56,11 @@ export const placeNextDigitMatch = async ({
         !['DIGITMATCH','DIGITDIFF'].includes(contractType) ||
         !Number.isInteger(digit) || digit < 0 || digit > 9 ||
         !Number.isFinite(stake) || stake <= 0 || !accountId || !currency ||
-        typeof canBuy !== 'function' || typeof canObserve !== 'function' ||
-        !canBuy()) {
+        typeof canBuy !== 'function' || typeof canObserve !== 'function') {
         throw new Error('Trading stopped or invalid next-digit order parameters.');
     }
 
+    if(!canBuy())throw Object.assign(Error('Trading stopped before dispatch.'),{staleSignal:true});
     const automatic = candidates !== null;
     if (automatic && (!Array.isArray(candidates) || candidates.length !== 2 ||
         new Set(candidates.map(c => c?.contractType)).size !== 2 ||

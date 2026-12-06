@@ -1,0 +1,46 @@
+// Matches & Differs execution policy. All counts refer to individual contracts.
+export const MAX_NEXT_DIGIT_TRADES = 2000;
+export const MAX_PENDING_BUYS = 5; // bounded pipelines; never bypass the shared API meter
+export const whole = (n, min=1, max=MAX_NEXT_DIGIT_TRADES) => Number.isInteger(n)&&n>=min&&n<=max;
+export function validateNextDigitSettings(s){
+ return Number.isFinite(s.stake)&&s.stake>0&&s.stake<=1000&&whole(s.limit)&&
+ Number.isFinite(s.stopLoss)&&s.stopLoss>=s.stake&&s.stopLoss<=50000&&
+ (s.takeProfit===null||Number.isFinite(s.takeProfit)&&s.takeProfit>0&&s.takeProfit<=50000)&&
+ whole(s.lossLimit,0)&&['sequential','concurrent'].includes(s.execution)&&whole(s.cap)&&
+ typeof s.bulk==='boolean'&&whole(s.batchSize)&&['same-tick','continuous'].includes(s.batchExecution)&&
+ ['single','repeat'].includes(s.repetition);
+}
+export function stopReason(r){
+ if(r.purchased>=r.limit)return 'Maximum confirmed purchases reached';
+ if(r.profit<=-r.stopLoss+1e-8)return 'Stop-loss trigger reached';
+ if(r.takeProfit!==null&&r.profit>=r.takeProfit-1e-8)return 'Take-profit trigger reached';
+ if(r.lossLimit>0&&r.losses>=r.lossLimit)return 'Consecutive-loss limit reached';
+ if(!r.bulk&&r.execution==='sequential'&&r.profit-r.stake < -r.stopLoss-1e-8)return 'Next stake would exceed sequential stop loss';
+ return '';
+}
+export const funds = r => Math.max(0,Math.min(r.balance,r.brokerBalance)-r.pending*r.stake);
+export const slots = r => Math.max(0,Math.min(r.cap-r.open.size-r.pending,r.limit-r.purchased-r.pending,Math.floor((funds(r)+1e-9)/r.stake)));
+export function waveSize(r,batch){
+ if(!r.running||stopReason(r)||r.pending||r.busy)return 0;
+ if(!r.bulk)return Math.min(1,slots(r));
+ if(!batch||batch.closed)return 0;
+ // Auto must choose one contract before the rest of that batch can use it.
+ return Math.max(0,Math.min(slots(r),MAX_PENDING_BUYS,batch.requested-batch.attempted,batch.choice?MAX_PENDING_BUYS:1));
+}
+export const batchTarget = r => Math.min(r.batchSize,r.limit-r.purchased-r.pending);
+export function canStartBatch(r){
+ if(!r.running||r.pending||r.busy||stopReason(r)||slots(r)<1)return false;
+ if(r.repetition==='single'&&r.batchCount>0)return false;
+ if(r.execution==='sequential'&&r.open.size>0)return false;
+ return !r.batch||r.batch.closed;
+}
+export function nextDigitSummary(r){
+ const batch=r.batch;
+ return {count:r.count,profit:r.profit,purchased:r.purchased,open:r.open.size,pending:r.pending,
+ cap:r.cap,execution:r.execution,limit:r.limit,balance:funds(r),slots:slots(r),
+ exposure:r.pending*r.stake+[...r.open.values()].reduce((n,x)=>n+x.price,0),
+ bulk:r.bulk,batchCount:r.batchCount,batchSize:r.batchSize,batchExecution:r.batchExecution,repetition:r.repetition,
+ batchRequested:batch?.requested??0,batchAttempted:batch?.attempted??0,batchConfirmed:batch?.confirmed??0,
+ batchSettled:batch?.settled??0,batchClosed:batch?.closed??false,
+ batchExitKnown:batch?.exitKnown??0,batchLargestGroup:batch?Math.max(0,...batch.exitGroups.values()):0};
+}

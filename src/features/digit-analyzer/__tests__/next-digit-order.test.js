@@ -1,5 +1,5 @@
 import { requestBulkApi } from '@/pages/bulk-trader/bulk-api-request';
-import { placeNextDigitMatch, preflightNextDigitAccount } from '../services/next-digit-order';
+import { placeNextDigitMatch, preflightNextDigitAccount, prepareNextDigitBatchQuotes } from '../services/next-digit-order';
 
 jest.mock('@/pages/bulk-trader/bulk-api-request', () => ({
     requestBulkApi: jest.fn(),
@@ -185,5 +185,35 @@ describe('Matches & Differs bulk order workers',()=>{
   const send=jest.fn().mockResolvedValue({proposal:{id:'q',ask_price:5.01,payout:5.4}});
   await expect(placeNextDigitMatch({...input,request:send})).rejects.toThrow(/appropriately priced/);
   expect(send).toHaveBeenCalledTimes(1);
+ });
+});
+
+describe('prepared same-tick batch quotes',()=>{
+ const input={api,symbol:'R_100',accountId:'CR123',currency:'USD',digit:5,stake:5,contractType:'DIGITDIFF',canBuy:always,canObserve:always};
+ it('prepares ten separate quotes and buys each once without another proposal',async()=>{
+  let n=0;const calls=[];
+  const send=async(_api,payload,guard)=>{
+   expect(guard()).toBe(true);calls.push(payload);
+   if(payload.proposal)return {proposal:{id:'q'+(++n),ask_price:5,payout:5.4}};
+   if(payload.buy)return {buy:{contract_id:Number(payload.buy.slice(1)),buy_price:5}};
+   return {proposal_open_contract:{contract_id:payload.contract_id,status:'won',profit:0.4,exit_tick_time:101}};
+  };
+  const quotes=await prepareNextDigitBatchQuotes({...input,candidate:{contractType:'DIGITDIFF',digit:5},count:10,request:send});
+  expect(quotes).toHaveLength(10);expect(calls.every(p=>p.proposal)).toBe(true);
+  const results=await Promise.all(quotes.map(preparedQuote=>placeNextDigitMatch({...input,preparedQuote,request:send})));
+  expect(new Set(results.map(r=>r.contractId)).size).toBe(10);
+  expect(calls.filter(p=>p.proposal)).toHaveLength(10);
+  expect(calls.filter(p=>p.buy)).toHaveLength(10);
+ });
+ it('never uses a repeated proposal ID for multiple workers',async()=>{
+  const quotes=await prepareNextDigitBatchQuotes({...input,candidate:{contractType:'DIGITDIFF',digit:5},count:10,request:async()=>({proposal:{id:'same',ask_price:5,payout:5.4}})});
+  expect(quotes).toHaveLength(1);
+ });
+ it('rejects expired and mismatched prepared quotes before sending',async()=>{
+  const quote={id:'q',ask:5,payout:5.4,quotedAt:Date.now(),symbol:input.symbol,currency:input.currency,stake:5,contractType:'DIGITDIFF',digit:5};
+  const send=jest.fn();
+  await expect(placeNextDigitMatch({...input,preparedQuote:{...quote,quotedAt:Date.now()-5000},request:send})).rejects.toMatchObject({staleSignal:true});
+  await expect(placeNextDigitMatch({...input,preparedQuote:{...quote,digit:6},request:send})).rejects.toMatchObject({staleSignal:true});
+  expect(send).not.toHaveBeenCalled();
  });
 });

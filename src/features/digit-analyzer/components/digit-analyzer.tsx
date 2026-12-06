@@ -21,6 +21,7 @@ import DigitDistribution from './digit-distribution';
 import DigitPatternScores from './digit-pattern-scores';
 import NextDigitPredictionPanel from './next-digit-prediction';
 import NextDigitTrader from './next-digit-trader';
+import {isSameTickMarket} from '../services/next-digit-session.mjs';
 import OverUnderTrader from './over-under-trader';
 import OutcomeStatistics from './outcome-statistics';
 import RecentTicks from './recent-ticks';
@@ -65,6 +66,9 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
     const tickStatus=marketRecovering&&rawTickStatus==='streaming'?'subscribing':rawTickStatus;
     const latestTick=marketRecovering?null:rawLatestTick;
     const [analysisMode, setAnalysisMode] = useState<'matches' | 'over-under'>('matches');
+    const [sameTickRestricted,setSameTickRestricted]=useState(false);
+    const restrictMarkets=analysisMode==='matches'&&!paperOnly&&!readOnly&&sameTickRestricted;
+    const selectableMarkets=restrictMarkets?markets.filter(market=>isSameTickMarket(market.symbol)):markets;
     const [selectedDigit, setSelectedDigit] = useState(5);
     const [threshold, setThreshold] = useState(5);
 
@@ -189,9 +193,9 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
                 </div>
 
                 <AnalyzerControls
-                    markets={markets}
+                    markets={selectableMarkets}
                     selectedSymbol={selectedSymbol}
-                    onMarketChange={selectMarket}
+                    onMarketChange={symbol=>{if(!restrictMarkets||isSameTickMarket(symbol))selectMarket(symbol);}}
                     isMarketLoading={phase === 'loading'}
                     hasMarketError={phase === 'error'}
                     sampleSize={sampleSize}
@@ -244,6 +248,7 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
                     tickStatus={tickStatus}
                     marketRecovering={marketRecovering}
                     onRunMarketCheck={checkMarketOnRun}
+                    onSameTickMarketRestriction={setSameTickRestricted}
                 />
                 ))}
 

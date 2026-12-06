@@ -1,6 +1,5 @@
 // Matches & Differs execution policy. All counts refer to individual contracts.
 export const MAX_NEXT_DIGIT_TRADES = 2000;
-export const MAX_PENDING_BUYS = 5; // bounded pipelines; never bypass the shared API meter
 export const whole = (n, min=1, max=MAX_NEXT_DIGIT_TRADES) => Number.isInteger(n)&&n>=min&&n<=max;
 export function validateNextDigitSettings(s){
  return Number.isFinite(s.stake)&&s.stake>0&&s.stake<=1000&&whole(s.limit)&&
@@ -25,7 +24,8 @@ export function waveSize(r,batch){
  if(!r.bulk)return Math.min(1,slots(r));
  if(!batch||batch.closed)return 0;
  // Auto must choose one contract before the rest of that batch can use it.
- return Math.max(0,Math.min(slots(r),MAX_PENDING_BUYS,batch.requested-batch.attempted,batch.choice?MAX_PENDING_BUYS:1));
+ // Launch every affordable, authorized slot together; the shared API meter still controls actual dispatch.
+ return Math.max(0,Math.min(slots(r),batch.requested-batch.attempted,batch.choice?Infinity:1));
 }
 export const batchTarget = r => Math.min(r.batchSize,r.limit-r.purchased-r.pending);
 export function canStartBatch(r){

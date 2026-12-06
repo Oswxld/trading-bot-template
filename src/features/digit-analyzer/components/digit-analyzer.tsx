@@ -67,7 +67,7 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
     const latestTick=marketRecovering?null:rawLatestTick;
     const [analysisMode, setAnalysisMode] = useState<'matches' | 'over-under'>('matches');
     const [sameTickRestricted,setSameTickRestricted]=useState(false);
-    const restrictMarkets=analysisMode==='matches'&&!paperOnly&&!readOnly&&sameTickRestricted;
+    const restrictMarkets=!paperOnly&&!readOnly&&sameTickRestricted;
     const selectableMarkets=restrictMarkets?markets.filter(market=>isSameTickMarket(market.symbol)):markets;
     const [selectedDigit, setSelectedDigit] = useState(5);
     const [threshold, setThreshold] = useState(5);
@@ -252,7 +252,7 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
                 />
                 ))}
 
-                </> : paperOnly && !readOnly ? <PaperAnalysisTrader key='paper-over-under' family='over-under' symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} marketRecovering={marketRecovering} onRunMarketCheck={checkMarketOnRun} prediction={nextPrediction} /> : <OverUnderTrader symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} marketRecovering={marketRecovering} onRunMarketCheck={checkMarketOnRun} readOnly={readOnly} />}
+                </> : paperOnly && !readOnly ? <PaperAnalysisTrader key='paper-over-under' family='over-under' symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} marketRecovering={marketRecovering} onRunMarketCheck={checkMarketOnRun} prediction={nextPrediction} /> : <OverUnderTrader symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} marketRecovering={marketRecovering} onRunMarketCheck={checkMarketOnRun} readOnly={readOnly} onSameTickMarketRestriction={setSameTickRestricted} />}
                 </div>
                 <p className='digit-analyzer__disclaimer'>
                     Historical digit frequencies describe past ticks and do not guarantee future outcomes.

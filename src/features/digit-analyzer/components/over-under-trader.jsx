@@ -45,7 +45,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
  const effectiveMode=bulk&&trigger==='manual'&&mode!=='observe'?'manual':mode;
  useEffect(()=>{onSameTickMarketRestriction?.(restricted);return ()=>onSameTickMarketRestriction?.(false);},[restricted,onSameTickMarketRestriction]);
  const [filterChoice,setFilterChoice]=useState(null),[customRoi,setCustomRoi]=useState('0');
- const roiFilter=filterChoice?.accountId===account.id?filterChoice.value:defaultRoiFilter(account.mode,mode),minRoi=Number(customRoi)/100;
+ const roiFilter=filterChoice?.accountId===account.id?filterChoice.value:defaultRoiFilter(account.mode,effectiveMode),minRoi=Number(customRoi)/100;
  const filterLabel=ROI_FILTERS.find(([v])=>v===roiFilter)?.[1]||roiFilter;
  const [quotes,setQuotes]=useState({}),[quoteStatus,setQuoteStatus]=useState('Connect a genuine account for broker payout quotes.'),[refresh,setRefresh]=useState(0);
  const [expandRequest,setExpandRequest]=useState(0);
@@ -180,7 +180,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
   if(!validRoiFilter(roiFilter,minRoi)||(roiFilter==='custom'&&customRoi.trim()===''))return setStatus('Enter a valid custom ROI between -100% and 1000%.');
   const a=accountNow(),api=api_base.api;if(!api||!same(a,account)||!socket(a,api))return setStatus('Account changed or another trader is running.');
   try{if(sessionStorage.getItem(block(a.id))||read(key(a.id)).some(unresolved)){setBlocked('Check previous broker order before restarting.');return;}sessionStorage.setItem('over-under:check','1');sessionStorage.removeItem('over-under:check');}catch{return setStatus('Browser storage is required for safe execution.');}
-  if(!window.confirm('AUTHORIZE DERIV OVER & UNDER AUTO TRADING\n'+a.mode.toUpperCase()+' account '+a.id+' · '+marketName+'\nMode '+effectiveMode+(effectiveMode==='manual'?' '+manualKey:'')+'\nROI filter: '+filterLabel+(roiFilter==='custom'?' '+signed(minRoi):'')+(roiFilter==='off'?' — negative estimated returns may be traded.':'')+'\nExecution: '+execution+' · maximum simultaneous trades '+concurrentCap+' (subject to balance and broker limits) · consecutive-loss limit '+(streak||'disabled')+(execution==='concurrent'||bulk?'\nStop loss and take profit stop new buys only. Open contracts may settle afterwards and losses may exceed the stop loss.':'')++(bulk?'\nBulk '+requested+' contracts · '+batchExecution+' · '+repeat+' · '+trigger+' trigger · requested batch stake '+(amount*requested).toFixed(2)+' '+a.currency+'\nActual dispatch depends on funds, broker capacity and fresh ticks. Same-tick settlement is not guaranteed.':'')+'\nStake '+amount+' '+a.currency+' · maximum '+count+' trades\nMaximum gross stake '+(amount*count).toFixed(2)+' · loss stop '+maxLoss+' · profit target '+tp+'\nUncalibrated estimates may be wrong. Actual purchases can lose the entire stake. Continue?'))return setStatus('Cancelled. No purchases sent.');
+  if(!window.confirm('AUTHORIZE DERIV OVER & UNDER '+(bulk&&trigger==='manual'?'MANUAL BULK PURCHASE':'AUTO TRADING')+'\n'+a.mode.toUpperCase()+' account '+a.id+' · '+marketName+'\nMode '+effectiveMode+(effectiveMode==='manual'?' '+manualKey:'')+'\nROI filter: '+filterLabel+(roiFilter==='custom'?' '+signed(minRoi):'')+(roiFilter==='off'?' — negative estimated returns may be traded.':'')+'\nExecution: '+execution+' · maximum simultaneous trades '+concurrentCap+' (subject to balance and broker limits) · consecutive-loss limit '+(streak||'disabled')+(execution==='concurrent'||bulk?'\nStop loss and take profit stop new buys only. Open contracts may settle afterwards and losses may exceed the stop loss.':'')+(bulk?'\nBulk '+requested+' contracts · '+batchExecution+' · '+repeat+' · '+trigger+' trigger · requested batch stake '+(amount*requested).toFixed(2)+' '+a.currency+'\nActual dispatch depends on funds, broker capacity and fresh ticks. Same-tick settlement is not guaranteed.':'')+'\nStake '+amount+' '+a.currency+' · maximum '+count+' trades\nMaximum gross stake '+(amount*count).toFixed(2)+' · loss stop '+maxLoss+' · profit target '+tp+'\nUncalibrated estimates may be wrong. Actual purchases can lose the entire stake. Continue?'))return setStatus('Cancelled. No purchases sent.');
   const arm={account:a,symbol,cancelled:false};armRef.current=arm;setArming(true);setStatus('Verifying Deriv account and contract availability…');
   try{
    const token=OAuthTokenExchangeService.getAccessToken();if(!token)throw Error('Sign in again with Deriv.');
@@ -234,6 +234,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
    r.batch=b;log(r.account.id,'Batch '+b.id+' selected '+describe(candidate)+' · '+b.requested+' requested');
   }
   const batch=b,c=b.contract,sameTick=r.batchExecution==='same-tick';
+  let launched=false;
   r.lastTick=signal.id;r.busy=true;r.waitSince=0;r.lastWaitLog=0;publish(r);
   const prepare=()=>allowed()&&!batch.closed&&live()&&(!sameTick||isFreshBrokerTick(r.clock,signal,performance.now()));
   const eligibleQuote=q=>q?.key===c.key&&q.symbol===r.symbol&&q.currency===r.account.currency&&q.stake===r.stake&&rank(modelRef.current,{[c.key]:q},{...options,mode:'manual',manualKey:c.key}).some(x=>x.key===c.key&&x.eligible);
@@ -262,7 +263,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
     const actual=Math.min(quotes.length,availablePurchaseSlots(r),batch.requested-batch.confirmed);
     quotes=quotes.slice(0,actual);
     if(!actual)return;
-    r.lastTick=dispatchTick.id;batch.dispatched=true;
+    r.lastTick=dispatchTick.id;batch.dispatched=true;launched=true;
     r.pending+=actual;r.reserved+=actual*r.stake;r.inFlight+=actual;
     batch.pending+=actual;batch.workers+=actual;batch.attempted+=actual;
     publish(r);
@@ -304,10 +305,10 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
    }catch(e){
     log(r.account.id,'Batch '+batch.id+' preparation: '+err(e));
     if(r.running){if(safeToPause(e))cooling(r,overUnderWaitMs('purchase',2));else if(!e?.staleSignal)finish(r,'Stopped: '+err(e));else setStatus(err(e));}
-    if(sameTick&&!batch.dispatched)close(batch);
+    if(sameTick&&!launched)close(batch);
    }finally{
     // Old settlement workers must not clear the lock of a later dispatch.
-    if(!batch.dispatched||batch.pending===0&&r.batch===batch&&r.pending===0)r.busy=false;
+    if(!launched)r.busy=false;
     drain(r);
    }
   })();
@@ -407,13 +408,13 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
   if(previousExecution.symbol!==symbol)return setStatus('Select the previous market '+previousExecution.symbol+' before rerunning.');
   const c=previousExecution.settings;
   const previous={...c,bulk:c.bulk??false,batchSize:c.batchSize??'60',batchExecution:c.batchExecution??'same-tick',repetition:c.repetition??'single',trigger:c.trigger??'automatic'};
-  if(!sameConfiguration(previous,{mode,manualKey,stake,limit,loss,target,minimum,execution,lossLimit,maxConcurrent,roiFilter,customRoi,bulk,batchSize,batchExecution,repetition,trigger})){setMode(c.mode);setManualKey(c.manualKey);setStake(c.stake);setLimit(c.limit);setLoss(c.loss);setTarget(c.target);setMinimum(c.minimum);setExecution(c.execution);setLossLimit(c.lossLimit);setMaxConcurrent(c.maxConcurrent);setFilterChoice({accountId:account.id,value:c.roiFilter});setCustomRoi(c.customRoi);setBulk(previous.bulk);setBatchSize(previous.batchSize);setBatchExecution(previous.batchExecution);setRepetition(previous.repetition);setTrigger(previous.trigger);setStatus('Previous configuration restored. Press Rerun again to authorize it.');return;}
+  if(!sameConfiguration(previous,{mode,manualKey,stake,limit,loss,target,minimum,execution,lossLimit,maxConcurrent,roiFilter,customRoi,bulk,batchSize,batchExecution,repetition:trigger==='manual'?'single':repetition,trigger})){setMode(c.mode);setManualKey(c.manualKey);setStake(c.stake);setLimit(c.limit);setLoss(c.loss);setTarget(c.target);setMinimum(c.minimum);setExecution(c.execution);setLossLimit(c.lossLimit);setMaxConcurrent(c.maxConcurrent);setFilterChoice({accountId:account.id,value:c.roiFilter});setCustomRoi(c.customRoi);setBulk(previous.bulk);setBatchSize(previous.batchSize);setBatchExecution(previous.batchExecution);setRepetition(previous.repetition);setTrigger(previous.trigger);setStatus('Previous configuration restored. Press Rerun again to authorize it.');return;}
   void start();
  }
  const monitorMatches=monitorOwner.current?.id===account.id&&monitorOwner.current?.currency===account.currency&&monitorOwner.current?.symbol===symbol;
  return <section className='digit-analyzer__next-trader over-under quant-trader' aria-label='Over and Under analysis'>
 <div className='quant-intelligence'>
-<p className='digit-analyzer__auto-disclaimer'>{roiFilter==='off'?'ROI filter disabled: contracts with negative estimated returns can be selected. Higher trading frequency does not imply profitability.':'ROI filter: '+filterLabel+'.'} {MODE_REASONS[mode]}.</p>
+<p className='digit-analyzer__auto-disclaimer'>{roiFilter==='off'?'ROI filter disabled: contracts with negative estimated returns can be selected. Higher trading frequency does not imply profitability.':'ROI filter: '+filterLabel+'.'} {MODE_REASONS[effectiveMode]}.</p>
  <div className='over-under__cards'><div><span>{best?'Highest-ranked eligible contract':mode==='observe'?'Observation only':'No eligible contract — waiting'}</span><strong>{display?display.side+' '+display.barrier:'—'}</strong><small>{best?'Eligible under selected settings':'Current model ranking, not a trade instruction'}</small></div><div><span>Estimated probability</span><strong>{percent(display?.p)}</strong><small>Heuristic uncertainty ± {percent(display?.uncertainty)}</small></div><div><span>Estimated ROI</span><strong data-financial-tone={Number.isFinite(display?.roi)?display.roi>=0?'positive':'negative':'neutral'}>{signed(display?.roi)}</strong><small>Break-even {percent(display?.breakEven)} · conservative ROI {signed(display?.conservative)}</small></div></div>
  <p className='digit-analyzer__auto-disclaimer' aria-live='off'>Contracts evaluated: {ranked.length}/18 · Fresh payouts: {quoteCount}/18 · Eligible: {eligibleCount} · {best?MODE_REASONS[mode]:display?.reasons.join('; ')||'Waiting for market data'}</p>
  <p className='digit-analyzer__auto-disclaimer'>{model?model.sampleSize+' verified market ticks · '+model.transitionCount+' matching transitions.':'Waiting for at least 100 valid market ticks.'} {quoteStatus} Actual broker ask and payout are used, without double-counting markup.</p>

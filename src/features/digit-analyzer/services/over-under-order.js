@@ -38,7 +38,8 @@ export async function quote({api,symbol,currency,stake,contract,canSend,kind='pu
  if(!/^[A-Za-z0-9_]{2,30}$/.test(symbol)||!validStake(stake)||!currency||!CONTRACTS.some(c=>c.key===contract.key&&c.type===contract.type&&c.barrier===contract.barrier)||!canSend())throw skip('Quote cancelled');
  const p=(await overUnderRequest(api,{proposal:1,amount:stake,basis:'stake',contract_type:contract.type,currency,duration:1,duration_unit:'t',underlying_symbol:symbol,barrier:String(contract.barrier)},canSend,15000,kind))?.proposal;
  const ask=Number(p?.ask_price),payout=Number(p?.payout);
- if(!canSend()||!p?.id||!Number.isFinite(ask)||ask<=0||ask>stake||!Number.isFinite(payout)||payout<=ask)throw Error('No valid stake-bounded payout quote');
+ if(!canSend())throw skip('Quote cancelled after response');
+ if(!p?.id||!Number.isFinite(ask)||ask<=0||ask>stake||!Number.isFinite(payout)||payout<=ask)throw Error('No valid stake-bounded payout quote');
  return {key:contract.key,symbol,currency,stake,ask,payout,id:String(p.id),at:Date.now()};
 }
 export async function prepareOverUnderBatch({api,symbol,currency,stake,contract,count,canSend,requestQuote=quote}){

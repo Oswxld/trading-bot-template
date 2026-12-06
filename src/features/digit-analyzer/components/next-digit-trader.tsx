@@ -257,7 +257,7 @@ const NextDigitTrader = ({
         if (!id) return;
         if (runRef.current?.id === id && (sessionRows.current.has(entry.localId) || entry.localId.startsWith('next-digit:'))) {
             recordOverall(runRef.current.overallTracker, entry);
-            sessionRows.current.set(entry.localId, { ...sessionRows.current.get(entry.localId), ...entry });
+            if(readAccount().id===id&&symbolRef.current===runRef.current.symbol)sessionRows.current.set(entry.localId, { ...sessionRows.current.get(entry.localId), ...entry });
         }
         const rows = pruneReport(upsertBulkRecord(readReportRows(id), entry, Number.MAX_SAFE_INTEGER),2200) as ReportRow[];
         try { sessionStorage.setItem(reportsKey(id), JSON.stringify(rows)); } catch { if(strict)throw Error('Could not persist order evidence. No further purchases allowed.'); }
@@ -610,7 +610,7 @@ const NextDigitTrader = ({
         };
         if(run.bulk&&run.batch&&!run.batch.closed){
             if(run.batchExecution==='same-tick'&&(!live()||latestRef.current?.id!==run.batch.signal.id))closeBatch(run.batch,'Signal tick changed or expired; unsent contracts skipped');
-            else if(run.batch.attempted>=run.batch.requested)closeBatch(run.batch,'Requested order attempts reached');
+            else if(!run.pending&&run.batch.attempted>=run.batch.requested)closeBatch(run.batch,'Requested order attempts reached');
         }
         if(run.bulk&&run.repetition==='single'&&run.batch?.closed){
             finish(run,'Single batch dispatch complete');return;
@@ -618,7 +618,7 @@ const NextDigitTrader = ({
         if(run.pending)return;
         const delay=overUnderWaitMs('purchase',3);
         if(delay>0){setStatus('Trading temporarily paused — API cooldown · estimated next window '+Math.ceil(delay/1000)+'s');return;}
-        if(!live()||!latestTick)return;
+        if(!live()||!latestTick||latestTick.id!==latestRef.current?.id)return;
         if(slots(run)<1){
             if(!run.open.size&&funds(run)+1e-9<run.stake){finish(run,'Insufficient available session funds');}
             return;
@@ -648,7 +648,7 @@ const NextDigitTrader = ({
         const ownedBatch=batch;
         const recent=()=>run.bulk&&run.batchExecution==='continuous'?live():
             live()&&(run.bulk?latestRef.current?.id===ownedBatch?.signal.id:isFreshBrokerTick(run.clock,signal,performance.now()));
-        const base=()=>run.running&&mountedRef.current&&observe()&&symbolRef.current===run.symbol&&recent()&&!stopReason(run);
+        const base=()=>run.running&&!ownedBatch?.closed&&mountedRef.current&&observe()&&symbolRef.current===run.symbol&&recent()&&!stopReason(run);
         run.busy=true;
         // Refresh the authoritative balance once per wave, with no pending buys.
         // The local ledger is conservative between broker reads.
@@ -749,9 +749,8 @@ const NextDigitTrader = ({
                 ? { ...row, status: 'unconfirmed', reconciled: true, reason: row.reason || 'Statement manually reconciled by user; no settlement inferred.' }
                 : row
         );
-        try { sessionStorage.setItem(reportsKey(account.id), JSON.stringify(rows)); } catch { /* block key is still cleared */ }
+        try { sessionStorage.setItem(reportsKey(account.id), JSON.stringify(rows)); sessionStorage.removeItem(blockedKey(account.id)); } catch { setStatus('Could not persist statement reconciliation. The order block remains active.');return; }
         setRecords(rows);
-        sessionStorage.removeItem(blockedKey(account.id));
         setBlocked('');
         setStatus('Statement reconciliation acknowledged. Trading remains OFF until you press Start.');
         log(account.id, 'User acknowledged Deriv account statement reconciliation. Unconfirmed order block cleared.');
@@ -791,7 +790,7 @@ const NextDigitTrader = ({
                     <p>Predictions use genuine public Deriv ticks. Orders use either your authenticated broker account or the Admin Test Kit's isolated paper account.</p>
                 </div>
                 <span className={running ? 'digit-analyzer__auto-badge digit-analyzer__auto-badge--on' : 'digit-analyzer__auto-badge'}>
-                    {running ? (account.simulated ? 'SIMULATED AUTO TRADING' : 'LIVE AUTO TRADING') : 'AUTO TRADING OFF'}
+                    {running ? (account.simulated ? 'SIMULATED AUTO TRADING' : 'LIVE AUTO TRADING') : draining?'SETTLING SUBMITTED CONTRACTS':'AUTO TRADING OFF'}
                 </span>
             </div>
             <p className='digit-analyzer__auto-account'>

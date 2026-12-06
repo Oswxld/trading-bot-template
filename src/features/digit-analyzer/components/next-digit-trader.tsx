@@ -19,7 +19,7 @@ import { overallIdentity, readOverall, beginOverall, recordOverall, completeOver
 import { getAdminAuthUser } from '@/services/admin-supabase-auth';
 import { placeNextDigitMatch, preflightNextDigitAccount, selectNextDigitBatchCandidate, prepareNextDigitBatchQuotes } from '../services/next-digit-order';
 import { nextDigitCandidates, nextDigitLabel } from '../services/next-digit-contract-choice';
-import { MAX_NEXT_DIGIT_TRADES, validateNextDigitSettings, stopReason, slots, funds, waveSize, batchTarget, canStartBatch, nextDigitSummary, singleBatchOutcome, pairedPurchaseCapacity, waitForBatchDispatchTick } from '../services/next-digit-session.mjs';
+import { MAX_NEXT_DIGIT_TRADES, validateNextDigitSettings, stopReason, slots, funds, waveSize, batchTarget, canStartBatch, nextDigitSummary, singleBatchOutcome, pairedPurchaseCapacity, waitForBatchDispatchTick, allowsNextDigitMarket, SAME_TICK_MARKET_NOTICE } from '../services/next-digit-session.mjs';
 import { overUnderRequest, overUnderWaitMs, safeToPause } from '../services/over-under-rate-limit';
 import { readBrokerBalance, syncBrokerClock } from '../services/over-under-order';
 import { isFreshBrokerTick } from '../services/over-under-model';
@@ -200,7 +200,7 @@ const readAccount = (): Account => {
 };
 
 const NextDigitTrader = ({
-    symbol, marketName, prediction, latestTick, tickStatus, marketRecovering=false, onRunMarketCheck,
+    symbol, marketName, prediction, latestTick, tickStatus, marketRecovering=false, onRunMarketCheck, onSameTickMarketRestriction,
 }: {
     symbol: string;
     marketName: string;
@@ -209,6 +209,7 @@ const NextDigitTrader = ({
     tickStatus: string;
     marketRecovering?: boolean;
     onRunMarketCheck?: ()=>void;
+    onSameTickMarketRestriction?:(restricted:boolean)=>void;
 }) => {
     const [account, setAccount] = useState<Account>(readAccount);
     const [contractMode, setContractMode] = useState<ContractMode>('matches');
@@ -222,6 +223,12 @@ const NextDigitTrader = ({
     const [bulk,setBulk]=useState(false);
     const [batchSize,setBatchSize]=useState('60');
     const [batchExecution,setBatchExecution]=useState<'same-tick'|'continuous'>('same-tick');
+    const sameTickRestricted=bulk&&batchExecution==='same-tick';
+    const marketAllowed=allowsNextDigitMarket(symbol,bulk,batchExecution);
+    useEffect(()=>{
+        onSameTickMarketRestriction?.(sameTickRestricted);
+        return ()=>onSameTickMarketRestriction?.(false);
+    },[sameTickRestricted,onSameTickMarketRestriction]);
     const [repetition,setRepetition]=useState<'single'|'repeat'>('single');
     const [manualDigit,setManualDigit]=useState('');
     const [heartbeat,setHeartbeat]=useState(0);
@@ -454,6 +461,7 @@ const NextDigitTrader = ({
             runError('No market selected. Market data is reconnecting automatically; choose a market and press Run when available.');
             return;
         }
+        if(!marketAllowed){runError(SAME_TICK_MARKET_NOTICE);return;}
         // Run can arm while the read-only history and tick stream are loading.
         // Purchases remain disabled until a NEW verified live tick and prediction arrive.
         // A simulated account may need to recreate its local-only mock socket
@@ -601,6 +609,7 @@ const NextDigitTrader = ({
         if(why){finish(run,why);return;}
         const observe=()=>safeSocket(run.id,run.currency,run.api,run.simulated);
         if(!observe()||symbolRef.current!==run.symbol||!mountedRef.current){finish(run,'Account, market or connection changed.');return;}
+        if(!allowsNextDigitMarket(run.symbol,run.bulk,run.batchExecution)){finish(run,SAME_TICK_MARKET_NOTICE);return;}
         const live=()=>feedRef.current.tickStatus==='streaming'&&!feedRef.current.marketRecovering&&
             latestRef.current?.id.startsWith(run.symbol+':')===true&&isFreshBrokerTick(run.clock,latestRef.current,performance.now());
         const closeBatch=(batch:Batch,reason:string)=>{
@@ -656,7 +665,7 @@ const NextDigitTrader = ({
         // quote preparation may take place across ticks. Once a fresh dispatch
         // tick is selected, all unsent buys are cancelled on a tick change.
         const recent=()=>live()&&(sameTick?(ownedBatch!.dispatchTick?latestRef.current?.id===ownedBatch!.dispatchTick.id:isFreshBrokerTick(run.clock,ownedBatch!.signal,performance.now())):run.bulk||isFreshBrokerTick(run.clock,signal,performance.now()));
-        const base=()=>run.running&&!ownedBatch?.closed&&mountedRef.current&&observe()&&symbolRef.current===run.symbol&&recent()&&!stopReason(run);
+        const base=()=>run.running&&!ownedBatch?.closed&&mountedRef.current&&observe()&&symbolRef.current===run.symbol&&allowsNextDigitMarket(run.symbol,run.bulk,run.batchExecution)&&recent()&&!stopReason(run);
         run.busy=true;
         // Refresh the authoritative balance once per wave, with no pending buys.
         // The local ledger is conservative between broker reads.
@@ -873,7 +882,8 @@ const NextDigitTrader = ({
                 {bulk&&<>
                 <label>Contracts per batch<input type='number' min='1' max={MAX_NEXT_DIGIT_TRADES} step='1' value={batchSize} disabled={locked} onChange={e=>setBatchSize(e.target.value)}/></label>
                 <p className='quant-static-setting'>Requested batch stake: {Number.isFinite(Number(stake)*Number(batchSize))?(Number(stake)*Number(batchSize)).toFixed(2):'—'} {account.currency}</p>
-                <label>Batch execution<select value={batchExecution} disabled={locked} onChange={e=>setBatchExecution(e.target.value as typeof batchExecution)}><option value='same-tick'>Same-tick targeting</option><option value='continuous'>Continuous batch</option></select></label>
+                <label>Batch execution<select value={batchExecution} disabled={locked} onChange={e=>setBatchExecution(e.target.value as typeof batchExecution)}><option value='same-tick'>Same-tick targeting (2s markets)</option><option value='continuous'>Continuous batch</option></select></label>
+                {sameTickRestricted&&<p className='quant-static-setting' role={!marketAllowed?'alert':undefined}>{marketAllowed?'Same-tick bulk: standard two-second Volatility markets only.':SAME_TICK_MARKET_NOTICE}</p>}
                 <label>Batch repetition<select value={repetition} disabled={locked} onChange={e=>setRepetition(e.target.value as typeof repetition)}><option value='single'>Single batch</option><option value='repeat'>Repeat batches</option></select></label>
                 <p className='quant-static-setting'>The selected barrier is frozen per batch. Same-tick targeting prepares quotes first, then attempts purchases on a fresh dispatch tick. Unsent buys stop when that tick changes; actual broker settlement may span ticks. Continuous batches can span ticks. Each contract counts toward the session maximum.</p>
                 </>}
@@ -941,7 +951,7 @@ const NextDigitTrader = ({
             </div>}
 </div>
 <QuantTradingActions>
-                <button type='button' onClick={() => void start()} disabled={locked} aria-label='Run Auto Trader'>
+                <button type='button' onClick={() => void start()} disabled={locked||!marketAllowed} aria-label='Run Auto Trader'>
                     {arming ? 'Verifying Deriv…' : 'Run Auto Trader'}
                 </button>
                 <button type='button' className='digit-analyzer__auto-stop' onClick={stop} disabled={!running&&!arming}>Stop</button></QuantTradingActions>

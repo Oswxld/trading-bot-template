@@ -53,6 +53,19 @@ export function canStartBatch(r){
  if(r.execution==='sequential'&&r.open.size>0)return false;
  return !r.batch||r.batch.closed;
 }
+// Preparation can span observed ticks, but buys are armed for ONE fresh
+// dispatch tick only. Do not extend quote lifetime or silently switch modes.
+export async function waitForBatchDispatchTick({readTick,canWait,isFresh,quotes,now=Date.now,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
+ if(!Array.isArray(quotes)||!quotes.length||quotes.some(q=>!Number.isFinite(q?.quotedAt)))return null;
+ const initialTick=readTick()?.id;
+ const deadline=Math.min(now()+3500,...quotes.map(q=>q.quotedAt+3500));
+ while(canWait()&&now()<=deadline){
+  const tick=readTick();
+  if(tick?.id&&tick.id!==initialTick&&isFresh(tick))return tick;
+  await wait(20);
+ }
+ return null;
+}
 export function nextDigitSummary(r){
  const batch=r.batch;
  return {count:r.count,profit:r.profit,purchased:r.purchased,open:r.open.size,pending:r.pending,

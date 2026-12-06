@@ -1,5 +1,11 @@
 // Matches & Differs execution policy. All counts refer to individual contracts.
 export const MAX_NEXT_DIGIT_TRADES = 2000;
+ // Match the standard volatility symbols already supported by the live market catalog.
+const STANDARD_VOLATILITY_SYMBOLS = new Set(['R_10','R_25','R_50','R_75','R_100']);
+export const isSameTickMarket = symbol => STANDARD_VOLATILITY_SYMBOLS.has(symbol);
+export const allowsNextDigitMarket = (symbol,bulk,batchExecution) => !!symbol&&(!bulk||batchExecution!=='same-tick'||isSameTickMarket(symbol));
+export const SAME_TICK_MARKET_NOTICE = 'Same-tick bulk trading requires a standard two-second Volatility index. Select Volatility 10, 25, 50, 75 or 100 (without 1s), or use Continuous batch.';
+
 export const whole = (n, min=1, max=MAX_NEXT_DIGIT_TRADES) => Number.isInteger(n)&&n>=min&&n<=max;
 export function validateNextDigitSettings(s){
  return Number.isFinite(s.stake)&&s.stake>0&&s.stake<=1000&&whole(s.limit)&&

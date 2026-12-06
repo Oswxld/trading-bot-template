@@ -46,7 +46,8 @@ export const preflightNextDigitAccount = async ({
  */
 export const placeNextDigitMatch = async ({
     api, symbol, accountId, currency, digit, stake, canBuy, canObserve,
-    contractType = 'DIGITMATCH', candidates = null,
+    contractType = 'DIGITMATCH', candidates = null, request = nextDigitRequest,
+    beforeBuy = /** @type {(details: {price:number,proposalId:string}) => void} */ (() => {}),
     onSelected = /** @type {(details: {contractType: string, digit: number, p?: number, roi?: number}) => void} */ (() => {}),
     onBought = /** @type {(details: {contractId: string, price: number, symbol: string, digit: number, accountId: string}) => void} */ (() => {}),
     onProposal = /** @type {(details: {price: number, proposalId: string}) => void} */ (() => {}),
@@ -74,16 +75,16 @@ export const placeNextDigitMatch = async ({
             stale.staleSignal = true;
             throw stale;
         }
-        const response = await nextDigitRequest(api, {
+        const response = await request(api, {
             proposal: 1, amount: stake, basis: 'stake',
             contract_type: candidate.contractType, currency, duration: 1,
             duration_unit: 't', underlying_symbol: symbol, barrier: String(candidate.digit),
         }, canBuy);
         const proposal = response?.proposal, ask = Number(proposal?.ask_price);
-        if (!proposal?.id || !Number.isFinite(ask) || ask <= 0 || ask > stake * 1.05) {
+        if (!proposal?.id || !Number.isFinite(ask) || ask <= 0 || ask > stake + 1e-9) {
             throw new Error('Deriv returned no valid or appropriately priced ' + nextDigitLabel(candidate.contractType) + ' proposal.');
         }
-        return {...candidate,id:String(proposal.id),ask,payout:Number(proposal.payout)};
+        return {...candidate,id:String(proposal.id),ask,payout:Number(proposal.payout),quotedAt:Date.now()};
     };
     // Both quotes use the same existing shared rate-budget gate. A missing
     // quote or expired signal cannot trigger a fallback purchase.
@@ -92,9 +93,10 @@ export const placeNextDigitMatch = async ({
         : await quote({contractType,digit});
     if (!selected) throw new Error('Both fresh payouts are required for automatic Matches / Differs selection.');
     const { id: proposalId, ask } = selected;
+    const freshBuy=()=>canBuy()&&Date.now()-selected.quotedAt<=4000;
     digit = selected.digit;
     contractType = selected.contractType;
-    if (!canBuy()) {
+    if (!freshBuy()) {
         const stale = new Error('Signal or account changed before purchase. No buy sent; waiting for a fresh tick.');
         stale.staleSignal = true;
         throw stale;
@@ -103,11 +105,15 @@ export const placeNextDigitMatch = async ({
     try { onSelected(selected); } catch { /* UI callback does not change execution. */ }
     try { onProposal({ price: ask, proposalId }); } catch { /* UI callbacks never change broker execution. */ }
 
+    // Persist the possible purchase before the money-moving call. Unlike display callbacks, failure must prevent dispatch.
+    beforeBuy({price:ask,proposalId});
     let bought;
     try {
-        bought = await nextDigitRequest(api, { buy: proposalId, price: ask }, canBuy);
+        bought = await request(api, { buy: proposalId, price: ask }, freshBuy);
     } catch (error) {
+        if (error?.staleSignal || error?.overUnderCooldown) throw error;
         const classification = classifyBulkFailure(error, 'buy');
+        if (classification.status === 'skipped') throw Object.assign(Error('Purchase canceled before dispatch.'),{staleSignal:true});
         if (classification.status === 'unconfirmed') {
             const uncertain = new Error(
                 'Purchase confirmation was lost. Check Deriv account statement; automatic trading is blocked. ' + errorMessage(error)
@@ -118,7 +124,7 @@ export const placeNextDigitMatch = async ({
         throw error;
     }
 
-    if (!bought?.buy?.contract_id) {
+    if (!/^\d+$/.test(String(bought?.buy?.contract_id ?? '')) || !Number.isSafeInteger(Number(bought?.buy?.contract_id))) {
         const uncertain = new Error(
             'Purchase response had no contract ID. Check Deriv statement; automatic trading is blocked.'
         );
@@ -127,9 +133,10 @@ export const placeNextDigitMatch = async ({
     }
     const contractId = String(bought.buy.contract_id);
     const price = Number(bought.buy.buy_price ?? ask);
+    if (!Number.isFinite(price) || price<=0 || price>stake+1e-9) throw Object.assign(Error('Unknown purchase price for '+contractId+'. Check Deriv statement.'),{unconfirmed:true});
     try { onBought({ contractId, price, symbol, digit, accountId }); } catch { /* Broker confirmation still authoritative. */ }
 
-    // Do not issue another order until Deriv confirms settlement.
+    // The session scheduler owns purchase slots. This worker observes only its confirmed contract.
     for (let poll = 0; poll < 15; poll += 1) {
         if (!canObserve()) {
             const uncertain = new Error('Account changed or WebSocket disconnected before settlement. Reconcile contract ' + contractId + ' manually.');
@@ -138,8 +145,8 @@ export const placeNextDigitMatch = async ({
         }
         await sleep(poll === 0 ? 1200 : 2000);
         try {
-            const reply = await nextDigitRequest(
-                api, { proposal_open_contract: 1, contract_id: Number(contractId) }, canObserve, 12000
+            const reply = await request(
+                api, { proposal_open_contract: 1, contract_id: Number(contractId) }, canObserve, 12000, 'settlement'
             );
             const contract = reply?.proposal_open_contract;
             if (isVerifiedSettlement(contract) && String(contract.contract_id) === contractId) {
@@ -151,10 +158,13 @@ export const placeNextDigitMatch = async ({
                     symbol, digit, accountId, contractType,
                     entrySpot: contract.entry_spot ?? null,
                     exitSpot: contract.exit_spot ?? null,
+                    entryTickTime: contract.entry_tick_time ?? null,
+                    exitTickTime: contract.exit_tick_time ?? null,
                 };
             }
         } catch (error) {
             if (!canObserve()) break;
+            if (error?.overUnderCooldown) poll--;
             // A transient status-request error does not justify a second buy.
         }
     }

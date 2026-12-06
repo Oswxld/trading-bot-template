@@ -1,3 +1,4 @@
+import {prepareDistinctQuotes} from './bulk-execution.mjs';
 import { requestBulkApi } from '@/pages/bulk-trader/bulk-api-request';
 import { isVerifiedSettlement } from '@/pages/bulk-trader/bulk-contract-monitor';
 import { classifyBulkFailure } from '@/pages/bulk-trader/bulk-request-safety';
@@ -63,21 +64,7 @@ export async function prepareNextDigitBatchQuotes({api,symbol,currency,stake,can
        !Number.isInteger(count)||count<1||count>2000||typeof canBuy!=='function'||
        !candidate||!['DIGITMATCH','DIGITDIFF'].includes(candidate.contractType)||
        !Number.isInteger(candidate.digit)||candidate.digit<0||candidate.digit>9)throw Error('Invalid batch quote preparation.');
-    const results=await Promise.allSettled(Array.from({length:count},()=>quoteNextDigitCandidate({api,symbol,currency,stake,canBuy,request},candidate)));
-    if(!canBuy())throw Object.assign(Error('Batch preparation expired or stopped before any purchase.'),{staleSignal:true});
-    const quotes=[];
-    const seen=new Set();
-    for(const result of results){
-        if(result.status==='rejected'){
-            const error=result.reason;
-            if(error?.staleSignal||error?.overUnderCooldown)continue;
-            throw error;
-        }
-        const q=result.value;
-        if(seen.has(q.id))continue;
-        seen.add(q.id);quotes.push(q);
-    }
-    return quotes;
+    return prepareDistinctQuotes({count,requestQuote:()=>quoteNextDigitCandidate({api,symbol,currency,stake,canBuy,request},candidate),canPrepare:canBuy,isSafeSkip:e=>e?.staleSignal||e?.overUnderCooldown});
 }
 
 export function isPreparedNextDigitQuote(q,{symbol,currency,stake,contractType,digit},now=Date.now()){

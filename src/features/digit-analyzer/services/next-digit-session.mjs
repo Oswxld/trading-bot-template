@@ -23,9 +23,10 @@ export function waveSize(r,batch){
  if(!r.running||stopReason(r)||r.pending||r.busy)return 0;
  if(!r.bulk)return Math.min(1,slots(r));
  if(!batch||batch.closed)return 0;
- // Auto must choose one contract before the rest of that batch can use it.
+ // Auto must select a shared contract using quotes only before any worker launches.
+ if(!batch.choice)return 0;
  // Launch every affordable, authorized slot together; the shared API meter still controls actual dispatch.
- return Math.max(0,Math.min(slots(r),batch.requested-batch.attempted,batch.choice?Infinity:1));
+ return Math.max(0,Math.min(slots(r),batch.requested-batch.attempted));
 }
 export const batchTarget = r => Math.min(r.batchSize,r.limit-r.purchased-r.pending);
 export function canStartBatch(r){

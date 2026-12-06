@@ -19,7 +19,7 @@ import { overallIdentity, readOverall, beginOverall, recordOverall, completeOver
 import { getAdminAuthUser } from '@/services/admin-supabase-auth';
 import { placeNextDigitMatch, preflightNextDigitAccount, selectNextDigitBatchCandidate } from '../services/next-digit-order';
 import { nextDigitCandidates, nextDigitLabel } from '../services/next-digit-contract-choice';
-import { MAX_NEXT_DIGIT_TRADES, validateNextDigitSettings, stopReason, slots, funds, waveSize, batchTarget, canStartBatch, nextDigitSummary } from '../services/next-digit-session.mjs';
+import { MAX_NEXT_DIGIT_TRADES, validateNextDigitSettings, stopReason, slots, funds, waveSize, batchTarget, canStartBatch, nextDigitSummary, singleBatchOutcome, pairedPurchaseCapacity } from '../services/next-digit-session.mjs';
 import { overUnderRequest, overUnderWaitMs, safeToPause } from '../services/over-under-rate-limit';
 import { readBrokerBalance, syncBrokerClock } from '../services/over-under-order';
 import { isFreshBrokerTick } from '../services/over-under-model';
@@ -613,7 +613,10 @@ const NextDigitTrader = ({
             else if(!run.pending&&run.batch.attempted>=run.batch.requested)closeBatch(run.batch,'Requested order attempts reached');
         }
         if(run.bulk&&run.repetition==='single'&&run.batch?.closed){
-            finish(run,'Single batch dispatch complete');return;
+            const outcome=singleBatchOutcome(run);
+            if(outcome==='waiting')return;
+            if(outcome==='complete'){finish(run,'Single batch dispatch complete');return;}
+            setStatus('No contracts confirmed on that signal. Waiting for the next eligible live tick.');
         }
         if(run.pending)return;
         const delay=overUnderWaitMs('purchase',3);
@@ -669,8 +672,12 @@ const NextDigitTrader = ({
                     log(run.id,'Batch '+ownedBatch.id+' selected '+nextDigitLabel(selected.contractType)+' '+selected.digit+' before dispatch.');
                 }
                 run.busy=false;
-                const size=waveSize(run,ownedBatch);
-                if(size<1){if(!run.open.size&&funds(run)+1e-9<run.stake)finish(run,'Insufficient available broker balance');return;}
+                const eligible=waveSize(run,ownedBatch);
+                if(eligible<1){if(!run.open.size&&funds(run)+1e-9<run.stake)finish(run,'Insufficient available broker balance');return;}
+                // Each fresh proposal consumes a request; leave enough room for its buy.
+                const size=ownedBatch?pairedPurchaseCapacity(eligible,(n:number)=>overUnderWaitMs('purchase',n)):eligible;
+                if(size<1){setStatus('Trading temporarily paused — API cooldown · estimated next window '+Math.ceil(overUnderWaitMs('purchase',2)/1000)+'s');return;}
+                if(ownedBatch&&size<eligible)log(run.id,'Current API capacity permits '+size+' of '+eligible+' eligible proposal/buy pairs; no fixed purchase-pipeline cap.');
                 const jobs:{row:ReportRow;choices:Candidate[]}[]=[];
                 for(let i=0;i<size;i++){
                     const chosen=ownedBatch?.choice?[ownedBatch.choice]:candidates;

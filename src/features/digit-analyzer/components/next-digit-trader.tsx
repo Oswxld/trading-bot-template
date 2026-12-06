@@ -17,7 +17,7 @@ import BulkReports from '@/pages/bulk-trader/bulk-reports';
 import QuantTradingActions from './quant-trading-actions';
 import { overallIdentity, readOverall, beginOverall, recordOverall, completeOverall, sameConfiguration } from '@/pages/bulk-trader/analysis-overall-ledger';
 import { getAdminAuthUser } from '@/services/admin-supabase-auth';
-import { placeNextDigitMatch, preflightNextDigitAccount } from '../services/next-digit-order';
+import { placeNextDigitMatch, preflightNextDigitAccount, selectNextDigitBatchCandidate } from '../services/next-digit-order';
 import { nextDigitCandidates, nextDigitLabel } from '../services/next-digit-contract-choice';
 import { MAX_NEXT_DIGIT_TRADES, validateNextDigitSettings, stopReason, slots, funds, waveSize, batchTarget, canStartBatch, nextDigitSummary } from '../services/next-digit-session.mjs';
 import { overUnderRequest, overUnderWaitMs, safeToPause } from '../services/over-under-rate-limit';
@@ -657,6 +657,17 @@ const NextDigitTrader = ({
                 const broker=await readBrokerBalance({api:run.api,accountId:run.id,currency:run.currency,canSend:base});
                 run.brokerBalance=broker;
                 if(!base())return;
+                // Auto selects the shared contract without purchasing a first
+                // order. Then reserve and launch all eligible batch workers.
+                if(ownedBatch&&!ownedBatch.choice){
+                    const selected=await selectNextDigitBatchCandidate({
+                        api:run.api,symbol:run.symbol,currency:run.currency,stake:run.stake,
+                        candidates:ownedBatch.candidates,canBuy:base,request:overUnderRequest,
+                    });
+                    if(!base())return;
+                    ownedBatch.choice={contractType:selected.contractType,digit:selected.digit};
+                    log(run.id,'Batch '+ownedBatch.id+' selected '+nextDigitLabel(selected.contractType)+' '+selected.digit+' before dispatch.');
+                }
                 run.busy=false;
                 const size=waveSize(run,ownedBatch);
                 if(size<1){if(!run.open.size&&funds(run)+1e-9<run.stake)finish(run,'Insufficient available broker balance');return;}
@@ -809,7 +820,7 @@ const NextDigitTrader = ({
                 <label>Stake per contract <input aria-label='Auto-trade stake' type='number' min='0.01' max='1000' step='0.01' value={stake} disabled={locked} onChange={e=>setStake(e.target.value)}/></label>
                 <label>Maximum trades <input aria-label='Maximum auto trades' type='number' min='1' max={MAX_NEXT_DIGIT_TRADES} step='1' value={maxTrades} disabled={locked} onChange={e=>setMaxTrades(e.target.value)}/></label>
                 <label>Execution mode<select value={execution} disabled={locked} onChange={e=>setExecution(e.target.value as typeof execution)}><option value='sequential'>Sequential{bulk?' · finish each batch first':''}</option><option value='concurrent'>Concurrent (balance-based)</option></select></label>
-                {(execution==='concurrent'||bulk)&&<label>Maximum open + pending contracts<input type='number' min='1' max={MAX_NEXT_DIGIT_TRADES} step='1' value={maxConcurrent} disabled={locked} onChange={e=>setMaxConcurrent(e.target.value)}/><small>Actual capacity also depends on available funds and API limits.</small></label>}
+                {(execution==='concurrent'||bulk)&&<label>Maximum open + pending contracts<input type='number' min='1' max={MAX_NEXT_DIGIT_TRADES} step='1' value={maxConcurrent} disabled={locked} onChange={e=>setMaxConcurrent(e.target.value)}/><small>Bulk mode attempts all eligible contracts together, subject to available funds and API capacity.</small></label>}
               </div></details>
               <details className='quant-settings-group' open><summary>Bulk trading</summary><div className='digit-analyzer__auto-form'>
                 <label>Bulk trading<select value={bulk?'enabled':'disabled'} disabled={locked} onChange={e=>setBulk(e.target.value==='enabled')}><option value='disabled'>Disabled</option><option value='enabled'>Enabled</option></select></label>

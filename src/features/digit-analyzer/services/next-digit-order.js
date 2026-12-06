@@ -36,6 +36,41 @@ export const preflightNextDigitAccount = async ({
     return Number(balance.balance);
 };
 
+const quoteNextDigitCandidate = async ({api,symbol,currency,stake,canBuy,request},candidate) => {
+    if (!canBuy()) {
+        const stale = new Error('Signal or account changed before proposal. No buy sent.');
+        stale.staleSignal = true;
+        throw stale;
+    }
+    const response = await request(api, {
+        proposal: 1, amount: stake, basis: 'stake',
+        contract_type: candidate.contractType, currency, duration: 1,
+        duration_unit: 't', underlying_symbol: symbol, barrier: String(candidate.digit),
+    }, canBuy);
+    const proposal = response?.proposal, ask = Number(proposal?.ask_price);
+    if (!proposal?.id || !Number.isFinite(ask) || ask <= 0 || ask > stake + 1e-9) {
+        throw new Error('Deriv returned no valid or appropriately priced ' + nextDigitLabel(candidate.contractType) + ' proposal.');
+    }
+    return {...candidate,id:String(proposal.id),ask,payout:Number(proposal.payout),quotedAt:Date.now()};
+};
+
+/** Quote-only Auto selection for a whole batch. No buy is submitted here.
+ * Each order worker must obtain its own fresh, stake-bounded proposal.
+ */
+export async function selectNextDigitBatchCandidate({api,symbol,currency,stake,candidates,canBuy,request=nextDigitRequest}){
+    if (!/^[A-Za-z0-9_]{2,30}$/.test(symbol) || !currency || !Number.isFinite(stake) || stake<=0 ||
+        typeof canBuy!=='function' || !Array.isArray(candidates) || candidates.length!==2 ||
+        new Set(candidates.map(c=>c?.contractType)).size!==2 ||
+        candidates.some(c=>!c || !['DIGITMATCH','DIGITDIFF'].includes(c.contractType) ||
+            !Number.isInteger(c.digit) || c.digit<0 || c.digit>9 || !Number.isFinite(c.p) || c.p<0 || c.p>1)) {
+        throw Error('Invalid automatic batch selection parameters.');
+    }
+    const selected=chooseNextDigitQuote(await Promise.all(candidates.map(candidate=>quoteNextDigitCandidate({api,symbol,currency,stake,canBuy,request},candidate))));
+    if(!canBuy())throw Object.assign(Error('Batch signal changed before dispatch.'),{staleSignal:true});
+    if(!selected)throw Error('Both fresh payouts are required for automatic batch selection.');
+    return {contractType:selected.contractType,digit:selected.digit,p:selected.p,roi:selected.roi};
+}
+
 /**
  * One proposal per candidate (two in Auto), and at most one buy per worker. A missing buy reply
  * is UNCONFIRMED, never retried. Settlement is only derived from the broker's
@@ -69,23 +104,7 @@ export const placeNextDigitMatch = async ({
             !Number.isFinite(c.p) || c.p < 0 || c.p > 1))) {
         throw new Error('Invalid automatic next-digit candidates.');
     }
-    const quote = async candidate => {
-        if (!canBuy()) {
-            const stale = new Error('Signal or account changed before proposal. No buy sent.');
-            stale.staleSignal = true;
-            throw stale;
-        }
-        const response = await request(api, {
-            proposal: 1, amount: stake, basis: 'stake',
-            contract_type: candidate.contractType, currency, duration: 1,
-            duration_unit: 't', underlying_symbol: symbol, barrier: String(candidate.digit),
-        }, canBuy);
-        const proposal = response?.proposal, ask = Number(proposal?.ask_price);
-        if (!proposal?.id || !Number.isFinite(ask) || ask <= 0 || ask > stake + 1e-9) {
-            throw new Error('Deriv returned no valid or appropriately priced ' + nextDigitLabel(candidate.contractType) + ' proposal.');
-        }
-        return {...candidate,id:String(proposal.id),ask,payout:Number(proposal.payout),quotedAt:Date.now()};
-    };
+    const quote = candidate => quoteNextDigitCandidate({api,symbol,currency,stake,canBuy,request},candidate);
     // Both quotes use the same existing shared rate-budget gate. A missing
     // quote or expired signal cannot trigger a fallback purchase.
     const selected = automatic

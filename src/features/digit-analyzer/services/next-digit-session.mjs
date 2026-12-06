@@ -29,9 +29,27 @@ export function waveSize(r,batch){
  return Math.max(0,Math.min(slots(r),batch.requested-batch.attempted));
 }
 export const batchTarget = r => Math.min(r.batchSize,r.limit-r.purchased-r.pending);
+// Only a closed, fully reconciled batch with confirmed purchases completes
+// single-batch mode. Empty opportunities may be skipped; ambiguous buys
+// stop the run through its existing reconciliation block.
+export function singleBatchOutcome(r){
+ if(!r.batch?.closed||r.pending||r.inFlight||r.busy)return 'waiting';
+ return r.batch.confirmed>0?'complete':'empty';
+}
+// A quote-based order needs both proposal and buy capacity. Do not spend
+// the entire current API window on quotes that leave no room for purchases.
+// This is calculated from the shared live budget, not a fixed worker cap.
+export function pairedPurchaseCapacity(desired,waitMs){
+ let lo=0,hi=Math.max(0,Math.min(desired,36)); // 72 purchase requests / 2; settlement headroom unchanged
+ while(lo<hi){
+  const mid=Math.ceil((lo+hi)/2);
+  if(waitMs(mid*2)===0)lo=mid;else hi=mid-1;
+ }
+ return lo;
+}
 export function canStartBatch(r){
  if(!r.running||r.pending||r.busy||stopReason(r)||slots(r)<1)return false;
- if(r.repetition==='single'&&r.batchCount>0)return false;
+ if(r.repetition==='single'&&r.batchCount>0&&singleBatchOutcome(r)!=='empty')return false;
  if(r.execution==='sequential'&&r.open.size>0)return false;
  return !r.batch||r.batch.closed;
 }

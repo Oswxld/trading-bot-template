@@ -54,9 +54,11 @@ describe('real-account bulk safety', () => {
         expect(assess({receivedAccount:'CR987'}).allowed).toBe(false);
         expect(assess({accountId:'CR987'}).allowed).toBe(false);
     });
-    it('keeps an operational 50-trade cap without imposing monetary exposure caps', () => {
+    it('keeps an operational 2,000-trade cap without imposing monetary exposure caps', () => {
         expect(assess({stake:11}).allowed).toBe(true);
-        expect(assess({quantity:51}).allowed).toBe(false);
+        expect(assess({quantity:51}).allowed).toBe(true);
+        expect(assess({quantity:2000}).allowed).toBe(true);
+        expect(assess({quantity:2001}).allowed).toBe(false);
         expect(assess({stake:0.5,quantity:50,balance:500}).allowed).toBe(true);
         expect(assess({stake:10,quantity:20,balance:5000}).allowed).toBe(true);
         expect(assess({stake:1,quantity:6,balance:50}).allowed).toBe(true);

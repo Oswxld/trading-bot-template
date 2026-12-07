@@ -4,8 +4,8 @@ import { api_base } from '@/external/bot-skeleton';
 import { DerivWSAccountsService } from '@/services/derivws-accounts.service';
 import { OAuthTokenExchangeService } from '@/services/oauth-token-exchange.service';
 import { isAdminTestActive, isAdminTestTransportReady, isAdminTestSessionReady } from '@/services/admin-test-kit';
-import { checkRealExposure, identifyBulkAccount, REAL_LIMITS } from './bulk-account-safety';
-import { tradingBudgetSnapshot } from '@/services/trading-request-budget';
+import { checkRealExposure, identifyBulkAccount } from './bulk-account-safety';
+import { tradingCapacityWaitMs, isTradingRateLimitError } from '@/services/trading-request-budget';
 import { useStore } from '@/hooks/useStore';
 import {
     createEarlySettlementBuffer,
@@ -19,7 +19,8 @@ import {
 } from './bulk-request-safety';
 import { requestBulkApi } from './bulk-api-request';
 import { makePendingBulkRecord, recoverInterruptedBulkRecords, upsertBulkRecord } from './bulk-trade-records';
-import { runBoundedBulkOperations } from './bulk-execution';
+import { MAX_BULK_TRADES, PURCHASE_REQUEST_BUDGET, QUOTE_TTL_MS, isSameTickMarket, validBulkSettings,
+    eligibleWave, pairedCapacity, cooldownDelay, safeRateRejection, freshTick, waitForFreshDispatchTick } from './bulk-session-policy';
 import BulkReports from './bulk-reports';
 import { getRecentTickOutcome } from './recent-tick-outcomes';
 import './bulk-trader.scss';
@@ -49,12 +50,8 @@ const TRADE_TYPES = [
     { value: 'RISE_FALL', label: 'Rise/Fall', actions: [['PUT', 'Fall'], ['CALL', 'Rise']] },
 ];
 const NEEDS_DIGIT = new Set(['DIGITDIFF', 'DIGITMATCH', 'DIGITOVER', 'DIGITUNDER']);
-const MAX_TRADES = 50;
-// Cap concurrent, unconfirmed purchase operations; fewer trades use fewer slots.
-const MAX_IN_FLIGHT_PURCHASES = 5;
-// Start up to 5 operations, staggered by 500 ms; actual trading requests
-// also pass the shared 240/min and 12,000/hour soft request-budget gate.
-const MIN_PACING_MS = 500;
+const MAX_TRADES = MAX_BULK_TRADES;
+const REPORT_LIMIT = 5000;
 let nextRequestId = Math.floor(Math.random() * 10000000) + 50000000;
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -69,7 +66,7 @@ const fromStorage = (accountId, type, recoverInterrupted = false) => {
     if (!accountId) return [];
     try {
         const result = JSON.parse(sessionStorage.getItem(`bulk-trader:${type}:${accountId}`) || '[]');
-        const rows = Array.isArray(result) ? result.slice(0, 300) : [];
+        const rows = Array.isArray(result) ? result.slice(0, type === 'records' ? REPORT_LIMIT : 300) : [];
         return recoverInterrupted && type === 'records'
             ? recoverInterruptedBulkRecords(rows)
             : rows;
@@ -101,6 +98,16 @@ const BulkTrader = observer(() => {
     const [duration, setDuration] = useState('1');
     const [stake, setStake] = useState('0.50');
     const [quantity, setQuantity] = useState('1');
+    const [batchSize, setBatchSize] = useState('1');
+    const [maxOpen, setMaxOpen] = useState('10');
+    const [execution, setExecution] = useState('concurrent');
+    const [batchExecution, setBatchExecution] = useState('continuous');
+    const [repetition, setRepetition] = useState('single');
+    const [stopLoss, setStopLoss] = useState('10');
+    const [takeProfit, setTakeProfit] = useState('');
+    const [cooldownSeconds, setCooldownSeconds] = useState(0);
+    const [batchNumber, setBatchNumber] = useState(0);
+    const [runProfit, setRunProfit] = useState(0);
     const [ticks, setTicks] = useState([]);
     const [currentPrice, setCurrentPrice] = useState('—');
     const [marketError, setMarketError] = useState('');
@@ -149,12 +156,17 @@ const BulkTrader = observer(() => {
     const activeAccountRef = useRef(activeAccountId);
     activeAccountRef.current = activeAccountId;
     const runRef = useRef(false);
+    const latestTickRef = useRef(null);
+    const marketRef = useRef(market);
+    marketRef.current = market;
+    const sessionPrefixRef = useRef('');
+    const activeCooldownUntil = useRef(0);
     const preflightRef = useRef(false);
     const stopRef = useRef(false);
     const mountedRef = useRef(true);
     const settlementTimersRef = useRef(new Set());
     const earlySettlementsRef = useRef(null);
-    if (!earlySettlementsRef.current) earlySettlementsRef.current = createEarlySettlementBuffer();
+    if (!earlySettlementsRef.current) earlySettlementsRef.current = createEarlySettlementBuffer({ maxEntries: MAX_TRADES });
 
     // If OAuth completed but the stored list was lost/stale, re-fetch it.
     // This is especially important for real accounts: never guess real-money
@@ -195,6 +207,10 @@ const BulkTrader = observer(() => {
             setMessage('Account changed. No new bulk orders will be submitted; earlier requests may still confirm on the previous account.');
             setInFlight(0);
         }
+        sessionPrefixRef.current = '';
+        setRunProfit(0);
+        setBatchNumber(0);
+        setCooldownSeconds(0);
         recordsRef.current = fromStorage(activeAccountId, 'records', true);
         setRecords(recordsRef.current);
         setJournal(fromStorage(activeAccountId, 'journal'));
@@ -203,7 +219,7 @@ const BulkTrader = observer(() => {
 
     useEffect(() => {
         if (reportAccount !== activeAccountId || !activeAccountId) return;
-        try { sessionStorage.setItem(`bulk-trader:records:${reportAccount}`, JSON.stringify(records.slice(0, 300))); }
+        try { sessionStorage.setItem(`bulk-trader:records:${reportAccount}`, JSON.stringify(records.slice(0, REPORT_LIMIT))); }
         catch { /* storage disabled or full */ }
     }, [records, reportAccount, activeAccountId]);
 
@@ -237,6 +253,10 @@ const BulkTrader = observer(() => {
             item.contractId === contractId ? update : item
         );
         setRecords(recordsRef.current);
+        if (sessionPrefixRef.current && old.localId?.startsWith(sessionPrefixRef.current)) {
+            setRunProfit(recordsRef.current.filter(r => r.localId?.startsWith(sessionPrefixRef.current) && ['won','lost'].includes(r.status))
+                .reduce((sum,r) => sum + Number(r.profit || 0), 0));
+        }
         if (update.status !== old.status && ['won', 'lost'].includes(update.status)) {
             log(`Contract ${contractId} settled ${update.status.toUpperCase()}: ${update.profit >= 0 ? '+' : ''}${update.profit.toFixed(2)} ${currency}.`);
         }
@@ -269,7 +289,6 @@ const BulkTrader = observer(() => {
                 socketGeneration === generation;
             const pendingIds = recordsRef.current
                 .filter(item => item.contractId && item.status === 'open')
-                .slice(0, 50)
                 .map(item => String(item.contractId));
 
             for (const contractId of pendingIds) {
@@ -441,6 +460,7 @@ const BulkTrader = observer(() => {
         let listener;
         const id = ++nextRequestId;
         const count = Math.min(5000, Math.max(10, Number(sampleSize) || 1000));
+        latestTickRef.current = null;
         setTicks([]);
         setCurrentPrice('—');
         const subscribe = async () => {
@@ -466,6 +486,11 @@ const BulkTrader = observer(() => {
                             if (last !== undefined) setCurrentPrice(Number(last).toFixed(Math.max(0, Math.min(8, pip))));
                         }
                         if (data.msg_type === 'tick' && data.tick && (!data.tick.symbol || data.tick.symbol === market)) {
+                            const epoch = Number(data.tick.epoch);
+                            if (Number.isFinite(epoch) && epoch > 0 && (!latestTickRef.current ||
+                                latestTickRef.current.symbol !== market || epoch > latestTickRef.current.epoch)) {
+                                latestTickRef.current = { symbol: market, epoch, key: market + ':' + epoch, receivedAt: Date.now() };
+                            }
                             const pip = Number(data.tick.pip_size ?? markets.find(item => item.value === market)?.pipSize ?? 2);
                             const digit = digitsFrom(data.tick.quote, pip);
                             if (digit === null) return;
@@ -494,7 +519,10 @@ const BulkTrader = observer(() => {
     const numberTrades = Number(quantity);
     const durationTicks = Number(duration);
     const sample = Number(sampleSize);
-    const valid = Number.isFinite(stakeValue) && stakeValue > 0 &&
+    const settings = { stake: stakeValue, limit: numberTrades, batchSize: Number(batchSize), cap: Number(maxOpen),
+        stopLoss: Number(stopLoss), takeProfit: takeProfit.trim() ? Number(takeProfit) : null,
+        execution, mode: batchExecution, repetition };
+    const valid = validBulkSettings(settings) && Number.isFinite(stakeValue) && stakeValue > 0 &&
         Number.isInteger(numberTrades) && numberTrades >= 1 && numberTrades <= MAX_TRADES &&
         Number.isInteger(durationTicks) && durationTicks >= 1 && durationTicks <= 10 &&
         Number.isInteger(sample) && sample >= 10 && sample <= 5000 &&
@@ -507,7 +535,9 @@ const BulkTrader = observer(() => {
     const currentSelection = TRADE_TYPES.find(item => item.value === tradeType) || TRADE_TYPES[0];
     const chosenMarket = markets.find(item => item.value === market);
     const isRunning = status === 'running';
-    const maxOrders = isReal ? REAL_LIMITS.trades : MAX_TRADES;
+    const maxOrders = MAX_TRADES;
+    const locked = isRunning || isPreflighting;
+    const openContracts = records.filter(r => r.status === 'open').length;
     // No locally imposed monetary ceiling. Deriv enforces available funds.
 
     const stop = () => {
@@ -528,7 +558,23 @@ const BulkTrader = observer(() => {
             return;
         }
         if (!valid) {
-            setMessage('Enter a positive stake, trades (1–50), duration (1–10 ticks) and history ticks (10–5,000).');
+            setMessage('Enter a positive stake, 1–2,000 trades, batch size and open-contract cap, a valid stop loss/take profit, duration (1–10 ticks) and history ticks (10–5,000).');
+            return;
+        }
+        if (batchExecution === 'same-tick' && (!isSameTickMarket(market) || durationTicks !== 1)) {
+            setMessage('Same-tick targeting requires a standard two-second Volatility 10/25/50/75/100 market and a one-tick contract. Use Continuous batch for other markets or durations.');
+            return;
+        }
+        if ((contractType === 'DIGITOVER' && Number(prediction) >= 9) || (contractType === 'DIGITUNDER' && Number(prediction) <= 0)) {
+            setMessage('Select a valid barrier for this Over/Under contract.');
+            return;
+        }
+        if (recordsRef.current.some(item => item.status === 'unconfirmed')) {
+            setMessage('An earlier purchase has no confirmation. Reconcile the Deriv account statement before starting another run. Do not replay an unconfirmed buy.');
+            return;
+        }
+        if (recordsRef.current.some(item => ['open','buying'].includes(item.status))) {
+            setMessage('Previous contracts are still open or unconfirmed. Wait for settlement or reconcile the account statement before starting a new run.');
             return;
         }
         // A simulated account is never allowed to borrow a real Deriv socket.
@@ -565,18 +611,6 @@ const BulkTrader = observer(() => {
             setMessage('Stop your running Deriv bot before bulk trading on the same account.');
             return;
         }
-        const previousUnconfirmed = recordsRef.current.some(item => item.status === 'unconfirmed');
-        // Unconfirmed records are never retried. A live demo trader can submit
-        // an entirely NEW batch once the old operations have finished, without
-        // having to erase their journal. Real-money accounts must reconcile
-        // ambiguous buys first; keep simulation mode's existing safeguards.
-        if (previousUnconfirmed && (isReal || isSimulated)) {
-            setMessage('An earlier purchase has no confirmation. Check the Deriv account statement before starting another batch. Only reset this local report after reconciling those purchases.');
-            return;
-        }
-        if (previousUnconfirmed) {
-            log('A previous demo purchase is still unconfirmed. Beginning a separate new batch; previous purchases will NOT be retried automatically.');
-        }
         // Verify balance with Deriv's authenticated socket, not a cached UI number.
         preflightRef.current = true;
         setIsPreflighting(true);
@@ -597,7 +631,7 @@ const BulkTrader = observer(() => {
                     balance: balanceData?.balance,
                     receivedCurrency: balanceData?.currency,
                     receivedAccount: balanceData?.loginid || balanceData?.account_id,
-                    accountId: activeAccountId, currency: account.currency,
+                    accountId: activeAccountId, currency,
                 });
                 if (!check.allowed) {
                     setMessage(check.message);
@@ -612,11 +646,13 @@ const BulkTrader = observer(() => {
                 return;
             }
             if (!window.confirm(
-                `Purchase ${numberTrades} separate ${buttonLabel} contracts using your ${accountLabel.toLowerCase()}?\n` +
+                `Authorize up to ${numberTrades} ${buttonLabel} order attempts using your ${accountLabel.toLowerCase()}?\n` +
                 `Market: ${chosenMarket?.label || market}\n` +
                 `Stake each: ${stakeValue.toFixed(2)} ${currency}\n` +
                 `Entered total stake: ${exposure.toFixed(2)} ${currency} (broker quotes may differ)\n\n` +
-                `Up to ${Math.min(isReal ? REAL_LIMITS.concurrent : MAX_IN_FLIGHT_PURCHASES, numberTrades)} purchase operations may overlap.\n` +
+                `Batch: ${Math.min(settings.batchSize, numberTrades)} · ${batchExecution} · ${repetition} · ${execution}\n` +
+                `Open + pending cap: ${settings.cap} · stop loss: ${settings.stopLoss} ${currency} · take profit: ${settings.takeProfit ?? 'Off'}\n` +
+                'Live broker balance and API capacity control dispatch. Concurrent orders already submitted cannot be cancelled.\n' +
                 (isSimulated ? 'No real purchases are made. Proceed?' : 'Submitted orders cannot be undone. Proceed?')
             )) return;
         } finally {
@@ -646,30 +682,56 @@ const BulkTrader = observer(() => {
         setStatus('running');
         setProgress(0);
         setInFlight(0);
-        const workerLimit = Math.min(isReal ? REAL_LIMITS.concurrent : MAX_IN_FLIGHT_PURCHASES, numberTrades);
-        setMessage(`Sending up to ${workerLimit} purchase operations on ${accountLabel} concurrently (staggered to respect API limits)…`);
-        log(`Started ${numberTrades} ${buttonLabel} orders on ${accountLabel} for ${chosenMarket?.label || market}; max ${workerLimit} pending, intended stake ${exposure.toFixed(2)} ${currency}.`);
-
+        setCooldownSeconds(0);
+        setBatchNumber(0);
+        setRunProfit(0);
+        setMessage('Checking live balance and request capacity…');
+        log(`Started ${buttonLabel} on ${accountLabel}; session limit ${numberTrades}, batch ${settings.batchSize}, open + pending cap ${settings.cap}.`);
         let successes = 0;
         let failures = 0;
         let skipped = 0;
         let unconfirmed = 0;
-        let firstFailureReason = '';
-
+        let completed = 0;
+        let attemptSerial = 0;
+        let batchIndex = 0;
+        let rateAttempts = 0;
+        let brokerCooldownUntil = activeCooldownUntil.current;
+        let emptyWaves = 0;
+        let settlementWaitStarted = 0;
+        let reason = '';
+        const usedQuoteIds = new Set();
         const isSafe = () => mountedRef.current && activeAccountRef.current === activeAccountId &&
-            !stopRef.current && localStorage.getItem('active_loginid') === activeAccountId &&
+            marketRef.current === market && !stopRef.current &&
+            localStorage.getItem('active_loginid') === activeAccountId &&
             api_base.account_id === activeAccountId && api_base.api === api &&
-            api.connection?.readyState === 1 && !api_base.is_running;
-
+            api.connection?.readyState === 1 && !api_base.is_running &&
+            (isSimulated ? isAdminTestSessionReady(api_base) && isAdminTestTransportReady(api_base) : api_base.is_authorized);
+        const visible = () => mountedRef.current && activeAccountRef.current === activeAccountId;
+        const statusMessage = text => { if (visible()) setMessage(text); };
+        const waitBudget = (slots = 1) => Math.max(0, brokerCooldownUntil - Date.now(),
+            tradingCapacityWaitMs(PURCHASE_REQUEST_BUDGET, slots));
         const onThrottle = waitMs => {
-            if (!mountedRef.current || activeAccountRef.current !== activeAccountId ||
-                localStorage.getItem('active_loginid') !== activeAccountId) return;
-            const usage = tradingBudgetSnapshot();
-            setMessage(
-                `Rate limiter: waiting ~${Math.ceil(waitMs / 1000)}s for request capacity ` +
-                `(last minute ${usage.minuteUsed}/${usage.minuteLimit}, ` +
-                `last hour ${usage.hourUsed}/${usage.hourLimit}). You can press Stop.`
-            );
+            brokerCooldownUntil = Math.max(brokerCooldownUntil, Date.now() + waitMs);
+            activeCooldownUntil.current = brokerCooldownUntil;
+            if (visible()) setCooldownSeconds(Math.ceil(waitMs / 1000));
+        };
+        const markCooldown = () => {
+            brokerCooldownUntil = Math.max(brokerCooldownUntil, Date.now() + cooldownDelay(++rateAttempts));
+            activeCooldownUntil.current = brokerCooldownUntil;
+        };
+        const waitForBudget = async () => {
+            while (isSafe()) {
+                const ms = waitBudget(2);
+                if (ms <= 0) {
+                    if (visible()) setCooldownSeconds(0);
+                    return true;
+                }
+                const seconds = Math.ceil(ms / 1000);
+                if (visible()) setCooldownSeconds(seconds);
+                statusMessage(`Trading temporarily paused — API cooldown · ${seconds}s until next eligible request window.`);
+                await delay(Math.min(250, ms));
+            }
+            return false;
         };
 
         // An outstanding buy can confirm AFTER a user switches accounts or
@@ -699,7 +761,7 @@ const BulkTrader = observer(() => {
             const sameAccount = mountedRef.current && activeAccountRef.current === activeAccountId &&
                 localStorage.getItem('active_loginid') === activeAccountId;
             const previous = sameAccount ? recordsRef.current : fromStorage(activeAccountId, 'records');
-            const next = upsertBulkRecord(previous, item);
+            const next = upsertBulkRecord(previous, item, REPORT_LIMIT);
             if (sameAccount) {
                 recordsRef.current = next;
                 setRecords(next);
@@ -710,162 +772,266 @@ const BulkTrader = observer(() => {
                 sessionStorage.setItem(`bulk-trader:records:${activeAccountId}`, JSON.stringify(next));
             } catch { /* session storage unavailable */ }
         };
-        const batchLocalId = `${Date.now()}-${++nextRequestId}`;
+        const batchLocalId = `${Date.now()}-${++nextRequestId}:`;
+        sessionPrefixRef.current = batchLocalId;
 
-        // Reservation, 500 ms start spacing and the five-slot limit are
-        // centralised in a separately testable scheduler. Individual workers
-        // still wait for their OWN proposal and buy reply, but never block
-        // unrelated workers while waiting for those confirmations.
-        const executePurchase = async i => {
-                const pendingRecord = makePendingBulkRecord({
-                    localId: `${batchLocalId}:${i}`,
-                    number: i + 1,
-                    symbol: market,
-                    symbolName: chosenMarket?.label || market,
-                    contractType: buttonLabel,
-                    prediction: NEEDS_DIGIT.has(contractType) ? prediction : null,
-                });
-                upsertRunRecord(pendingRecord);
-                let subscriptionId = null;
-                let phase = 'proposal';
-                try {
-                    const proposalRequest = {
-                        proposal: 1,
-                        amount: stakeValue,
-                        basis: 'stake',
-                        contract_type: contractType,
-                        currency,
-                        duration: durationTicks,
-                        duration_unit: 't',
-                        underlying_symbol: market,
-                        subscribe: 1,
-                    };
-                    if (NEEDS_DIGIT.has(contractType)) proposalRequest.barrier = prediction;
-
-                    const quote = await request(api, proposalRequest, 15000, isSafe, onThrottle);
-                    const proposal = quote?.proposal;
-                    subscriptionId = quote?.subscription?.id || null;
-                    if (!proposal?.id || !Number.isFinite(Number(proposal.ask_price))) {
-                        throw new Error('Deriv did not return a valid purchase proposal.');
-                    }
-                    if (!isSafe()) {
-                        skipped++;
-                        upsertRunRecord({ ...pendingRecord, status: 'skipped', reason: 'Stopped before purchase.' });
-                        logRun(`Trade #${i + 1} was skipped before purchase because the run stopped or the account changed.`);
-                        return;
-                    }
-                    const price = Number(proposal.ask_price);
-                    if (!Number.isFinite(price) || price <= 0) {
-                        throw new Error('Deriv returned an invalid quoted purchase price.');
-                    }
-                    phase = 'buy';
-                    upsertRunRecord({ ...pendingRecord, status: 'buying' });
-                    const result = await request(
-                        api, { buy: proposal.id, price }, 15000, isSafe, onThrottle
-                    );
-                    if (!result?.buy?.contract_id) {
-                        throw new Error('The purchase was not confirmed. Check the Deriv account statement before trying again.');
-                    }
-                    successes++;
-                    const contractId = String(result.buy.contract_id);
-                    const boughtRecord = {
-                        ...pendingRecord,
-                        contractId,
-                        price: Number(result.buy.buy_price ?? price),
-                        status: 'open',
-                    };
-                    // With 1-tick contracts the final result can arrive
-                    // before buy's req_id acknowledgement. Apply the genuine
-                    // Deriv close event to this same stable transaction row.
-                    const early = earlySettlementsRef.current.take(contractId);
-                    const finalRecord = early && activeAccountRef.current === activeAccountId
-                        ? mergeContractSettlement(boughtRecord, early)
-                        : boughtRecord;
-                    upsertRunRecord(finalRecord);
-                    logRun(`Purchased ${buttonLabel} #${i + 1}, contract ${contractId}, stake ${price.toFixed(2)} ${currency}.`);
-                    // Shared live contract-status stream is the primary source
-                    // for settlement. Query only if no settlement arrives.
-                    scheduleSettlementCheck(
-                        api, contractId, Math.max(5000, durationTicks * 2500 + 2000)
-                    );
-                } catch (error) {
-                    const reason = messageFor(error);
-                    if (!firstFailureReason) firstFailureReason = `Trade #${i + 1} (${phase}): ${reason}`;
-                    const outcome = classifyBulkFailure(error, phase);
-                    if (outcome.status === 'skipped') {
-                        skipped++;
-                        upsertRunRecord({ ...pendingRecord, status: 'skipped', reason });
-                        logRun(`Trade #${i + 1} was skipped before its request was sent.`);
-                        return;
-                    }
-                    failures++;
-                    if (outcome.status === 'unconfirmed') unconfirmed++;
-                    upsertRunRecord({
-                        ...pendingRecord,
-                        status: outcome.status,
-                        reason: `Trade #${i + 1} (${phase}): ${reason}`,
-                    });
-                    logRun(`Trade #${i + 1} ${outcome.status.toUpperCase()} during ${phase}: ${reason}`);
-                    // A buy with a missing acknowledgement might have
-                    // executed. Stop further purchases, drain outstanding
-                    // operations, never retry this buy automatically.
-                    // Ordinary live broker rejections fail only that operation.
-                    // Always halt on an ambiguous buy or lost connection. Keep
-                    // the local Admin Test Kit's existing two-error behavior.
-                    if (outcome.stop || (isSimulated && failures >= 2)) stopRef.current = true;
-                } finally {
-                    if (subscriptionId && api.connection?.readyState === 1) {
-                        try { api.send({ forget: subscriptionId }); } catch { /* websocket closed */ }
-                    }
-                }
+        const risk = () => {
+            const all = recordsRef.current;
+            const rows = all.filter(r => r.localId?.startsWith(batchLocalId));
+            const open = all.filter(r => r.status === 'open');
+            return { open: open.length,
+                openExposure: open.reduce((sum,r) => sum + Number(r.price || stakeValue), 0),
+                profit: rows.filter(r => ['won','lost'].includes(r.status)).reduce((sum,r) => sum + Number(r.profit || 0), 0) };
         };
-
-        try {
-            const stats = await runBoundedBulkOperations({
-                quantity: numberTrades,
-                maxConcurrent: workerLimit,
-                spacingMs: MIN_PACING_MS,
-                shouldContinue: isSafe,
-                execute: executePurchase,
-                onProgress: ({ completed, active }) => {
-                    if (mountedRef.current && activeAccountRef.current === activeAccountId) {
-                        setProgress(completed);
-                        setInFlight(active);
-                    }
-                },
-            });
-            const stopped = stopRef.current || !isSafe() || stats.completed < numberTrades;
-            const elapsedSeconds = (stats.elapsedMs / 1000).toFixed(1);
-            const rejected = failures - unconfirmed;
-            const reconcileWarning = unconfirmed
-                ? ' URGENT: Some buys might have executed; reconcile against the Deriv account statement before another batch.'
-                : '';
-            if (mountedRef.current && activeAccountRef.current === activeAccountId) {
-                setStatus(stopped ? 'stopped' : 'finished');
-                setMessage(`${stopped ? 'Stopped' : 'Completed'}. ${stats.completed}/${numberTrades} operations processed in ${elapsedSeconds}s; ${successes} confirmed, ${rejected} failed, ${unconfirmed} UNCONFIRMED, ${skipped} skipped. Peak concurrent operations: ${stats.peakInFlight}/${workerLimit}.${firstFailureReason ? ' First failure: ' + firstFailureReason + '.' : ''}${reconcileWarning}`);
+        const publish = () => {
+            if (visible()) {
+                setProgress(completed);
+                setRunProfit(risk().profit);
             }
-            logRun(`Execution ${stopped ? 'stopped' : 'completed'}: ${stats.completed}/${numberTrades} processed over ${elapsedSeconds}s; ${successes} confirmed, ${rejected} failed, ${unconfirmed} unconfirmed, ${skipped} skipped, peak concurrency ${stats.peakInFlight}/${workerLimit}.${reconcileWarning}`);
+        };
+        const riskReason = () => {
+            const {profit} = risk();
+            if (profit <= -settings.stopLoss + 1e-8) return 'Stop-loss trigger reached';
+            if (settings.takeProfit !== null && profit >= settings.takeProfit - 1e-8) return 'Take-profit trigger reached';
+            return '';
+        };
+        const guard = () => isSafe() && !riskReason() && waitBudget(1) <= 0;
+        const getBalance = async () => {
+            if (!isSafe()) throw Error('Account or connection changed before balance verification.');
+            const response = await request(api, { balance: 1 }, 12000, isSafe);
+            if (!isSafe()) throw Error('Account changed during broker balance verification.');
+            const data = response?.balance;
+            const check = checkRealExposure({stake: stakeValue, quantity: 1, balance: data?.balance,
+                receivedCurrency: data?.currency, receivedAccount: data?.loginid || data?.account_id,
+                accountId: activeAccountId, currency});
+            if (!check.allowed) {
+                const verifiedZero = data?.balance !== null && data?.balance !== undefined && data?.balance !== '' &&
+                    Number(data.balance) === 0 && data.currency === currency &&
+                    (!(data.loginid || data.account_id) || String(data.loginid || data.account_id) === String(activeAccountId));
+                if (verifiedZero && risk().open > 0) return 0;
+                throw Error(check.message);
+            }
+            return check.available;
+        };
+        const quote = async () => {
+            const payload = { proposal: 1, amount: stakeValue, basis: 'stake', contract_type: contractType,
+                currency, duration: durationTicks, duration_unit: 't', underlying_symbol: market };
+            if (NEEDS_DIGIT.has(contractType)) payload.barrier = prediction;
+            const result = await request(api, payload, 15000, guard, onThrottle);
+            const proposal = result?.proposal;
+            const price = Number(proposal?.ask_price);
+            if (!proposal?.id || !Number.isFinite(price) || price <= 0 || price > stakeValue + 1e-8)
+                throw Error('Invalid proposal or quoted cost exceeds the reserved stake.');
+            if (usedQuoteIds.has(proposal.id)) return null;
+            usedQuoteIds.add(proposal.id);
+            return {id:proposal.id,price,quotedAt:Date.now()};
+        };
+        const handleFailure = (error,phase,row) => {
+            const detail = messageFor(error);
+            if (safeRateRejection(error,phase,isTradingRateLimitError)) {
+                // A proposal has no purchase effect. A buy may only resume
+                // following an explicit rejection or a proven unsent request.
+                markCooldown();
+                if (row) upsertRunRecord({...row,status:'skipped',reason:'Rate limit — fresh proposal required after cooldown.'});
+                return 'retry';
+            }
+            const outcome = classifyBulkFailure(error,phase);
+            if (outcome.status === 'skipped') {
+                if (row) upsertRunRecord({...row,status:'skipped',reason:detail});
+                skipped++;
+                return 'retry';
+            }
+            if (row) upsertRunRecord({...row,status:outcome.status,reason:detail});
+            logRun(`${phase.toUpperCase()} ${outcome.status}: ${detail}`);
+            failures++;
+            if (outcome.status === 'unconfirmed') unconfirmed++;
+            if (outcome.stop || (isSimulated && failures >= 2)) {
+                reason = outcome.status === 'unconfirmed' ? 'Unconfirmed buy — reconcile the Deriv statement before any further trading' : detail;
+                stopRef.current = true;
+            }
+            return 'failed';
+        };
+        const executePurchase = async (prepared = null, target = null) => {
+            const row = makePendingBulkRecord({localId:batchLocalId + (++attemptSerial),number:attemptSerial,
+                symbol:market,symbolName:chosenMarket?.label || market,contractType:buttonLabel,
+                prediction:NEEDS_DIGIT.has(contractType) ? prediction : null});
+            upsertRunRecord({...row,batchId:batchIndex,dispatchTickId:target?.key || null});
+            let phase = 'proposal';
+            try {
+                const selected = prepared || await quote();
+                if (!selected || !guard()) {
+                    upsertRunRecord({...row,status:'skipped',reason:'Duplicate proposal, request capacity exhausted, or run stopped.'});
+                    skipped++;
+                    return 'retry';
+                }
+                const canBuy = () => guard() && Date.now() - selected.quotedAt < QUOTE_TTL_MS &&
+                    (!target || (latestTickRef.current?.key === target.key && freshTick(latestTickRef.current,market)));
+                if (!canBuy()) {
+                    upsertRunRecord({...row,status:'skipped',reason:'Prepared quote or dispatch tick expired before purchase.'});
+                    skipped++;
+                    return 'retry';
+                }
+                phase = 'buy';
+                upsertRunRecord({...row,status:'buying',price:selected.price});
+                const response = await request(api,{buy:selected.id,price:selected.price},15000,canBuy,onThrottle);
+                if (!response?.buy?.contract_id) throw Error('Purchase acknowledgement missing. Reconcile the Deriv statement.');
+                successes++;
+                const contractId = String(response.buy.contract_id);
+                const boughtRecord = {...row,contractId,price:Number(response.buy.buy_price ?? selected.price),status:'open'};
+                const early = earlySettlementsRef.current.take(contractId);
+                const finalRecord = early && activeAccountRef.current === activeAccountId
+                    ? mergeContractSettlement(boughtRecord,early) : boughtRecord;
+                upsertRunRecord(finalRecord);
+                if (visible()) scheduleSettlementCheck(api,contractId,Math.max(5000,durationTicks*2500+2000));
+                logRun(`Purchased ${buttonLabel} #${attemptSerial} · ${contractId} · ${boughtRecord.price} ${currency}.`);
+                return 'confirmed';
+            } catch (error) {
+                return handleFailure(error,phase,row);
+            } finally {
+                if (visible()) setInFlight(previous=>Math.max(0,previous-1));
+            }
+        };
+        try {
+            while (isSafe() && completed < numberTrades) {
+                reason = riskReason();
+                if (reason) break;
+                if (batchIndex > 0 && repetition === 'single') break;
+                // Sequential means a new batch cannot open while its previous
+                // batch has unresolved contracts. Concurrent permits overlap.
+                if (execution === 'sequential' && risk().open > 0) {
+                    if (!settlementWaitStarted) settlementWaitStarted = Date.now();
+                    if (Date.now()-settlementWaitStarted > 90000) { reason='Settlement not verified — reconcile the Deriv statement'; break; }
+                    statusMessage('Waiting for the previous batch to settle…');
+                    await delay(250);
+                    continue;
+                }
+                settlementWaitStarted = 0;
+                const requested = Math.min(settings.batchSize,numberTrades-completed);
+                let batchCompleted = 0;
+                let batchConfirmed = 0;
+                let batchStarted = false;
+                while (isSafe() && batchCompleted < requested) {
+                    reason = riskReason();
+                    if (reason || !await waitForBudget()) break;
+                    const current = risk();
+                    if (current.open >= settings.cap) {
+                        if (!settlementWaitStarted) settlementWaitStarted = Date.now();
+                        if (Date.now()-settlementWaitStarted > 90000) { reason='Settlement not verified — reconcile the Deriv statement'; break; }
+                        statusMessage(`Waiting for open-contract capacity · ${current.open}/${settings.cap}`);
+                        await delay(250);
+                        continue;
+                    }
+                    const balance = await getBalance();
+                    const state = risk();
+                    const eligible = eligibleWave({remaining:requested-batchCompleted,cap:settings.cap,open:state.open,
+                        balance,stake:stakeValue,profit:state.profit,stopLoss:settings.stopLoss,openExposure:state.openExposure});
+                    if (eligible < 1) {
+                        if (state.open > 0) {
+                            if (!settlementWaitStarted) settlementWaitStarted = Date.now();
+                            if (Date.now()-settlementWaitStarted > 90000) { reason='Settlement not verified — reconcile the Deriv statement'; break; }
+                            statusMessage('Waiting for open contracts to release balance or loss-budget capacity…');
+                            await delay(1000);
+                            continue;
+                        }
+                        reason = balance + 1e-8 < stakeValue ? 'Insufficient available broker balance' : 'Next stake would exceed configured loss budget';
+                        break;
+                    }
+                    settlementWaitStarted = 0;
+                    const size = pairedCapacity(eligible,waitBudget);
+                    if (size < 1) continue;
+                    if (!batchStarted) {
+                        batchStarted = true;
+                        batchIndex++;
+                        if (visible()) setBatchNumber(batchIndex);
+                        logRun(`Batch ${batchIndex}: ${requested} requested · ${batchExecution} · ${execution}.`);
+                    }
+                    statusMessage(`Batch ${batchIndex}: preparing ${size} eligible proposal/buy pairs · open cap ${settings.cap}.`);
+                    if (visible()) setInFlight(size);
+                    let outcomes = [];
+                    if (batchExecution === 'same-tick') {
+                        // Prepare distinct one-shot quotes first; then arm one
+                        // genuinely new observed broker tick. Never extend
+                        // expiry or silently fall back to continuous mode.
+                        const prepared = await Promise.allSettled(Array.from({length:size},()=>quote()));
+                        const quotes = [];
+                        for (const result of prepared) {
+                            if (result.status === 'fulfilled') {
+                                if (result.value) quotes.push(result.value);
+                            } else outcomes.push(handleFailure(result.reason,'proposal',null));
+                        }
+                        if (quotes.length && guard()) {
+                            statusMessage(`${quotes.length} distinct quotes ready · waiting for fresh dispatch tick…`);
+                            const target = await waitForFreshDispatchTick({readTick:()=>latestTickRef.current,canWait:guard,symbol:market,quotes});
+                            if (target && guard()) {
+                                statusMessage(`Dispatching ${quotes.length} prepared purchases on one observed tick…`);
+                                if (visible()) setInFlight(quotes.length);
+                                const sent = await Promise.all(quotes.map(q=>executePurchase(q,target)));
+                                outcomes.push(...sent);
+                            }
+                        }
+                    } else {
+                        outcomes = await Promise.all(Array.from({length:size},()=>executePurchase()));
+                    }
+                    if (visible()) setInFlight(0);
+                    const waveCompleted = outcomes.filter(o=>o==='confirmed'||o==='failed').length;
+                    const waveConfirmed = outcomes.filter(o=>o==='confirmed').length;
+                    completed += waveCompleted;
+                    batchCompleted += waveCompleted;
+                    batchConfirmed += waveConfirmed;
+                    publish();
+                    if (waveConfirmed && Date.now() >= brokerCooldownUntil) rateAttempts = 0;
+                    if (waveCompleted === 0) {
+                        if (waitBudget(2) > 0) { emptyWaves=0; continue; }
+                        if (++emptyWaves >= 5) { reason='No fresh distinct proposals could be dispatched after five opportunities'; break; }
+                        await delay(200);
+                        continue;
+                    }
+                    emptyWaves=0;
+                    if (waveConfirmed===0 && outcomes.includes('failed')) {
+                        reason=reason || 'Broker rejected the attempted orders. Check the journal before continuing.';
+                        break;
+                    }
+                    // Same-tick batches close after one dispatch opportunity,
+                    // not after sending the remainder on a different tick.
+                    if (batchExecution==='same-tick') break;
+                }
+                logRun(`Batch ${batchIndex}: ${batchConfirmed}/${requested} confirmed; ${batchCompleted} completed attempts.`);
+                if (reason || !isSafe() || repetition==='single') break;
+            }
+            reason = reason || (stopRef.current ? 'Stopped by user or account safety guard' :
+                !isSafe() ? 'Account, market or connection changed' :
+                completed>=numberTrades ? 'Maximum session orders reached' : 'Single batch dispatch complete');
+            logRun(`${reason}. ${successes} confirmed, ${failures-unconfirmed} failed, ${unconfirmed} unconfirmed, ${skipped} skipped.`);
+            if (visible()) {
+                setStatus(stopRef.current || unconfirmed ? 'stopped' : 'finished');
+                setMessage(`${reason} · ${successes} confirmed · ${failures-unconfirmed} failed · ${unconfirmed} unconfirmed. Already submitted contracts may still settle.`);
+            }
         } catch (error) {
             stopRef.current = true;
-            if (mountedRef.current && activeAccountRef.current === activeAccountId) {
+            logRun(`Bulk execution stopped: ${messageFor(error)}`);
+            if (visible()) {
                 setStatus('stopped');
-                setMessage(`Bulk execution stopped unexpectedly: ${messageFor(error)}. Check the Deriv account statement for outstanding purchases.`);
+                setMessage(`Bulk execution stopped: ${messageFor(error)}. Check the Deriv statement for outstanding purchases.`);
             }
-            logRun(`Bulk execution stopped unexpectedly: ${messageFor(error)}.`);
         } finally {
             runRef.current = false;
             releaseBulkRun(activeAccountId);
-            if (mountedRef.current && activeAccountRef.current === activeAccountId) {
+            if (visible()) {
                 setInFlight(0);
-                // A finished batch must never strand its buttons in the disabled
-                // "running" state, even after an unexpected async exception.
-                setStatus(current => current === 'running' ? 'stopped' : current);
+                setCooldownSeconds(0);
+                setStatus(current=>current==='running'?'stopped':current);
             }
         }
     };
 
     const resetReport = () => {
-        if (runRef.current) return;
+        if (runRef.current || recordsRef.current.some(r=>['open','buying'].includes(r.status))) {
+            setMessage('Wait for all open contracts and pending purchases to settle before resetting the report.');
+            return;
+        }
+        sessionPrefixRef.current = '';
+        setRunProfit(0);
+        setBatchNumber(0);
         recordsRef.current = [];
         setRecords([]);
         setJournal([]);
@@ -897,22 +1063,22 @@ const BulkTrader = observer(() => {
                 </div>
                 <div className='bulk-trader__form-grid'>
                     <label>MARKET
-                        <select value={market} disabled={isRunning} onChange={e => setMarket(e.target.value)}>
+                        <select value={market} disabled={locked} onChange={e => setMarket(e.target.value)}>
                             {markets.map(item => <option value={item.value} key={item.value}
                                 disabled={item.isOpen === false}>{item.label}{item.isOpen === false ? ' (closed)' : ''}</option>)}
                         </select>
                     </label>
                     <label>TRADE TYPE
-                        <select value={tradeType} disabled={isRunning} onChange={e => setTradeType(e.target.value)}>
+                        <select value={tradeType} disabled={locked} onChange={e => setTradeType(e.target.value)}>
                             {TRADE_TYPES.map(item => <option value={item.value} key={item.value}>{item.label}</option>)}
                         </select>
                     </label>
                     <label>NUMBER OF TICKS
                         <input type='number' value={sampleSize} min='10' max='5000' step='1'
-                            disabled={isRunning} onChange={e => setSampleSize(e.target.value)} />
+                            disabled={locked} onChange={e => setSampleSize(e.target.value)} />
                     </label>
                     <label>PREDICTION
-                        <select value={prediction} disabled={isRunning || tradeType === 'EVEN_ODD' || tradeType === 'RISE_FALL'}
+                        <select value={prediction} disabled={locked || tradeType === 'EVEN_ODD' || tradeType === 'RISE_FALL'}
                             onChange={e => setPrediction(e.target.value)}>
                             {Array.from({ length: 10 }, (_, index) => <option key={index} value={index}>{index}</option>)}
                         </select>
@@ -953,22 +1119,61 @@ const BulkTrader = observer(() => {
                 </div>
                 <div className='bulk-trader__trade-grid'>
                     <label>TICKS
-                        <input type='number' min='1' max='10' step='1' disabled={isRunning} value={duration}
+                        <input type='number' min='1' max='10' step='1' disabled={locked} value={duration}
                             onChange={e => setDuration(e.target.value)} />
                     </label>
                     <label>STAKE
-                        <input type='number' min='0.01' step='0.01' disabled={isRunning} value={stake}
+                        <input type='number' min='0.01' step='0.01' disabled={locked} value={stake}
                             onChange={e => setStake(e.target.value)} />
                     </label>
-                    <label>NO OF TRADES
-                        <input type='number' min='1' max={maxOrders} step='1' disabled={isRunning} value={quantity}
+                    <label>MAX SESSION TRADES
+                        <input type='number' min='1' max={maxOrders} step='1' disabled={locked} value={quantity}
                             onChange={e => setQuantity(e.target.value)} />
                     </label>
+                </div>
+                <div className='bulk-trader__trade-grid'>
+                    <label>BATCH SIZE
+                        <input type='number' min='1' max={MAX_TRADES} step='1' value={batchSize} disabled={locked} onChange={e=>setBatchSize(e.target.value)} />
+                    </label>
+                    <label>MAX OPEN + PENDING CONTRACTS
+                        <input type='number' min='1' max={MAX_TRADES} step='1' value={maxOpen} disabled={locked} onChange={e=>setMaxOpen(e.target.value)} />
+                    </label>
+                    <label>EXECUTION MODE
+                        <select value={execution} disabled={locked} onChange={e=>setExecution(e.target.value)}>
+                            <option value='sequential'>Sequential (wait for previous batch)</option>
+                            <option value='concurrent'>Concurrent (balance + cap limited)</option>
+                        </select>
+                    </label>
+                    <label>BATCH EXECUTION
+                        <select value={batchExecution} disabled={locked} onChange={e=>setBatchExecution(e.target.value)}>
+                            <option value='same-tick'>Same-tick targeting (2s markets)</option>
+                            <option value='continuous'>Continuous batch</option>
+                        </select>
+                    </label>
+                    <label>BATCH REPETITION
+                        <select value={repetition} disabled={locked} onChange={e=>setRepetition(e.target.value)}>
+                            <option value='single'>Single batch</option>
+                            <option value='repeat'>Repeat batches</option>
+                        </select>
+                    </label>
+                    <label>STOP LOSS ({currency})
+                        <input type='number' min={stakeValue || 0.01} step='0.01' value={stopLoss} disabled={locked} onChange={e=>setStopLoss(e.target.value)} />
+                    </label>
+                    <label>TAKE PROFIT ({currency})
+                        <input type='number' min='0.01' step='0.01' placeholder='Off' value={takeProfit} disabled={locked} onChange={e=>setTakeProfit(e.target.value)} />
+                    </label>
+                </div>
+                {batchExecution==='same-tick' && <p className='bulk-trader__notice'>Same-tick targeting: standard 2-second Volatility indices, one-tick contracts only. Only distinct, fresh quotes within the observed tick and API capacity are sent. Identical broker entry or exit ticks are not guaranteed.</p>}
+                <div className='bulk-trader__total'>
+                    <span>SESSION STATUS</span>
+                    <strong>{openContracts} open · {inFlight} pending · batch {batchNumber}</strong>
+                    <small>Settled session P/L: {runProfit.toFixed(2)} {currency} · {Math.max(0,numberTrades-progress)} order attempts remaining</small>
+                    {cooldownSeconds>0 && <strong role='status' aria-live='polite'>API cooldown: {Math.floor(cooldownSeconds/60)}:{String(cooldownSeconds%60).padStart(2,'0')} · resumes automatically</strong>}
                 </div>
                 <div className='bulk-trader__total'>
                     <span>TOTAL STAKE</span>
                     <strong>{valid ? exposure.toFixed(2) : '—'} {currency}</strong>
-                    <small>Entered stake total for {valid ? numberTrades : '—'} orders; actual quotes may differ</small>
+                    <small>Maximum entered session stake for {valid ? numberTrades : '—'} orders; funds are checked before each wave.</small>
                 </div>
                 <p className='bulk-trader__trade-label'>Run bulk trades — these buttons only submit the selected Bulk Trader orders.</p>
                 <div className='bulk-trader__buttons'>
@@ -985,9 +1190,9 @@ const BulkTrader = observer(() => {
                     Stop bulk orders ({progress}/{quantity} processed; {inFlight} in flight)
                 </button>}
                 {isReal && !isSimulated && <p className='bulk-trader__notice' role='alert'>
-                    REAL MONEY: orders debit the selected account. Up to {REAL_LIMITS.trades} trades per batch.
-                    There is no app-imposed stake or exposure cap. Deriv can reject purchases for insufficient
-                    funds or market rules. Orders already submitted cannot be recalled.
+                    REAL MONEY: orders debit the selected account. Up to {MAX_TRADES} trades per batch.
+                    Live balance, open-contract cap, API capacity and configured loss budget govern purchases.
+                    Submitted orders cannot be recalled; broker outcomes and timing are not guaranteed.
                 </p>}
                 {accountMode === 'unavailable' && <p className='bulk-trader__notice' role='status'>
                     Account verification is unavailable. Press a trade button to see the reason;
@@ -995,7 +1200,7 @@ const BulkTrader = observer(() => {
                     account and WebSocket are verified.
                 </p>}
                 {!valid && <p className='bulk-trader__notice' role='status'>
-                    Check stake, number of trades, duration, history ticks and prediction.
+                    Check stake, session and batch size, open-contract cap, stop loss/take profit, duration, history ticks and prediction.
                 </p>}
                 {availableContracts && currentSelection.actions.every(([type]) => !availableContracts.has(type)) &&
                     <p className='bulk-trader__notice' role='status'>

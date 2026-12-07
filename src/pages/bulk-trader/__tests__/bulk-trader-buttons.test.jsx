@@ -18,6 +18,8 @@ jest.mock('@/services/oauth-token-exchange.service', () => ({
     OAuthTokenExchangeService: { getAccessToken: jest.fn() },
 }));
 jest.mock('@/services/trading-request-budget', () => ({
+    tradingCapacityWaitMs: jest.fn(() => 0),
+    isTradingRateLimitError: jest.fn(() => false),
     tradingBudgetSnapshot: jest.fn(() => ({
         minuteUsed: 0, minuteLimit: 240, hourUsed: 0, hourLimit: 12000,
     })),
@@ -267,7 +269,7 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         render(<BulkTrader />);
         const button = screen.getByRole('button', { name: 'Matches' });
         fireEvent.click(button);
-        await waitFor(() => expect(screen.getByText(/Completed[.] 1[/]1 operations/)).toBeInTheDocument());
+        await waitFor(() => expect(screen.getByText(/Broker rejected the attempted orders/)).toBeInTheDocument());
         expect(button).toBeEnabled();
 
         fireEvent.click(button);
@@ -289,12 +291,13 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
             return normalRequest(options);
         });
         render(<BulkTrader />);
-        fireEvent.change(screen.getByLabelText('NO OF TRADES'), { target: { value: '3' } });
+        fireEvent.change(screen.getByLabelText('MAX SESSION TRADES'), { target: { value: '3' } });
+        fireEvent.change(screen.getByLabelText('BATCH SIZE'), { target: { value: '3' } });
         fireEvent.click(screen.getByRole('button', { name: 'Differs' }));
 
         await waitFor(() => expect(requestBulkApi.mock.calls.filter(([{ payload }]) => payload.proposal)).toHaveLength(3), { timeout: 4000 });
         await waitFor(() => expect(requestBulkApi.mock.calls.filter(([{ payload }]) => payload.buy)).toHaveLength(1), { timeout: 4000 });
-        await waitFor(() => expect(screen.getByText(/Completed[.] 3[/]3 operations/)).toBeInTheDocument(), { timeout: 4000 });
+        await waitFor(() => expect(screen.getByText(/Maximum session orders reached/)).toBeInTheDocument(), { timeout: 4000 });
     });
 
     it('explains a second tap while a batch is still processing, without duplicating buys', async () => {
@@ -317,10 +320,10 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         expect(window.confirm).toHaveBeenCalledTimes(1);
         expect(requestBulkApi.mock.calls.filter(([{ payload }]) => payload.buy)).toHaveLength(1);
         await act(async () => confirmBuy({ buy: { contract_id: 45678, buy_price: 0.5 } }));
-        await waitFor(() => expect(screen.getByText(/Completed[.] 1[/]1 operations/)).toBeInTheDocument());
+        await waitFor(() => expect(screen.getByText(/Maximum session orders reached/)).toBeInTheDocument());
     });
 
-    it('permits a NEW demo batch despite an unconfirmed historical row, without replaying the old buy', async () => {
+    it('blocks a new demo batch after an unconfirmed historical row, without replaying the old buy', async () => {
         init({ id: 'VRTC7001' });
         window.confirm.mockReturnValue(true);
         sessionStorage.setItem('bulk-trader:records:VRTC7001', JSON.stringify([
@@ -328,8 +331,9 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         ]));
         render(<BulkTrader />);
         fireEvent.click(screen.getByRole('button', { name: 'Matches' }));
-        await waitFor(() => expect(window.confirm).toHaveBeenCalledTimes(1));
-        await waitFor(() => expect(requestBulkApi.mock.calls.filter(([{ payload }]) => payload.buy)).toHaveLength(1));
+        expect(await screen.findByText(/earlier purchase has no confirmation/i)).toBeInTheDocument();
+        expect(window.confirm).not.toHaveBeenCalled();
+        expect(requestBulkApi.mock.calls.filter(([{ payload }]) => payload.buy)).toHaveLength(0);
     });
 
     it('still blocks a new real-money batch while a previous purchase is unconfirmed', async () => {

@@ -174,3 +174,16 @@ export const tradingBudgetSnapshot = () => {
         backoffRemainingMs: Math.max(0, meter.backoffUntil - Date.now()),
     };
 };
+
+// Read-only stricter rolling-window policy for individual consumers.
+// Count actual outgoing trading frames, including traffic from other modules.
+export const tradingCapacityWaitMs = (minuteLimit, slots = 1, now = Date.now()) => {
+    if (!Number.isInteger(minuteLimit) || minuteLimit < 1 || minuteLimit > TRADING_SOFT_LIMITS.minute ||
+        !Number.isInteger(slots) || slots < 1 || slots > minuteLimit) throw new Error('Invalid request budget');
+    prune(now);
+    const index = meter.minute.length - minuteLimit + slots - 1;
+    const minuteWait = index >= 0 ? meter.minute[index] + MINUTE_MS - now + 20 : 0;
+    const hourlyIndex = meter.hour.length - TRADING_SOFT_LIMITS.hour + slots - 1;
+    const hourWait = hourlyIndex >= 0 ? meter.hour[hourlyIndex] + HOUR_MS - now + 20 : 0;
+    return Math.max(0, minuteWait, hourWait, meter.backoffUntil - now);
+};

@@ -1,8 +1,7 @@
 /** Fail closed on missing account type or currency; never guess mode from ID prefix. */
 // Operational batch/concurrency bounds, not spending limits.
 export const REAL_LIMITS = Object.freeze({
-    trades: 50,
-    concurrent: 5,
+    trades: 2000,
 });
 
 /**
@@ -58,7 +57,7 @@ export const checkRealExposure = ({
     }
     if (!Number.isFinite(stake) || stake <= 0 ||
         !Number.isInteger(quantity) || quantity < 1 || quantity > REAL_LIMITS.trades) {
-        return fail('Enter a positive stake and 1–50 trades.');
+        return fail('Enter a positive stake and 1–2,000 trades.');
     }
     const exposure = stake * quantity;
     if (!Number.isFinite(exposure) || exposure <= 0) {

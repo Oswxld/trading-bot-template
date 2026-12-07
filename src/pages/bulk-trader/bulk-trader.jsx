@@ -645,16 +645,8 @@ const BulkTrader = observer(() => {
                 setMessage('Account or connection changed during verification. No batch started.');
                 return;
             }
-            if (!window.confirm(
-                `Authorize up to ${numberTrades} ${buttonLabel} order attempts using your ${accountLabel.toLowerCase()}?\n` +
-                `Market: ${chosenMarket?.label || market}\n` +
-                `Stake each: ${stakeValue.toFixed(2)} ${currency}\n` +
-                `Entered total stake: ${exposure.toFixed(2)} ${currency} (broker quotes may differ)\n\n` +
-                `Batch: ${Math.min(settings.batchSize, numberTrades)} · ${batchExecution} · ${repetition} · ${execution}\n` +
-                `Open + pending cap: ${settings.cap} · stop loss: ${settings.stopLoss} ${currency} · take profit: ${settings.takeProfit ?? 'Off'}\n` +
-                'Live broker balance and API capacity control dispatch. Concurrent orders already submitted cannot be cancelled.\n' +
-                (isSimulated ? 'No real purchases are made. Proceed?' : 'Submitted orders cannot be undone. Proceed?')
-            )) return;
+            // The explicit trade-button click authorizes the configured run.
+            // No blocking dialog: preserve all account and balance checks.
         } finally {
             preflightRef.current = false;
             if (mountedRef.current) setIsPreflighting(false);
@@ -676,8 +668,8 @@ const BulkTrader = observer(() => {
         runRef.current = true;
         stopRef.current = false;
         // Reveal the existing Summary / Transactions / Journal panel as soon
-        // as a confirmed, validated batch starts (including on mobile).
-        // Do not open it when preflight fails or the user cancels.
+        // as a user-initiated, validated batch starts (including on mobile).
+        // Do not open it when preflight fails.
         setReportsOpen(true);
         setStatus('running');
         setProgress(0);
@@ -1175,7 +1167,7 @@ const BulkTrader = observer(() => {
                     <strong>{valid ? exposure.toFixed(2) : '—'} {currency}</strong>
                     <small>Maximum entered session stake for {valid ? numberTrades : '—'} orders; funds are checked before each wave.</small>
                 </div>
-                <p className='bulk-trader__trade-label'>Run bulk trades — these buttons only submit the selected Bulk Trader orders.</p>
+                <p className='bulk-trader__trade-label'>Tap a trade button to start immediately with the settings above. No confirmation popup.</p>
                 <div className='bulk-trader__buttons'>
                     {currentSelection.actions.map(([type, label], index) => (
                         <button key={type} type='button' className={index === 0 ? 'bulk-trader__buy-a' : 'bulk-trader__buy-b'}

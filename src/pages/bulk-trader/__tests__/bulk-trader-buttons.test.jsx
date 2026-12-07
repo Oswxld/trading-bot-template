@@ -105,7 +105,6 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
 
     it('restores demo button access without a cached OAuth list and submits a mocked Differs purchase', async () => {
         init({ id: 'VRTC7001' });
-        window.confirm.mockReturnValue(true);
         render(<BulkTrader />);
         const button = screen.getByRole('button', { name: 'Differs' });
         expect(button).toBeEnabled();
@@ -120,40 +119,59 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         await waitFor(() => expect(requestBulkApi).toHaveBeenCalledWith(
             expect.objectContaining({ payload: { buy: 'p123', price: 0.5 } })
         ));
-        expect(window.confirm).toHaveBeenCalledTimes(1);
+        expect(window.confirm).not.toHaveBeenCalled();
     });
 
-    it('restores Matches access for a cached demo account', async () => {
+    it('starts Matches directly on a cached demo account without a confirmation dialog', async () => {
         init({
             id: 'VRTC7001',
             cachedAccount: { account_id: 'VRTC7001', currency: 'USD', account_type: 'demo' },
         });
         render(<BulkTrader />);
-        const button = screen.getByRole('button', { name: 'Matches' });
-        expect(button).toBeEnabled();
-        fireEvent.click(button);
-        expect(window.confirm).toHaveBeenCalledTimes(1);
-        expect(requestBulkApi).not.toHaveBeenCalledWith(
-            expect.objectContaining({ payload: expect.objectContaining({ buy: expect.anything() }) })
-        );
+        fireEvent.click(screen.getByRole('button', { name: 'Matches' }));
+        await waitFor(() => expect(requestBulkApi).toHaveBeenCalledWith(
+            expect.objectContaining({ payload: { buy: 'p123', price: 0.5 } })
+        ));
+        expect(window.confirm).not.toHaveBeenCalled();
     });
 
-    it('verifies a real-account balance and asks for consent before any real purchase', async () => {
+    it('starts real-account purchases directly but only after broker balance verification', async () => {
         init({
             id: 'CR7001', clientVirtual: 0,
             cachedAccount: { account_id: 'CR7001', currency: 'USD', account_type: 'real' },
         });
+        const normalRequest = requestBulkApi.getMockImplementation();
+        let verify;
+        requestBulkApi.mockImplementation(options => {
+            if (options.payload.balance && !verify) return new Promise(resolve => { verify = resolve; });
+            return normalRequest(options);
+        });
         render(<BulkTrader />);
-        expect(screen.getByRole('button', { name: 'Matches' })).toBeEnabled();
         fireEvent.click(screen.getByRole('button', { name: 'Matches' }));
+        await waitFor(() => expect(typeof verify).toBe('function'));
+        expect(requestBulkApi.mock.calls.some(([{payload}]) => payload.buy)).toBe(false);
+        expect(window.confirm).not.toHaveBeenCalled();
+        await act(async () => verify({ balance: { loginid: 'CR7001', currency: 'USD', balance: 100 } }));
         await waitFor(() => expect(requestBulkApi).toHaveBeenCalledWith(
-            expect.objectContaining({ payload: { balance: 1 } })
+            expect.objectContaining({ payload: { buy: 'p123', price: 0.5 } })
         ));
-        await waitFor(() => expect(window.confirm).toHaveBeenCalledTimes(1));
-        expect(screen.getByRole('button', { name: 'Matches' })).toBeEnabled();
-        expect(requestBulkApi).not.toHaveBeenCalledWith(
-            expect.objectContaining({ payload: expect.objectContaining({ buy: expect.anything() }) })
-        );
+        expect(window.confirm).not.toHaveBeenCalled();
+    });
+
+    it('does not submit a real purchase when broker balance verification fails', async () => {
+        init({
+            id: 'CR7001', clientVirtual: 0,
+            cachedAccount: { account_id: 'CR7001', currency: 'USD', account_type: 'real' },
+        });
+        const normalRequest = requestBulkApi.getMockImplementation();
+        requestBulkApi.mockImplementation(options => options.payload.balance
+            ? Promise.resolve({ balance: { loginid: 'CR7001', currency: 'USD', balance: 0 } })
+            : normalRequest(options));
+        render(<BulkTrader />);
+        fireEvent.click(screen.getByRole('button', { name: 'Matches' }));
+        expect(await screen.findByText(/positive, freshly verified account balance/)).toBeInTheDocument();
+        expect(requestBulkApi.mock.calls.some(([{payload}]) => payload.proposal || payload.buy)).toBe(false);
+        expect(window.confirm).not.toHaveBeenCalled();
     });
 
     it('explains a missing authenticated account without silently placing an order', async () => {
@@ -208,15 +226,18 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
 
     it.each([
         ['Differs', 'MATCH_DIFF'],
+        ['Matches', 'MATCH_DIFF'],
         ['Over', 'OVER_UNDER'],
+        ['Under', 'OVER_UNDER'],
         ['Even', 'EVEN_ODD'],
+        ['Odd', 'EVEN_ODD'],
         ['Rise', 'RISE_FALL'],
+        ['Fall', 'RISE_FALL'],
     ])('automatically reveals reports after starting %s on mobile', async (button, type) => {
         const previousWidth = window.innerWidth;
         Object.defineProperty(window, 'innerWidth', { configurable: true, value: 375 });
         try {
             init({ id: 'VRTC7001' });
-            window.confirm.mockReturnValue(true);
             render(<BulkTrader />);
             const reportsToggle = screen.getByRole('button', { name: /View Summary \/ Transactions \/ Journal/ });
             expect(reportsToggle).toHaveAttribute('aria-expanded', 'false');
@@ -226,9 +247,11 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
             const tradeButton = screen.getByRole('button', { name: button });
             await waitFor(() => expect(tradeButton).toBeEnabled());
             fireEvent.click(tradeButton);
-            await waitFor(() => expect(window.confirm).toHaveBeenCalledTimes(1));
+            await waitFor(() => expect(window.confirm).not.toHaveBeenCalled());
             await waitFor(() => expect(reportsToggle).toHaveAttribute('aria-expanded', 'true'));
             expect(document.querySelector('.bulk-trader')).toHaveClass('bulk-trader--reports-open');
+            await waitFor(() => expect(requestBulkApi.mock.calls.some(([{payload}]) => payload.buy)).toBe(true));
+            expect(window.confirm).not.toHaveBeenCalled();
             // A report is now visible without clicking its toggle.
             expect(screen.getByRole('button', { name: /Hide reports/ })).toBeInTheDocument();
         } finally {
@@ -236,17 +259,19 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         }
     });
 
-    it('does not open reports for a cancelled trade confirmation', async () => {
+    it('does not open reports when validation rejects an invalid stake', async () => {
         const previousWidth = window.innerWidth;
         Object.defineProperty(window, 'innerWidth', { configurable: true, value: 375 });
         try {
             init({ id: 'VRTC7001' });
             render(<BulkTrader />);
+            fireEvent.change(screen.getByLabelText('STAKE'), { target: { value: '0' } });
             fireEvent.click(screen.getByRole('button', { name: 'Matches' }));
-            await waitFor(() => expect(window.confirm).toHaveBeenCalledTimes(1));
+            expect(await screen.findByText(/Enter a positive stake/)).toBeInTheDocument();
             expect(screen.getByRole('button', { name: /View Summary \/ Transactions \/ Journal/ }))
                 .toHaveAttribute('aria-expanded', 'false');
-            expect(document.querySelector('.bulk-trader')).not.toHaveClass('bulk-trader--reports-open');
+            expect(requestBulkApi.mock.calls.some(([{payload}]) => payload.proposal || payload.buy)).toBe(false);
+            expect(window.confirm).not.toHaveBeenCalled();
         } finally {
             Object.defineProperty(window, 'innerWidth', { configurable: true, value: previousWidth });
         }
@@ -254,7 +279,6 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
 
     it('allows another demo batch immediately after a rejected proposal', async () => {
         init({ id: 'VRTC7001' });
-        window.confirm.mockReturnValue(true);
         const normalRequest = requestBulkApi.getMockImplementation();
         let attempts = 0;
         requestBulkApi.mockImplementation(options => {
@@ -273,13 +297,12 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         expect(button).toBeEnabled();
 
         fireEvent.click(button);
-        await waitFor(() => expect(window.confirm).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(window.confirm).not.toHaveBeenCalled());
         await waitFor(() => expect(requestBulkApi.mock.calls.some(([{ payload }]) => payload.buy)).toBe(true));
     });
 
     it('continues a demo batch through two ordinary broker rejections', async () => {
         init({ id: 'VRTC7001' });
-        window.confirm.mockReturnValue(true);
         const normalRequest = requestBulkApi.getMockImplementation();
         let proposals = 0;
         requestBulkApi.mockImplementation(options => {
@@ -302,7 +325,6 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
 
     it('explains a second tap while a batch is still processing, without duplicating buys', async () => {
         init({ id: 'VRTC7001' });
-        window.confirm.mockReturnValue(true);
         const normalRequest = requestBulkApi.getMockImplementation();
         let confirmBuy;
         requestBulkApi.mockImplementation(options => {
@@ -317,7 +339,7 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         await waitFor(() => expect(typeof confirmBuy).toBe('function'));
         fireEvent.click(button);
         expect(screen.getByText(/previous batch is still processing/i)).toBeInTheDocument();
-        expect(window.confirm).toHaveBeenCalledTimes(1);
+        expect(window.confirm).not.toHaveBeenCalled();
         expect(requestBulkApi.mock.calls.filter(([{ payload }]) => payload.buy)).toHaveLength(1);
         await act(async () => confirmBuy({ buy: { contract_id: 45678, buy_price: 0.5 } }));
         await waitFor(() => expect(screen.getByText(/Maximum session orders reached/)).toBeInTheDocument());
@@ -325,7 +347,6 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
 
     it('blocks a new demo batch after an unconfirmed historical row, without replaying the old buy', async () => {
         init({ id: 'VRTC7001' });
-        window.confirm.mockReturnValue(true);
         sessionStorage.setItem('bulk-trader:records:VRTC7001', JSON.stringify([
             { localId: 'old-batch:0', status: 'unconfirmed', reason: 'Previous buy acknowledgement missing' },
         ]));

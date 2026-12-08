@@ -964,7 +964,7 @@ const BulkTrader = observer(() => {
                     </div>
                 {marketError && <p className='bulk-trader__market-error' role='status'>{marketError}</p>}
 
-                <div className='bulk-trader__trade-grid'>
+                <div className='bulk-trader__trade-grid bulk-trader__stake-duration'>
                     <label>Duration (Ticks)
                         <input type='number' min='1' max='10' step='1' disabled={configLocked} value={duration}
                             onChange={e => setDuration(e.target.value)} />
@@ -972,10 +972,6 @@ const BulkTrader = observer(() => {
                     <label>STAKE
                         <input type='number' min='0.01' step='0.01' disabled={configLocked} value={stake}
                             onChange={e => setStake(e.target.value)} />
-                    </label>
-                    <label>Batch Size
-                        <input type='number' min='1' max={LIMIT} step='1' disabled={configLocked} value={quantity}
-                            onChange={e => setQuantity(e.target.value)} />
                     </label>
                 </div>
 
@@ -991,7 +987,25 @@ const BulkTrader = observer(() => {
                             aria-label={'Select digit ' + n} aria-pressed={Number(prediction) === n}
                             disabled={configLocked} onClick={() => setPrediction(String(n))}>{n}</button>)}
                     </div>
-                <div className='bulk-trader__trade-grid bulk-trader__advanced-config'>
+                    <div className='bulk-trader__mode-control'>
+                    <label>Batch Mode
+                        <select value={batchMode} disabled={configLocked} onChange={e => update('batchMode', e.target.value)}>
+                            <option value='single'>Single Batch</option>
+                            <option value='continuous'>Continuous Batch</option>
+                        </select>
+                    </label>
+
+                        <div className='bulk-trader__mode-buttons' aria-label='Quick batch mode selection'>
+                            {[['single','Single Batch'],['continuous','Continuous Batch']].map(([value,label]) =>
+                                <button type='button' key={value} disabled={configLocked}
+                                    aria-pressed={batchMode === value} onClick={() => update('batchMode',value)}>{label}</button>)}
+                        </div>
+                    </div>
+                    <div className='bulk-trader__trade-grid bulk-trader__batch-grid'>
+                    <label>Batch Size
+                        <input type='number' min='1' max={LIMIT} step='1' disabled={configLocked} value={quantity}
+                            onChange={e => setQuantity(e.target.value)} />
+                    </label>
                     <label>Maximum Trades
                         <input type='number' min='1' max={LIMIT} step='1' disabled={configLocked} value={maxTrades}
                             onChange={e => update('maxTrades', e.target.value)} />
@@ -1000,12 +1014,9 @@ const BulkTrader = observer(() => {
                         <input type='number' min='1' max={LIMIT} step='1' disabled={configLocked} value={maxOpen}
                             onChange={e => update('maxOpen', e.target.value)} />
                     </label>
-                    <label>Batch Mode
-                        <select value={batchMode} disabled={configLocked} onChange={e => update('batchMode', e.target.value)}>
-                            <option value='single'>Single Batch</option>
-                            <option value='continuous'>Continuous Batch</option>
-                        </select>
-                    </label>
+
+                    </div>
+                <div className='bulk-trader__trade-grid bulk-trader__advanced-config'>
                     <div className='bulk-trader__risk-input'>
                         <label><input type='checkbox' checked={stopLossEnabled} disabled={configLocked}
                             onChange={e => update('stopLossEnabled', e.target.checked)} /> Stop Loss</label>
@@ -1175,6 +1186,7 @@ const BulkTrader = observer(() => {
 
                 {sessionId && <p className='bulk-trader__frequency-note'>Batches completed: {sessionProgress.batches} · Known entry ticks: {entryStats.known} · Largest same-entry-time group: {entryStats.largest}</p>}
 
+                <div className='bulk-trader__execution-feedback'>
                 {isReal && !isSimulated && <p className='bulk-trader__notice' role='alert'>
                     REAL MONEY: orders debit the selected account. Up to {REAL_LIMITS.trades} trades per batch.
                     Requested batch stake and each dispatch group are checked against the selected account balance. Deriv can reject purchases for insufficient
@@ -1193,6 +1205,7 @@ const BulkTrader = observer(() => {
                         Neither contract is offered on the selected market. Choose another market or trade type.
                     </p>}
                 {message && <p className='bulk-trader__feedback' role='status' aria-live='polite'>{message}</p>}
+                </div>
 
                     </div>
                 </section>

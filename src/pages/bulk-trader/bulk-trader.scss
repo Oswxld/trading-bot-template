@@ -506,3 +506,31 @@
         .bulk-trader__dispatch-button { flex-direction:column; min-height:43px; }
     }
 }
+
+.bulk-trader.bulk-trader--terminal {
+    .bulk-trader__stake-duration { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .bulk-trader__batch-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    .bulk-trader__mode-control { display:flex; flex-direction:column; gap:4px; }
+    .bulk-trader__mode-buttons { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px; padding:3px;
+        background:#171c25; border:1px solid #242a35; border-radius:5px; }
+    .bulk-trader__mode-buttons button { border:0; border-radius:4px; min-height:27px; padding:4px 3px;
+        color:#a9b0bd; background:transparent; font-family:inherit; font-size:11px; font-weight:500; cursor:pointer; }
+    .bulk-trader__mode-buttons button[aria-pressed='true'] { background:#494bd6; color:#fff; font-weight:600; }
+    .bulk-trader__mode-buttons button:disabled { opacity:.65; cursor:not-allowed; }
+    .bulk-trader__execution-feedback { min-width:0; }
+    .bulk-trader__execution-feedback > .bulk-trader__notice { margin-top:4px; }
+    @media(min-width:1024px) {
+        .bulk-trader__mode-control > label { flex-direction:row; align-items:center; justify-content:space-between; }
+        .bulk-trader__mode-control > label select { width:auto; max-width:56%; height:24px; font-size:10px; }
+        .bulk-trader__market-panel { overflow:hidden; }
+        .bulk-trader__analysis-header { flex:0 0 auto; }
+        .bulk-trader__analysis-body { flex:1 1 auto; min-height:0; overflow:auto; justify-content:safe center; scrollbar-width:thin; }
+        .bulk-trader__execution-dock { flex:0 0 auto; }
+        .bulk-trader__execution-feedback { max-height:70px; overflow:auto; scrollbar-width:thin; }
+    }
+    @media(min-width:1024px) and (max-height:650px) {
+        .bulk-trader__market-panel { overflow:auto; }
+        .bulk-trader__analysis-body { flex:1 0 auto; overflow:visible; }
+    }
+    @media(max-width:1023px) { .bulk-trader__mode-buttons { display:none; } }
+}

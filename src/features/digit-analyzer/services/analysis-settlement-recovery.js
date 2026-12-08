@@ -54,7 +54,13 @@ export function reconcileAnalysis({accountId,key,blockKey,identity,canObserve,re
                 const stillAllowed=()=>canObserve()&&Date.now()<deadline;
                 last.set(id,Date.now());
                 let reply;
-                try{reply=await requestStatus(id,stillAllowed);}catch{continue;}
+                let timer;
+                try{
+                    reply=await Promise.race([
+                        requestStatus(id,stillAllowed),
+                        new Promise(resolve=>{timer=setTimeout(()=>resolve(null),10000);})
+                    ]);
+                }catch{continue;}finally{clearTimeout(timer);}
                 if(!stillAllowed())break;
                 const contract=reply?.proposal_open_contract;
                 if(!isVerifiedSettlement(contract)||String(contract.contract_id)!==id)continue;

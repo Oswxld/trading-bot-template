@@ -351,14 +351,15 @@ const NextDigitTrader = ({
         if(!result||!mountedRef.current||readAccount().id!==id)return;
         setRecords(result.rows);
         setBlocked(result.blocked ? (result.unknown ? 'An earlier purchase has no verified contract ID. Check the Deriv statement.' : result.marker || 'Reconciling previous broker contracts…') : '');
-        if(result.recovered){
+        const changedSession=result.rows.some(row=>sessionRows.current.has(row.localId)&&JSON.stringify(sessionRows.current.get(row.localId))!==JSON.stringify(row));
+        if(result.recovered||changedSession){
             for(const row of result.rows)if(sessionRows.current.has(row.localId))sessionRows.current.set(row.localId,row);
             const m=analysisSessionMetrics([...sessionRows.current.values()]);
             if(sessionRows.current.size){
                 setSummary({count:m.settled,profit:m.profit});
                 setExecutionSummary(prev=>prev?{...prev,count:m.settled,profit:m.profit,purchased:m.purchased,open:m.open,pending:m.pending,exposure:m.exposure}:prev);
             }
-            log(id,'Verified '+result.recovered+' previous contract settlement(s) directly with Deriv.');
+            if(result.recovered)log(id,'Verified '+result.recovered+' previous contract settlement(s) directly with Deriv.');
             if(!armingRef.current&&!runRef.current)setStatus(result.blocked?'Reconciling previous broker contracts…':'Previous contracts reconciled. Press Run to start a new session.');
         }
     };

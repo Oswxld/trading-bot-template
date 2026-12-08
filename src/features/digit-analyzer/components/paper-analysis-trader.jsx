@@ -94,11 +94,12 @@ export default function PaperAnalysisTrader({family,symbol,marketName,ticks,late
  function publishRecovered(a,result){
   if(!result||!mounted.current||!samePaperAccount(a,paperAccount()))return;
   setRecords(result.rows);setBlocked(result.blocked);
-  if(result.recovered){
+  const changedSession=result.rows.some(row=>full.current.has(row.localId)&&JSON.stringify(full.current.get(row.localId))!==JSON.stringify(row));
+if(result.recovered||changedSession){
    for(const row of result.rows)if(full.current.has(row.localId))full.current.set(row.localId,row);
    const m=analysisSessionMetrics([...full.current.values()]);
    if(full.current.size)setSummary(prev=>prev?{...prev,settled:m.settled,profit:m.profit,purchased:m.purchased,wins:m.wins,losses:m.losses,open:m.open,pending:m.pending,exposure:m.exposure,balance:paperBalance(a)}:prev);
-   log(a,'Verified '+result.recovered+' previous simulated settlement(s) using the isolated simulator.');
+   if(result.recovered)log(a,'Verified '+result.recovered+' previous simulated settlement(s) using the isolated simulator.');
    if(!arming.current&&!runRef.current)setStatus(result.blocked?'Reconciling simulated contracts…':'Simulated contracts reconciled. Press Run to start a new session.');
   }
  }

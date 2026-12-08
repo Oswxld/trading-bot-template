@@ -172,11 +172,12 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
   if(!result||!mounted.current||accountNow().id!==id)return;
   setRecords(result.rows.filter(own));
   setBlocked(result.blocked?(result.unknown?'An earlier purchase has no verified contract ID. Check the Deriv statement.':result.marker||'Reconciling previous broker contracts…'):'');
-  if(result.recovered){
+  const changedSession=result.rows.some(row=>archive.current.has(row.localId)&&JSON.stringify(archive.current.get(row.localId))!==JSON.stringify(row));
+if(result.recovered||changedSession){
    for(const row of result.rows)if(archive.current.has(row.localId))archive.current.set(row.localId,row);
    const m=analysisSessionMetrics([...archive.current.values()]);
    if(archive.current.size)setSummary(prev=>({...prev,count:m.settled,profit:m.profit,purchased:m.purchased,wins:m.wins,lost:m.losses,open:m.open,pending:m.pending,exposure:m.exposure}));
-   log(id,'Verified '+result.recovered+' previous contract settlement(s) directly with Deriv.');
+   if(result.recovered)log(id,'Verified '+result.recovered+' previous contract settlement(s) directly with Deriv.');
    if(!armRef.current&&!runRef.current)setStatus(result.blocked?'Reconciling previous broker contracts…':'Previous contracts reconciled. Press Run to start a new session.');
   }
  }

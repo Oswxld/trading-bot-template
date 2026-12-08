@@ -164,44 +164,28 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         expect(window.confirm).not.toHaveBeenCalled();
     });
 
-    it('relabels the SAME live tick history immediately when the trade type or prediction changes', async () => {
+    it('keeps actual recent digits independent of trade type and updates on each new tick', async () => {
         init({ id: 'VRTC7001' });
         render(<BulkTrader />);
-
         await waitFor(() => expect(api_base.api.send.mock.calls.some(
             ([payload]) => Boolean(payload.ticks_history)
         )).toBe(true));
         const request = api_base.api.send.mock.calls.find(([payload]) => payload.ticks_history)[0];
         act(() => api_base.api.emit({
-            msg_type: 'history',
-            req_id: request.req_id,
-            pip_size: 2,
-            history: { prices: [100.01, 100.02, 100.05, 100.07, 100.08, 100.09] },
+            msg_type: 'history', req_id: request.req_id, pip_size: 2,
+            subscription: { id: 'history-stream' },
+            history: { prices: [100.01, 100.02, 100.05, 100.07, 100.08, 100.09], times: [1, 2, 3, 4, 5, 6] },
         }));
-        const badges = () => [...document.querySelectorAll('.bulk-trader__recent span')];
-        const letters = () => badges().map(node => node.textContent).join('');
-
-        expect(letters()).toBe('DDMDDD');
-        expect(screen.getByLabelText('Recent tick results for Matches/Differs')).toBeInTheDocument();
-
+        const digits = () => [...document.querySelectorAll('.bulk-trader__recent span')].map(node => node.textContent).join('');
+        expect(digits()).toBe('125789');
+        expect(screen.getByLabelText('Recent market digits')).toBeInTheDocument();
         fireEvent.change(screen.getByLabelText('TRADE TYPE'), { target: { value: 'OVER_UNDER' } });
-        expect(letters()).toBe('UU=OOO');
-        expect(screen.getByLabelText('Recent tick results for Over/Under')).toBeInTheDocument();
-        expect(badges()[0]).toHaveClass('bulk-trader__recent-primary');
-        expect(badges()[2]).toHaveClass('bulk-trader__recent-neutral');
-        expect(badges()[3]).toHaveClass('bulk-trader__recent-secondary');
-
         fireEvent.change(screen.getByLabelText('PREDICTION'), { target: { value: '7' } });
-        expect(letters()).toBe('UUU=OO');
-
-        fireEvent.change(screen.getByLabelText('TRADE TYPE'), { target: { value: 'EVEN_ODD' } });
-        expect(letters()).toBe('OEOOEO');
-        expect(screen.getByLabelText('Recent tick results for Even/Odd')).toBeInTheDocument();
-        expect(badges()[1]).toHaveClass('bulk-trader__recent-primary');
-        expect(badges()[0]).toHaveClass('bulk-trader__recent-secondary');
-
-        fireEvent.change(screen.getByLabelText('TRADE TYPE'), { target: { value: 'MATCH_DIFF' } });
-        expect(letters()).toBe('DDDMDD');
+        expect(digits()).toBe('125789');
+        act(() => api_base.api.emit({ msg_type: 'tick', subscription: { id: 'history-stream' },
+            tick: { symbol: 'R_100', quote: 100.10, pip_size: 2, epoch: 7 } }));
+        expect(digits()).toBe('1257890');
+        expect(screen.getByLabelText('Latest digit 0')).toHaveClass('bulk-trader__recent-latest');
     });
 
     it.each([

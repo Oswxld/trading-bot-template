@@ -143,7 +143,7 @@
 
     &__digits {
         display: grid;
-        grid-template-columns: repeat(10, minmax(0, 1fr));
+        grid-template-columns: repeat(5, minmax(0, 1fr));
         margin-top: 16px;
         gap: 8px;
         align-items: start;
@@ -171,40 +171,33 @@
         position: relative;
         b { font-size: clamp(14px, 1.25vw, 18px); line-height: 1.25; }
         small { font-size: 9px; font-weight: 700; }
-        &--top { border-color: #35d3bb; box-shadow: 0 1px 8px #35d3bb88; }
-        &--second { border-color: #4c91ff; box-shadow: 0 1px 8px #4c91ff88; }
-        &--third { border-color: #fb575f; box-shadow: 0 1px 8px #fb575f88; }
-        &--active {
-            color: #fff;
-            background: #24218a;
-            border-color: #574bff;
-            box-shadow: 0 1px 9px #665affaa, inset 0 0 0 3px #3025a5;
-        }
+        &--top { border-color: #00a878; }
+        &--second { border-color: #e8aa26; }
+        &--third { border-color: #929baa; }
+        &--least { border-color: #f6465d; }
     }
-    &__tick-indicator { font-size: 10px; color: #fe4551; margin-top: 8px; }
-
+    &__tick-indicator { font-size: 12px; color: #6366f1; height: 15px; line-height: 15px; }
+    &__rank-legend, &__analysis-stats {
+        display: flex; justify-content: space-around; flex-wrap: wrap; gap: 6px;
+        margin: 6px 0; font-size: 11px;
+    }
+    &__rank-legend {
+        .rank-first { color: #00a878; } .rank-second { color: #b27a00; }
+        .rank-third { color: #929baa; } .rank-least { color: #f6465d; }
+    }
+    &__frequency-note { text-align: center; font-size: 10px; color: var(--text-general, #555); margin: 4px 0 8px; }
+    &__custom-analysis { display: flex; gap: 4px; }
+    &__custom-analysis input { min-width: 0; flex: 1; }
+    &__custom-analysis button { padding: 0 8px; }
     &__recent {
-        display: flex;
-        gap: 7px;
-        justify-content: center;
-        align-items: center;
-        min-height: 36px;
-        margin: 0 auto 6px;
+        display: grid; grid-template-columns: repeat(15, minmax(0, 1fr)); gap: 3px;
+        max-width: 470px; margin: 6px auto;
         span {
-            background: #48b2b2;
-            color: #fff;
-            text-align: center;
-            border-radius: 3px;
-            line-height: 25px;
-            height: 25px;
-            width: 25px;
-            font-weight: 700;
-            font-size: 13px;
+            background: #363b45; color: #fff; text-align: center;
+            border-radius: 3px; line-height: 22px; min-width: 0;
+            font-size: 11px; font-weight: 700;
         }
-        // The first action in each digit pair is teal; the second is red.
-        // Equality in Over/Under is neither outcome, so show it neutrally.
-        .bulk-trader__recent-secondary { background: #e9444c; }
-        .bulk-trader__recent-neutral { background: #737d89; }
+        .bulk-trader__recent-latest { background: #6366f1; }
     }
 
     &__trade-grid {
@@ -283,8 +276,8 @@
 
     @media (max-width: 380px) {
         &__digits { gap: 0; }
-        &__digit { width: 28px; height: 28px; b { font-size: 11px; } small { font-size: 7px; } }
-        &__recent { gap: 4px; span { width: 22px; height: 22px; line-height: 22px; } }
+        &__digit { width: 40px; height: 40px; b { font-size: 12px; } small { font-size: 9px; } }
+        &__recent { gap: 2px; span { line-height: 19px; } }
     }
 }
 

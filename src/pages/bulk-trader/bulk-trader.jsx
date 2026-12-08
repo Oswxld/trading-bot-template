@@ -21,7 +21,8 @@ import { requestBulkApi } from './bulk-api-request';
 import { makePendingBulkRecord, recoverInterruptedBulkRecords, upsertBulkRecord } from './bulk-trade-records';
 import { runBoundedBulkOperations } from './bulk-execution';
 import BulkReports from './bulk-reports';
-import { getRecentTickOutcome } from './recent-tick-outcomes';
+import { ANALYSIS_PRESETS, validSampleSize } from './bulk-digit-window';
+import { useBulkMarketAnalysis } from './use-bulk-market-analysis';
 import './bulk-trader.scss';
 
 /**
@@ -59,12 +60,8 @@ let nextRequestId = Math.floor(Math.random() * 10000000) + 50000000;
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const messageFor = e => e?.message || e?.error?.message || 'The trading request was rejected.';
-const digitsFrom = (price, pipSize = 2) => {
-    const number = Number(price);
-    if (!Number.isFinite(number)) return null;
-    const decimals = Number.isInteger(Number(pipSize)) ? Math.max(0, Math.min(8, Number(pipSize))) : 2;
-    return Number(number.toFixed(decimals).slice(-1));
-};
+const getBulkApi = () => api_base.api;
+const nextBulkAnalysisId = () => ++nextRequestId;
 const fromStorage = (accountId, type, recoverInterrupted = false) => {
     if (!accountId) return [];
     try {
@@ -101,8 +98,8 @@ const BulkTrader = observer(() => {
     const [duration, setDuration] = useState('1');
     const [stake, setStake] = useState('0.50');
     const [quantity, setQuantity] = useState('1');
-    const [ticks, setTicks] = useState([]);
-    const [currentPrice, setCurrentPrice] = useState('—');
+    const [customAnalysis, setCustomAnalysis] = useState(false);
+    const [customDraft, setCustomDraft] = useState('1000');
     const [marketError, setMarketError] = useState('');
     const [status, setStatus] = useState('idle');
     // Show reports by default on larger screens; keep the entire trade form
@@ -432,63 +429,10 @@ const BulkTrader = observer(() => {
         return () => { cancelled = true; };
     }, [market, activeAccountId]);
 
-    // Live 1,000-tick (configurable) last-digit distribution plus recent outcomes.
-    // The WebSocket subscription is forgotten when the market/window changes.
-    useEffect(() => {
-        let cancelled = false;
-        let apiInUse;
-        let subId = null;
-        let listener;
-        const id = ++nextRequestId;
-        const count = Math.min(5000, Math.max(10, Number(sampleSize) || 1000));
-        setTicks([]);
-        setCurrentPrice('—');
-        const subscribe = async () => {
-            for (let attempt = 0; attempt < 12 && !cancelled; attempt++) {
-                const api = api_base.api;
-                if (api?.connection?.readyState === 1) {
-                    apiInUse = api;
-                    listener = api.onMessage().subscribe(event => {
-                        const data = event?.data || event;
-                        if (cancelled) return;
-                        const belongs = Number(data?.req_id) === id || (subId && data?.subscription?.id === subId);
-                        if (!belongs) return;
-                        if (data?.subscription?.id) subId = data.subscription.id;
-                        if (data.error) {
-                            setMarketError(messageFor(data.error));
-                            return;
-                        }
-                        if (data.msg_type === 'history' && Array.isArray(data.history?.prices)) {
-                            const pip = Number(data.pip_size ?? markets.find(item => item.value === market)?.pipSize ?? 2);
-                            const digits = data.history.prices.map(price => digitsFrom(price, pip)).filter(digit => digit !== null);
-                            setTicks(digits.slice(-count));
-                            const last = data.history.prices[data.history.prices.length - 1];
-                            if (last !== undefined) setCurrentPrice(Number(last).toFixed(Math.max(0, Math.min(8, pip))));
-                        }
-                        if (data.msg_type === 'tick' && data.tick && (!data.tick.symbol || data.tick.symbol === market)) {
-                            const pip = Number(data.tick.pip_size ?? markets.find(item => item.value === market)?.pipSize ?? 2);
-                            const digit = digitsFrom(data.tick.quote, pip);
-                            if (digit === null) return;
-                            setTicks(previous => [...previous, digit].slice(-count));
-                            setCurrentPrice(Number(data.tick.quote).toFixed(Math.max(0, Math.min(8, pip))));
-                        }
-                    });
-                    try { api.send({ ticks_history: market, end: 'latest', style: 'ticks', count, subscribe: 1, req_id: id }); }
-                    catch (error) { if (!cancelled) setMarketError(messageFor(error)); }
-                    return;
-                }
-                await delay(700);
-            }
-        };
-        subscribe();
-        return () => {
-            cancelled = true;
-            listener?.unsubscribe?.();
-            if (apiInUse?.connection?.readyState === 1 && subId) {
-                try { apiInUse.send({ forget: subId }); } catch { /* socket closed */ }
-            }
-        };
-    }, [market, sampleSize, markets, activeAccountId]);
+    const analysis = useBulkMarketAnalysis({ getApi: getBulkApi, nextId: nextBulkAnalysisId,
+        market, size: sampleSize, accountId: activeAccountId });
+    const { counts, sampleCount, topThree, lowest, lastDigit, currentPrice, recent } = analysis;
+    const percentage = count => sampleCount ? (100 * count / sampleCount).toFixed(1) + '%' : '—';
 
     const stakeValue = Number(stake);
     const numberTrades = Number(quantity);
@@ -500,10 +444,6 @@ const BulkTrader = observer(() => {
         Number.isInteger(sample) && sample >= 10 && sample <= 5000 &&
         /^[0-9]$/.test(prediction);
     const exposure = valid ? stakeValue * numberTrades : 0;
-    const counts = Array.from({ length: 10 }, (_, n) => ticks.filter(d => d === n).length);
-    const sampleCount = ticks.length;
-    const lastDigit = sampleCount ? ticks[sampleCount - 1] : null;
-    const topThree = counts.map((count, index) => [count, index]).sort((a, b) => b[0] - a[0]).slice(0, 3).map(i => i[1]);
     const currentSelection = TRADE_TYPES.find(item => item.value === tradeType) || TRADE_TYPES[0];
     const chosenMarket = markets.find(item => item.value === market);
     const isRunning = status === 'running';
@@ -907,9 +847,22 @@ const BulkTrader = observer(() => {
                             {TRADE_TYPES.map(item => <option value={item.value} key={item.value}>{item.label}</option>)}
                         </select>
                     </label>
-                    <label>NUMBER OF TICKS
-                        <input type='number' value={sampleSize} min='10' max='5000' step='1'
-                            disabled={isRunning} onChange={e => setSampleSize(e.target.value)} />
+                    <label>ANALYSIS TICKS
+                        <select value={customAnalysis ? 'custom' : sampleSize} onChange={e => {
+                            const value = e.target.value;
+                            setCustomAnalysis(value === 'custom');
+                            if (value !== 'custom') setSampleSize(value);
+                            else setCustomDraft(sampleSize);
+                        }}>
+                            {ANALYSIS_PRESETS.map(n => <option key={n} value={n}>{n.toLocaleString('en-US')}</option>)}
+                            <option value='custom'>Custom</option>
+                        </select>
+                        {customAnalysis && <span className='bulk-trader__custom-analysis'>
+                            <input aria-label='Custom analysis ticks' type='number' min='10' max='5000' step='1'
+                                value={customDraft} onChange={e => setCustomDraft(e.target.value)} />
+                            <button type='button' disabled={!validSampleSize(customDraft)}
+                                onClick={() => setSampleSize(String(Number(customDraft)))}>Apply</button>
+                        </span>}
                     </label>
                     <label>PREDICTION
                         <select value={prediction} disabled={isRunning || tradeType === 'EVEN_ODD' || tradeType === 'RISE_FALL'}
@@ -922,35 +875,49 @@ const BulkTrader = observer(() => {
                 <div className='bulk-trader__live'>
                     <span>CURRENT TICK</span>
                     <strong>{currentPrice}</strong>
+                    <span role='status' className='bulk-trader__analysis-status'>
+                        {sampleCount}/{sampleSize} ticks · {analysis.status}
+                    </span>
+                    {analysis.error && <span>{analysis.error}</span>}
                 </div>
                 <div className='bulk-trader__digits'>
                     {counts.map((count, digit) => (
                         <div key={digit} className='bulk-trader__digit-cell'>
+                            <span className='bulk-trader__tick-indicator' aria-hidden={digit !== lastDigit}
+                                aria-label={digit === lastDigit ? 'Latest digit' : undefined}>
+                                {digit === lastDigit ? '▼' : ''}
+                            </span>
                             <div className={['bulk-trader__digit',
-                                digit === lastDigit ? 'bulk-trader__digit--active' : '',
                                 topThree[0] === digit ? 'bulk-trader__digit--top' : '',
                                 topThree[1] === digit ? 'bulk-trader__digit--second' : '',
-                                topThree[2] === digit ? 'bulk-trader__digit--third' : ''
-                            ].join(' ')} title={`${count} of ${sampleCount} ticks`}>
+                                topThree[2] === digit ? 'bulk-trader__digit--third' : '',
+                                lowest === digit ? 'bulk-trader__digit--least' : ''
+                            ].join(' ')} title={count + ' of ' + sampleCount + ' ticks'}>
                                 <b>{digit}</b>
-                                <small>{sampleCount ? (100 * count / sampleCount).toFixed(1) : '0.0'}%</small>
+                                <small>{percentage(count)}</small>
                             </div>
-                            {digit === lastDigit && <span className='bulk-trader__tick-indicator' aria-label='Latest digit'>▲</span>}
                         </div>
                     ))}
                 </div>
-                <div className='bulk-trader__recent' aria-label={`Recent tick results for ${currentSelection.label}`}>
-                    {ticks.slice(-8).map((digit, index) => {
-                        const outcome = getRecentTickOutcome(digit, tradeType, prediction);
-                        return (
-                            <span key={index} className={`bulk-trader__recent-${outcome.tone}`}
-                                title={`Digit ${digit}: ${outcome.description}`}
-                                aria-label={`Digit ${digit}: ${outcome.description}`}>
-                                {outcome.letter}
-                            </span>
-                        );
-                    })}
+                <div className='bulk-trader__rank-legend' aria-label='Historical frequency rankings'>
+                    <span className='rank-first'>● 1st</span><span className='rank-second'>● 2nd</span>
+                    <span className='rank-third'>● 3rd</span><span className='rank-least'>● Least</span>
                 </div>
+                <div className='bulk-trader__recent' aria-label='Recent market digits'>
+                    {recent.map((digit, index) => (
+                        <span key={index} className={index === recent.length - 1 ? 'bulk-trader__recent-latest' : ''}
+                            aria-label={index === recent.length - 1 ? 'Latest digit ' + digit : 'Digit ' + digit}>
+                            {digit}
+                        </span>
+                    ))}
+                </div>
+                <div className='bulk-trader__analysis-stats'>
+                    <span>Even <b>{percentage(analysis.even)}</b></span>
+                    <span>Odd <b>{percentage(analysis.odd)}</b></span>
+                    <span>0–4 <b>{percentage(analysis.low)}</b></span>
+                    <span>5–9 <b>{percentage(analysis.high)}</b></span>
+                </div>
+                <p className='bulk-trader__frequency-note'>Historical frequencies, not next-tick predictions.</p>
                 <div className='bulk-trader__trade-grid'>
                     <label>TICKS
                         <input type='number' min='1' max='10' step='1' disabled={isRunning} value={duration}

@@ -28,7 +28,7 @@ export function entryTickStats(rows,sessionId){
 export async function runCapacityBatches({config,shouldContinue,getOpenCount,getBudget,verifyFunds,execute,onProgress=()=>{},onWait=()=>{},onBatch=()=>{},onBeforeBatch=()=>{},now=Date.now,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),openWaitMs=120000}){
     const total=sessionTarget(config);
     if(!Number.isInteger(total)||total<1||total>2000||!Number.isInteger(config.batchSize)||config.batchSize<1||config.batchSize>2000||!Number.isInteger(config.maxOpen)||config.maxOpen<1||config.maxOpen>2000)throw Error('Invalid session dispatch limits.');
-    let started=0,completed=0,active=0,peakInFlight=0,batches=0,confirmed=0,reason='',fatal=null;
+    let started=0,completed=0,active=0,peakInFlight=0,batches=0,confirmed=0,notDispatched=0,reason='',fatal=null;
     const startedAt=now();
     const report=()=>onProgress({total,started,completed,active,peakInFlight,batches,confirmed});
     while(started<total&&shouldContinue()){
@@ -60,7 +60,7 @@ export async function runCapacityBatches({config,shouldContinue,getOpenCount,get
             started+=size;active=size;peakInFlight=Math.max(peakInFlight,active);report();
             const results=await Promise.allSettled(Array.from({length:size},(_,offset)=>(async()=>{
                 try{
-                    if(!shouldContinue())return;
+                    if(fatal||!shouldContinue()){notDispatched++;return;}
                     const result=await execute(first+offset,batchNumber);
                     if(result===true){confirmed++;batchConfirmed++;}
                 }catch(error){fatal=error;throw error;}
@@ -73,5 +73,5 @@ export async function runCapacityBatches({config,shouldContinue,getOpenCount,get
         // Do not repeat a completely rejected batch unattended.
         if(config.batchMode==='continuous'&&batchConfirmed===0&&started<total){reason='No purchases confirmed in the last batch; continuous execution stopped.';break;}
     }
-    return {total,started,completed,active,peakInFlight,batches,confirmed,reason,elapsedMs:now()-startedAt};
+    return {total,started,completed,active,peakInFlight,batches,confirmed,notDispatched,reason,elapsedMs:now()-startedAt};
 }

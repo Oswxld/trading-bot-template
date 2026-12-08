@@ -203,6 +203,9 @@ const BulkTrader = observer(() => {
         setRecords(recordsRef.current);
         setJournal(fromStorage(activeAccountId, 'journal'));
         setReportAccount(activeAccountId);
+        setSessionId(null);
+        setSessionProgress({ total: 0, batches: 0 });
+        setProgress(0);
     }, [activeAccountId]);
 
     useEffect(() => {
@@ -554,6 +557,8 @@ const BulkTrader = observer(() => {
         if (previousUnconfirmed) {
             log('A previous demo purchase is still unconfirmed. Beginning a separate new batch; previous purchases will NOT be retried automatically.');
         }
+        // Recheck after asynchronous simulation initialization; a second tap must not start another session.
+        if (runRef.current || preflightRef.current) return;
         // The exact account, transport and mode must stay unchanged throughout a run.
         const identitySafe = () => mountedRef.current && activeAccountRef.current === activeAccountId &&
             localStorage.getItem('active_loginid') === activeAccountId &&
@@ -623,7 +628,7 @@ const BulkTrader = observer(() => {
         let firstFailureReason = '';
         const isSafe = () => identitySafe() && !stopRef.current;
         const usedProposalIds = new Set();
-        const confirmedContractIds = new Set();
+        const confirmedContractIds = new Set(recordsRef.current.filter(row => row.contractId).map(row => String(row.contractId)));
 
         const onThrottle = waitMs => {
             if (!mountedRef.current || activeAccountRef.current !== activeAccountId ||
@@ -807,7 +812,7 @@ const BulkTrader = observer(() => {
                 ? ' URGENT: Some buys might have executed; reconcile against the Deriv account statement before another batch.' : '';
             const completion = (stopped ? 'Stopped' : 'Completed') + '. ' + stats.completed + '/' + stats.total +
                 ' operations processed in ' + elapsedSeconds + 's; ' + successes + ' confirmed, ' + rejected +
-                ' failed, ' + unconfirmed + ' UNCONFIRMED, ' + skipped + ' skipped. Completed batches: ' +
+                ' failed, ' + unconfirmed + ' UNCONFIRMED, ' + (skipped + stats.notDispatched) + ' skipped. Completed batches: ' +
                 stats.batches + '. Peak concurrent operations: ' + stats.peakInFlight + '.' +
                 (stats.reason ? ' ' + stats.reason : '') + (firstFailureReason ? ' First failure: ' + firstFailureReason + '.' : '') + reconcileWarning;
             if (mountedRef.current && activeAccountRef.current === activeAccountId) {
@@ -1003,7 +1008,8 @@ const BulkTrader = observer(() => {
                     <h2>1-Click Instant Dispatch</h2>
                     <p className='bulk-trader__dispatch-exposure'>
                         {accountLabel} · {valid ? numberTrades : '—'} trades × {valid ? stakeValue.toFixed(2) : '—'} {currency}
-                        {' · Total '}{valid ? exposure.toFixed(2) : '—'} {currency}
+                        {' · Per batch '}{valid ? exposure.toFixed(2) : '—'} {currency}
+                        {batchMode === 'continuous' && valid && <> · Up to {maxTrades} operations / {(stakeValue * Number(maxTrades)).toFixed(2)} {currency} cumulative stake</>}
                     </p>
                     {isReal && !isSimulated && <p className='bulk-trader__real-dispatch-warning' role='note'>
                         Real money — tapping a trade button submits orders without another confirmation.

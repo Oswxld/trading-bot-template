@@ -39,7 +39,7 @@ describe('capacity-driven Bulk Trader scheduling (mock execution only)',()=>{
         let stopped=false;
         const r=await runCapacityBatches({...common,config:{...cfg,maxOpen:5},
             shouldContinue:()=>!stopped,execute:async()=>{stopped=true;return true;}});
-        expect(r.confirmed).toBe(1);expect(r.started).toBe(5);
+        expect(r.confirmed).toBe(1);expect(r.started).toBe(5);expect(r.notDispatched).toBe(4);
         expect(entryTickStats([{sessionId:'s',contractId:'1',batchNumber:1,entryTickTime:2},
             {sessionId:'s',contractId:'2',batchNumber:1,entryTickTime:2},
             {sessionId:'s',contractId:'3',batchNumber:2,entryTickTime:2}], 's')).toMatchObject({known:3,largest:2});

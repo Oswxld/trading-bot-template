@@ -71,6 +71,7 @@ const init = ({ id, cachedAccount = null, clientVirtual = 1, isAuthorized = true
             is_logged_in: true,
         },
     });
+    let proposalCount = 0, purchaseCount = 0;
     requestBulkApi.mockImplementation(({ payload }) => {
         if (payload.contracts_for) return Promise.resolve({
             contracts_for: { available: [
@@ -85,10 +86,10 @@ const init = ({ id, cachedAccount = null, clientVirtual = 1, isAuthorized = true
             balance: { loginid: id, currency: 'USD', balance: 100 },
         });
         if (payload.proposal) return Promise.resolve({
-            proposal: { id: 'p123', ask_price: 0.5 },
+            proposal: { id: 'p' + (123 + proposalCount++), ask_price: 0.5 },
         });
         if (payload.buy) return Promise.resolve({
-            buy: { contract_id: 873352, buy_price: 0.5 },
+            buy: { contract_id: 873352 + purchaseCount++, buy_price: 0.5 },
         });
         if (payload.proposal_open_contract) return Promise.resolve({});
         return Promise.resolve({});
@@ -371,6 +372,28 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         render(<BulkTrader />);
         await waitFor(() => expect(screen.getByRole('button',{name:'Under 8'})).toHaveTextContent('1.90×'), {timeout:3000});
         expect(requestBulkApi.mock.calls.some(([{payload}]) => payload.buy)).toBe(false);
+    });
+
+    it('connects continuous batches to the selected maximum operations', async () => {
+        init({ id: 'VRTC7001' });
+        render(<BulkTrader />);
+        fireEvent.change(screen.getByLabelText('Batch Mode'), {target:{value:'continuous'}});
+        fireEvent.change(screen.getByLabelText('Batch Size'), {target:{value:'2'}});
+        fireEvent.change(screen.getByLabelText('Maximum Trades'), {target:{value:'5'}});
+        fireEvent.click(screen.getByRole('button',{name:'Under 8'}));
+        await waitFor(() => expect(screen.getByText(/Completed[.] 5[/]5 operations/)).toBeInTheDocument());
+        const buys=requestBulkApi.mock.calls.filter(([{payload}])=>payload.buy);
+        expect(buys).toHaveLength(5);
+        expect(new Set(buys.map(([{payload}])=>payload.buy)).size).toBe(5);
+    });
+    it('blocks an enabled but not yet connected risk limit before a buy', async () => {
+        init({ id: 'VRTC7001' });
+        render(<BulkTrader />);
+        fireEvent.click(screen.getByLabelText('Stop Loss'));
+        fireEvent.change(screen.getByLabelText('Stop Loss amount'), {target:{value:'10'}});
+        fireEvent.click(screen.getByRole('button',{name:'Over 4'}));
+        expect(requestBulkApi.mock.calls.some(([{payload}])=>payload.buy)).toBe(false);
+        expect(screen.getAllByText(/staged settings/).length).toBeGreaterThan(0);
     });
 
 });

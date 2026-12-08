@@ -11,7 +11,7 @@ export default function BulkApiStatus({ readBudget, isConnected, running, waitin
         const timer = setInterval(refresh, 250);
         return () => clearInterval(timer);
     }, [readBudget, isConnected]);
-    const state = describeCapacity(sample.budget, sample.connected);
+    const state = describeCapacity(sample.budget, sample.connected, simulated?2:1);
     const { title, detail: next } = capacityStatus(state, running, waiting, simulated);
     const diagnostic = state.lastRateLimit;
     const settlementText = open>0 ? (state.settlementWaitMs>0 ? ' Live settlement updates remain active; direct status checks resume when shared API capacity returns.' : ' Existing contracts: settlement checks have priority and can continue within the shared allowance.') : '';
@@ -29,7 +29,7 @@ export default function BulkApiStatus({ readBudget, isConnected, running, waitin
                 <span>Requests/min: <b>{sample.budget.minuteUsed}/{sample.budget.minuteLimit}</b></span>
                 <span>Requests/hour (local): <b>{sample.budget.hourUsed}/{sample.budget.hourLimit}</b></span>
             </div>
-            <small>{next}{settlementText}{diagnosticText} {!state.ready && sample.connected && 'Countdown estimates capacity for a new proposal + buy; broker limits may change.'}</small>
+            <small>{next}{settlementText}{diagnosticText} {!state.ready && sample.connected && (simulated?'Countdown estimates capacity for a new proposal + buy.':'Countdown estimates capacity for a direct buy; broker limits may change.')}</small>
         </details> : <>
         <div className='bulk-trader__api-status-metrics'>
             <span>Open: <b>{open}/{maxOpen}</b></span>
@@ -37,7 +37,7 @@ export default function BulkApiStatus({ readBudget, isConnected, running, waitin
             <span>Requests/min: <b>{sample.budget.minuteUsed}/{sample.budget.minuteLimit}</b></span>
             <span>Requests/hour (local): <b>{sample.budget.hourUsed}/{sample.budget.hourLimit}</b></span>
         </div>
-        <small>{next}{settlementText}{diagnosticText} {!state.ready && sample.connected && 'Countdown estimates capacity for a new proposal + buy; broker limits may change.'}</small>
+        <small>{next}{settlementText}{diagnosticText} {!state.ready && sample.connected && (simulated?'Countdown estimates capacity for a new proposal + buy.':'Countdown estimates capacity for a direct buy; broker limits may change.')}</small>
         </>}
         {compact && !state.ready && <small>{next}{settlementText}</small>}
     </div>;

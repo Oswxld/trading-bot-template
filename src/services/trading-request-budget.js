@@ -215,6 +215,7 @@ export const tradingBudgetSnapshot = () => {
         purchaseHourLimit:PURCHASE_LIMITS.hour,
         settlementReserve:SETTLEMENT_RESERVE,
         settlementWaitMs:waitNeeded(now,true),
+        nextPurchaseWaitMs:tradingCapacityWaitMs(PURCHASE_LIMITS.minute,1,now,PURCHASE_LIMITS.hour),
         nextOperationWaitMs: tradingCapacityWaitMs(PURCHASE_LIMITS.minute,2,now,PURCHASE_LIMITS.hour),
     };
 };

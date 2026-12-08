@@ -6,6 +6,7 @@ const common={shouldContinue:()=>true,getOpenCount:()=>0,getBudget:()=>budget,ve
 describe('capacity-driven Bulk Trader scheduling (mock execution only)',()=>{
     it('derives concurrency from available requests and open slots',()=>{
         expect(operationCapacity(budget,0,2000,2000)).toBe(120);
+        expect(operationCapacity({...budget,purchaseMinuteLimit:72},0,2000,2000,1)).toBe(72);
         expect(operationCapacity(budget,7,10,100)).toBe(3);
         expect(operationCapacity({...budget,minuteUsed:239},0,20,20)).toBe(0);
         expect(operationCapacity({...budget,backoffRemainingMs:1},0,20,20)).toBe(0);

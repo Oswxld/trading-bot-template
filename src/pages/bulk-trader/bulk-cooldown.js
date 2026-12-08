@@ -6,18 +6,18 @@ export function formatCooldown(ms){
     return h?pad(h)+':'+pad(m)+':'+pad(s):pad(m)+':'+pad(s);
 }
 
-export function describeCapacity(snapshot,connected){
+export function describeCapacity(snapshot,connected,requestsPerOperation=2){
     const minute=Math.max(0,(snapshot?.purchaseMinuteLimit??snapshot?.minuteLimit??0)-(snapshot?.minuteUsed??0));
     const hour=Math.max(0,(snapshot?.purchaseHourLimit??snapshot?.hourLimit??0)-(snapshot?.hourUsed??0));
-    const wait=Math.max(0,snapshot?.backoffRemainingMs||0,snapshot?.nextOperationWaitMs||0);
-    const ready=connected&&wait===0&&Math.min(minute,hour)>=2;
+    const wait=Math.max(0,snapshot?.backoffRemainingMs||0,(requestsPerOperation===1?snapshot?.nextPurchaseWaitMs??snapshot?.nextOperationWaitMs:snapshot?.nextOperationWaitMs)||0);
+    const ready=connected&&wait===0&&Math.min(minute,hour)>=requestsPerOperation;
     const brokerActive=(snapshot?.backoffRemainingMs||0)>0;
-    const minuteBlocked=minute<2;
-    const hourBlocked=hour<2;
+    const minuteBlocked=minute<requestsPerOperation;
+    const hourBlocked=hour<requestsPerOperation;
     const localActive=minuteBlocked||hourBlocked||(!brokerActive&&wait>0);
     const reason=!connected?'connection':brokerActive&&localActive?'both':brokerActive?'broker':localActive?'budget':'ready';
     return {ready,reason,waitMs:wait,remaining:Math.min(minute,hour),countdown:formatCooldown(wait),
-        minuteBlocked,hourBlocked,settlementWaitMs:snapshot?.settlementWaitMs??wait,settlementReserve:snapshot?.settlementReserve??0,brokerCountdown:formatCooldown(snapshot?.backoffRemainingMs||0),
+        minuteBlocked,hourBlocked,requestsPerOperation,settlementWaitMs:snapshot?.settlementWaitMs??wait,settlementReserve:snapshot?.settlementReserve??0,brokerCountdown:formatCooldown(snapshot?.backoffRemainingMs||0),
         brokerHintMs:snapshot?.brokerRetryRemainingMs||0,lastRateLimit:snapshot?.lastRateLimit||null};
 
 }
@@ -26,7 +26,7 @@ export function describeCapacity(snapshot,connected){
 export function capacityStatus(state,running,waiting,simulated=false){
     const origin=simulated?'Simulated trading API':'Trading API (Deriv or its SDK)';
     const localWindow=state.minuteBlocked&&state.hourBlocked?'minute and hourly':state.minuteBlocked?'minute':state.hourBlocked?'hourly':'rolling';
-    const localDetail='Internal '+localWindow+' request budget has fewer than two available slots for a proposal + buy.'+(state.settlementReserve?' Reserved settlement capacity is protected.':'');
+    const localDetail='Internal '+localWindow+' request budget has insufficient available slots for '+(state.requestsPerOperation===1?'a direct buy.':'a proposal + buy.')+(state.settlementReserve?' Reserved settlement capacity is protected.':'');
     const timing=state.brokerHintMs>0?' API-provided retry duration remaining: '+formatCooldown(state.brokerHintMs)+'. Timer also respects local capacity.':' No API retry duration is available; the wait is a local estimate.';
     const resume=running?' Eligible queued work resumes automatically when capacity permits.':' Waiting for request capacity.';
     if(state.reason==='connection')return {title:'API connection unavailable',detail:'Reconnect and verify account before starting a new session.'};

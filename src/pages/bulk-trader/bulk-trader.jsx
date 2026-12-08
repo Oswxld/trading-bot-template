@@ -25,7 +25,7 @@ import { ANALYSIS_PRESETS, validSampleSize } from './bulk-digit-window';
 import { useBulkMarketAnalysis } from './use-bulk-market-analysis';
 import { LIMIT, validateBulkConfig, validateBatchBalance, makeBulkSessionConfig } from './bulk-config';
 import { useBulkConfig } from './use-bulk-config';
-import { shortcuts, makeProposal } from './bulk-dispatch';
+import { shortcuts, makeProposal, makeDirectBuy } from './bulk-dispatch';
 import { useBulkPayoutQuotes } from './use-bulk-payout-quotes';
 import BulkApiStatus from './bulk-api-status';
 import BulkSessionStatus from './bulk-session-status';
@@ -36,7 +36,8 @@ import './bulk-trader.scss';
  * Single-account bulk trader for the selected practice or real account.
  * Never silently switch accounts or infer account type from login ID.
  * Unlike Deriv's REST multi-account bulk endpoint, each purchase is a separate
- * proposal+buy on the existing active-account WebSocket connection.
+ * stake-bounded direct buy on the existing authenticated WebSocket connection.
+ * The isolated simulator retains its existing quote-based transport.
  */
 const DEFAULT_MARKETS = [
     { value: 'R_100', label: 'Volatility 100 Index', pipSize: 2 },
@@ -157,6 +158,8 @@ const BulkTrader = observer(() => {
     const accountLabel = isSimulated
         ? (isReal ? 'SIMULATED REAL ACCOUNT' : accountMode === 'demo' ? 'SIMULATED DEMO ACCOUNT' : 'Select an account')
         : (isReal ? 'REAL ACCOUNT' : accountMode === 'demo' ? 'Practice account' : 'Select an account');
+    const [walletUpdate,setWalletUpdate]=useState(null);
+    const walletBalance=walletUpdate?.accountId===activeAccountId&&walletUpdate.socket===api_base.api?.connection&&walletUpdate.simulated===isSimulated?walletUpdate.balance:client?.balance;
     const [reportAccount, setReportAccount] = useState(activeAccountId);
     const [records, setRecords] = useState(() => fromStorage(activeAccountId, 'records', true));
     const [journal, setJournal] = useState(() => fromStorage(activeAccountId, 'journal'));
@@ -306,6 +309,9 @@ const BulkTrader = observer(() => {
         // dispatch and the idle watchdog reuse the same in-flight sweep.
         let sweepPromise = null;
         const lastChecked = new Map();
+        const soldEvents = new Map();
+        let fastTimer=null;
+        const clearEvents=()=>{soldEvents.clear();clearTimeout(fastTimer);fastTimer=null;};
         const recoverUnsettled = (force = false) => {
             if (sweepPromise) return sweepPromise;
             const api = observedApi, socket = observedSocket, generation = socketGeneration;
@@ -321,11 +327,15 @@ const BulkTrader = observer(() => {
             const open = recordsRef.current.filter(item => item.contractId && item.status === 'open');
             const ids = new Set(open.map(item => String(item.contractId)));
             for (const id of lastChecked.keys()) if (!ids.has(id)) lastChecked.delete(id);
+            for (const [id,at] of soldEvents) if(now-at>60000||(!ids.has(id)&&!runRef.current))soldEvents.delete(id);
             const pending = open.filter(item => {
                 const id = String(item.contractId);
-                return (force || now >= (item.settlementCheckAfter ?? (Number(item.timestamp || 0) + 5000))) &&
-                    (force || !lastChecked.has(id) || now - lastChecked.get(id) >= 10000);
-            }).sort((a, b) => (lastChecked.get(String(a.contractId)) ?? 0) - (lastChecked.get(String(b.contractId)) ?? 0))
+                const soldAt=soldEvents.get(id);
+                const fast=soldAt!==undefined&&now-soldAt>=1500&&(!lastChecked.has(id)||lastChecked.get(id)<soldAt);
+                return fast || ((force || now >= (item.settlementCheckAfter ?? (Number(item.timestamp || 0) + 5000))) &&
+                    (force || !lastChecked.has(id) || now - lastChecked.get(id) >= 10000));
+            }).sort((a, b) => Number(soldEvents.has(String(b.contractId)))-Number(soldEvents.has(String(a.contractId))) ||
+                (lastChecked.get(String(a.contractId)) ?? 0) - (lastChecked.get(String(b.contractId)) ?? 0))
                 .slice(0, slots);
             if (!pending.length) return Promise.resolve();
             const task = Promise.allSettled(pending.map(async item => {
@@ -359,7 +369,7 @@ const BulkTrader = observer(() => {
                     observedSocket = null;
                     socketGeneration++;
                     sweepPromise = null;
-                    lastChecked.clear();
+                    lastChecked.clear();clearEvents();
                 }
                 return;
             }
@@ -370,14 +380,31 @@ const BulkTrader = observer(() => {
             observedSocket = api.connection;
             const generation = ++socketGeneration;
             sweepPromise = null;
-            lastChecked.clear();
+            lastChecked.clear();clearEvents();
             try {
                 listener = api.onMessage().subscribe(event => {
                     if (!validSocket(api) || observedApi !== api || observedSocket !== api.connection ||
                         socketGeneration !== generation) return;
                     const data = event?.data || event;
+                    if(localStorage.getItem('active_loginid')!==activeAccountId||isAdminTestActive()!==isSimulated)return;
                     if (data.msg_type === 'proposal_open_contract' && data.proposal_open_contract) {
                         applyContractUpdate(data.proposal_open_contract);
+                        if(isVerifiedSettlement(data.proposal_open_contract))soldEvents.delete(String(data.proposal_open_contract.contract_id));
+                    }else if(data.msg_type==='transaction'&&data.transaction?.action==='sell'){
+                        const id=String(data.transaction.contract_id||'');
+                        if(!/^\d+$/.test(id)||(!runRef.current&&!recordsRef.current.some(row=>row.contractId===id&&row.status==='open')))return;
+                        if(!soldEvents.has(id)){
+                            soldEvents.set(id,Date.now());
+                            if(soldEvents.size>2000)soldEvents.delete(soldEvents.keys().next().value);
+                        }
+                        if(!fastTimer)fastTimer=setTimeout(()=>{fastTimer=null;void recoverUnsettled();},1500);
+                    }else if(data.msg_type==='balance'&&data.balance){
+                        const value=data.balance,reportedId=value.loginid||value.account_id;
+                        const amount=Number(value.balance);
+                        if((!reportedId||String(reportedId)===activeAccountId)&&value.currency===currency&&
+                            value.balance!==null&&value.balance!==undefined&&value.balance!==''&&Number.isFinite(amount)&&amount>=0){
+                            setWalletUpdate({accountId:activeAccountId,socket:observedSocket,simulated:isSimulated,balance:amount});
+                        }
                     }
                 });
                 void recoverUnsettled();
@@ -397,11 +424,11 @@ const BulkTrader = observer(() => {
         return () => {
             stopped = true;
             socketGeneration++;
-            clearInterval(reconnectWatch);
+            clearInterval(reconnectWatch);clearEvents();
             if (reconciliationRef.current === recoverUnsettled) reconciliationRef.current = null;
             listener?.unsubscribe?.();
         };
-    }, [activeAccountId, accountMode, isSimulated]);
+    }, [activeAccountId, accountMode, isSimulated, currency]);
 
     // Fetch all currently available synthetic Volatility and Step indices from
     // Deriv. The built-in list is a short fallback, not a fabricated Step symbol.
@@ -738,7 +765,7 @@ const BulkTrader = observer(() => {
         // Each operation has ONE stable local row, including while Deriv
         // hasn't responded yet. Update it in place rather than inserting
         // another transaction when the buy confirms or settles.
-        const upsertRunRecord = item => {
+        const upsertRunRecord = (item, required=false) => {
             const sameAccount = mountedRef.current && activeAccountRef.current === activeAccountId &&
                 localStorage.getItem('active_loginid') === activeAccountId;
             const previous = sameAccount ? recordsRef.current : fromStorage(activeAccountId, 'records');
@@ -752,7 +779,7 @@ const BulkTrader = observer(() => {
             // account switching, and component unmounting.
             try {
                 sessionStorage.setItem(`bulk-trader:records:${activeAccountId}`, JSON.stringify(next));
-            } catch { /* session storage unavailable */ }
+            } catch { if(required)throw Object.assign(Error('Cannot persist purchase safety record; no buy sent.'),{bulkRequest:{kind:'dispatch_error',dispatched:false}}); }
         };
         const executePurchase = async (i, batchNumber) => {
                 if (!isSafe()) return false;
@@ -771,42 +798,41 @@ const BulkTrader = observer(() => {
                 let subscriptionId = null;
                 let phase = 'proposal';
                 try {
-                    const proposalRequest = makeProposal(sessionConfig, true);
-
-                    const quote = await request(api, proposalRequest, 15000, isSafe, onThrottle);
-                    const proposal = quote?.proposal;
-                    subscriptionId = quote?.subscription?.id || null;
-                    if (!proposal?.id || !Number.isFinite(Number(proposal.ask_price))) {
-                        throw new Error('Deriv did not return a valid purchase proposal.');
+                    let price=sessionConfig.stake;
+                    let payload;
+                    if(isSimulated){
+                        const quote=await request(api,makeProposal(sessionConfig,true),15000,isSafe,onThrottle);
+                        const proposal=quote?.proposal;
+                        subscriptionId=quote?.subscription?.id||null;
+                        price=Number(proposal?.ask_price);
+                        if(!proposal?.id||!Number.isFinite(price)||price<=0||price>sessionConfig.stake+1e-9)throw Error('Invalid simulator purchase quote.');
+                        if(usedProposalIds.has(String(proposal.id)))throw Error('Duplicate proposal identifier; purchase not sent.');
+                        usedProposalIds.add(String(proposal.id));
+                        payload={buy:proposal.id,price};
+                    }else{
+                        payload=makeDirectBuy(sessionConfig);
                     }
-                    if (!isSafe()) {
-                        skipped++;
-                        upsertRunRecord({ ...pendingRecord, status: 'skipped', reason: 'Stopped before purchase.' });
-                        logRun(`Trade #${i + 1} was skipped before purchase because the run stopped or the account changed.`);
-                        return;
+                    if(!isSafe()){
+                        skipped++;upsertRunRecord({...pendingRecord,status:'skipped',reason:'Stopped before purchase.'});return false;
                     }
-                    const price = Number(proposal.ask_price);
-                    if (!Number.isFinite(price) || price <= 0 || price > sessionConfig.stake + Math.max(1e-8, sessionConfig.stake * 1e-9)) {
-                        throw new Error('Deriv returned an invalid purchase price or a price above the configured stake.');
-                    }
-                    if (usedProposalIds.has(String(proposal.id))) throw new Error('Duplicate proposal identifier; purchase not sent.');
-                    usedProposalIds.add(String(proposal.id));
-                    phase = 'buy';
-                    upsertRunRecord({ ...pendingRecord, status: 'buying' });
-                    const result = await request(
-                        api, { buy: proposal.id, price }, 15000, isSafe, onThrottle
-                    );
-                    if (!result?.buy?.contract_id) {
+                    phase='buy';
+                    // Direct buys are not idempotent: persist intent BEFORE send;
+                    // never fall back to a second buy if acknowledgement is lost.
+                    upsertRunRecord({...pendingRecord,status:'buying',price},true);
+                    const result=await request(api,payload,15000,isSafe,onThrottle);
+                    if (!/^\d+$/.test(String(result?.buy?.contract_id??'')) || !Number.isSafeInteger(Number(result?.buy?.contract_id))) {
                         throw new Error('The purchase was not confirmed. Check the Deriv account statement before trying again.');
                     }
                     const contractId = String(result.buy.contract_id);
                     if (confirmedContractIds.has(contractId)) throw new Error('Duplicate contract confirmation; reconcile account statement.');
+                    const actualPrice=Number(result.buy.buy_price);
+                    if(!Number.isFinite(actualPrice)||actualPrice<=0||actualPrice>price+1e-9)throw Error('Purchase price could not be verified for contract '+contractId+'. Check Deriv statement.');
                     confirmedContractIds.add(contractId);
                     successes++;
                     const boughtRecord = {
                         ...pendingRecord,
                         contractId,
-                        price: Number(result.buy.buy_price ?? price),
+                        price: actualPrice,
                         status: 'open',
                         settlementCheckAfter: Date.now() + Math.max(5000, durationTicks * 2500 + 2000),
                     };
@@ -818,7 +844,7 @@ const BulkTrader = observer(() => {
                         ? mergeContractSettlement(boughtRecord, early)
                         : boughtRecord;
                     upsertRunRecord(finalRecord);
-                    logRun(`Purchased ${buttonLabel} #${i + 1}, contract ${contractId}, stake ${price.toFixed(2)} ${currency}.`);
+                    logRun(`Purchased ${buttonLabel} #${i + 1}, contract ${contractId}, stake ${actualPrice.toFixed(2)} ${currency}.`);
                     // The shared stream is primary; the reconciliation worker
                     // repeatedly verifies unresolved contract IDs after their grace period.
                     return true;
@@ -863,6 +889,7 @@ const BulkTrader = observer(() => {
             let lastWait = '';
             const stats = await runCapacityBatches({
                 config: sessionConfig,
+                requestsPerOperation:isSimulated?2:1,
                 shouldContinue: isSafe,
                 getOpenCount: () => countOutstanding(recordsRef.current),
                 getBudget: tradingBudgetSnapshot,
@@ -950,7 +977,7 @@ const BulkTrader = observer(() => {
         <BulkSessionStatus metrics={sessionMetrics} session={sessionDetails}
                     progress={{ ...sessionProgress, completed: progress, notDispatched }} inFlight={inFlight}
                     status={status} waiting={capacityWait} reason={sessionReason} preflight={isPreflighting}
-                    currency={sessionDetails?.currency || currency} balance={client?.balance} simulated={isSimulated} showIdle={reportsOpen} />
+                    currency={sessionDetails?.currency || currency} balance={walletBalance} simulated={isSimulated} showIdle={reportsOpen} />
     );
 
     const marketControl = (
@@ -1051,7 +1078,7 @@ const BulkTrader = observer(() => {
                     </div>
                     <div className='bulk-trader__toolbar-wallet' aria-label='Selected account wallet balance'>
                         <span>{accountLabel}</span>
-                        <strong>{client?.balance != null && client.balance !== '' && Number.isFinite(Number(client.balance)) ? Number(client.balance).toFixed(2) + ' ' + currency : '—'}</strong>
+                        <strong>{walletBalance != null && walletBalance !== '' && Number.isFinite(Number(walletBalance)) ? Number(walletBalance).toFixed(2) + ' ' + currency : '—'}</strong>
                     </div>
                     <button
                         type='button'
@@ -1255,7 +1282,7 @@ const BulkTrader = observer(() => {
                 </section>
             </div>
             <BulkReports records={records} journal={journal} accountId={activeAccountId}
-                currency={currency} balance={client?.balance} isRunning={isRunning || isPreflighting || sessionSettling}
+                currency={currency} balance={walletBalance} isRunning={isRunning || isPreflighting || sessionSettling}
                 onReset={resetReport} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} simulated={isSimulated}
                 terminalSessionPanel={sessionPanel} terminalLayout terminalMobile={mobileLayout}
                 terminalSessionKey={sessionId} terminalMobileSummary={{profit:sessionMetrics.netProfit,

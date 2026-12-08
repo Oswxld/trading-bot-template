@@ -1,11 +1,12 @@
 // Capacity-driven scheduling. No fixed purchase pipeline or per-operation pacing.
-export function operationCapacity(budget,openCount,maxOpen,remaining){
+export function operationCapacity(budget,openCount,maxOpen,remaining,requestsPerOperation=2){
     if(!Number.isSafeInteger(openCount)||openCount<0||!Number.isSafeInteger(maxOpen)||maxOpen<1||!Number.isSafeInteger(remaining)||remaining<1)return 0;
     if(!budget||budget.backoffRemainingMs>0)return 0;
     const minute=(budget.purchaseMinuteLimit??budget.minuteLimit)-budget.minuteUsed,hour=(budget.purchaseHourLimit??budget.hourLimit)-budget.hourUsed;
     if(!Number.isFinite(minute)||!Number.isFinite(hour))return 0;
-    // A proposal and a buy each consume budget. The shared request gate remains authoritative.
-    return Math.max(0,Math.min(remaining,maxOpen-openCount,Math.floor(Math.min(minute,hour)/2)));
+    // Direct purchases use one request; quote-based execution uses two.
+    if(![1,2].includes(requestsPerOperation))return 0;
+    return Math.max(0,Math.min(remaining,maxOpen-openCount,Math.floor(Math.min(minute,hour)/requestsPerOperation)));
 }
 
 export function sessionTarget(config){
@@ -25,7 +26,7 @@ export function entryTickStats(rows,sessionId){
     return {known,largest:Math.max(0,...groups.values()),groups:groups.size};
 }
 
-export async function runCapacityBatches({config,shouldContinue,getOpenCount,getBudget,verifyFunds,execute,onProgress=()=>{},onWait=()=>{},onBatch=()=>{},onBeforeBatch=()=>{},now=Date.now,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),openWaitMs=120000}){
+export async function runCapacityBatches({config,shouldContinue,getOpenCount,getBudget,verifyFunds,execute,onProgress=()=>{},onWait=()=>{},onBatch=()=>{},onBeforeBatch=()=>{},now=Date.now,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),openWaitMs=120000,requestsPerOperation=2}){
     const total=sessionTarget(config);
     if(!Number.isInteger(total)||total<1||total>2000||!Number.isInteger(config.batchSize)||config.batchSize<1||config.batchSize>2000||!Number.isInteger(config.maxOpen)||config.maxOpen<1||config.maxOpen>2000)throw Error('Invalid session dispatch limits.');
     let started=0,completed=0,active=0,peakInFlight=0,batches=0,confirmed=0,notDispatched=0,reason='',fatal=null;
@@ -37,7 +38,7 @@ export async function runCapacityBatches({config,shouldContinue,getOpenCount,get
         onBeforeBatch({batchNumber,quantity:batchEnd-started});
         while(started<batchEnd&&shouldContinue()){
             const open=getOpenCount(),budget=getBudget();
-            let size=operationCapacity(budget,open,config.maxOpen,batchEnd-started);
+            let size=operationCapacity(budget,open,config.maxOpen,batchEnd-started,requestsPerOperation);
             if(size===0){
                 const waitingOpen=open>=config.maxOpen;
                 if(waitingOpen){
@@ -54,7 +55,7 @@ export async function runCapacityBatches({config,shouldContinue,getOpenCount,get
             const funds=await verifyFunds(size);
             if(!shouldContinue())break;
             if(!funds?.allowed){reason=funds?.message||'Could not verify available funds.';break;}
-            size=Math.min(size,operationCapacity(getBudget(),getOpenCount(),config.maxOpen,batchEnd-started));
+            size=Math.min(size,operationCapacity(getBudget(),getOpenCount(),config.maxOpen,batchEnd-started,requestsPerOperation));
             if(size===0)continue;
             const first=started;
             started+=size;active=size;peakInFlight=Math.max(peakInFlight,active);report();

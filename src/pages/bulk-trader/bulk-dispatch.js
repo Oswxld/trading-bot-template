@@ -11,6 +11,14 @@ export function makeProposal({market,stake,durationTicks,currency,contractType,d
     return request;
 }
 
+// Direct, single-account purchase with the configured stake as maximum price.
+export function makeDirectBuy(config){
+    const {proposal, ...parameters}=makeProposal(config);
+    if(!Number.isFinite(parameters.amount)||parameters.amount<=0||!Number.isInteger(parameters.duration)||parameters.duration<1||
+        !['DIGITMATCH','DIGITDIFF','DIGITOVER','DIGITUNDER','DIGITEVEN','DIGITODD','CALL','PUT'].includes(parameters.contract_type))throw Error('Invalid direct buy parameters.');
+    return {buy:'1',price:parameters.amount,parameters};
+}
+
 export function parsePayoutQuote(response,requestedStake,now=Date.now()){
     const proposal=response?.proposal;
     const price=Number(proposal?.ask_price),payout=Number(proposal?.payout);

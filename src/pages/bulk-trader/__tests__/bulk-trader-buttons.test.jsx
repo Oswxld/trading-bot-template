@@ -313,6 +313,43 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         await waitFor(() => expect(screen.getByText(/Completed[.] 1[/]1 operations/)).toBeInTheDocument());
     });
 
+    it('actively reconciles a missed settlement and submits exactly one requested new batch', async () => {
+        init({ id: 'VRTC7001' });
+        const normal = requestBulkApi.getMockImplementation();
+        requestBulkApi.mockImplementation(options => options.payload.proposal_open_contract
+            ? Promise.resolve({proposal_open_contract:{contract_id:options.payload.contract_id,status:'won',is_sold:1,profit:0.4}})
+            : normal(options));
+        renderLegacy();
+        const button = screen.getByRole('button', { name: 'Matches' });
+        fireEvent.click(button);
+        await waitFor(() => expect(screen.getByText(/Completed[.] 1[/]1 operations/)).toBeInTheDocument());
+        fireEvent.click(button);
+        await waitFor(() => expect(requestBulkApi.mock.calls.filter(([{payload}]) => payload.buy)).toHaveLength(2));
+        const payloads = requestBulkApi.mock.calls.map(([{payload}]) => payload);
+        expect(payloads.findIndex(p => p.proposal_open_contract && p.contract_id === 873352)).toBeLessThan(payloads.map(p => Boolean(p.buy)).lastIndexOf(true));
+        expect(JSON.parse(sessionStorage.getItem('bulk-trader:records:VRTC7001')).find(row => row.contractId === '873352')).toMatchObject({status:'won',profit:0.4});
+    });
+
+    it('cancels a queued new batch while previous contracts are still open', async () => {
+        init({ id: 'VRTC7001' });
+        const normal = requestBulkApi.getMockImplementation();
+        let settle;
+        requestBulkApi.mockImplementation(options => options.payload.proposal_open_contract
+            ? new Promise(resolve => { settle = () => resolve({proposal_open_contract:{contract_id:options.payload.contract_id,status:'won',is_sold:1,profit:0.4}}); })
+            : normal(options));
+        renderLegacy();
+        const button = screen.getByRole('button', { name: 'Matches' });
+        fireEvent.click(button);
+        await waitFor(() => expect(screen.getByText(/Completed[.] 1[/]1 operations/)).toBeInTheDocument());
+        fireEvent.click(button);
+        await waitFor(() => expect(typeof settle).toBe('function'));
+        fireEvent.click(screen.getByRole('button',{name:'Cancel queued trade'}));
+        await act(async () => settle());
+        await waitFor(() => expect(button).toBeEnabled());
+        expect(requestBulkApi.mock.calls.filter(([{payload}]) => payload.buy)).toHaveLength(1);
+        expect(screen.getByText(/Queued trade cancelled/)).toBeInTheDocument();
+    });
+
     it('permits a NEW demo batch despite an unconfirmed historical row, without replaying the old buy', async () => {
         init({ id: 'VRTC7001' });
         window.confirm.mockReturnValue(true);

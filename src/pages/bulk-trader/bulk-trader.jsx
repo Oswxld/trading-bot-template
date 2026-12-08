@@ -170,7 +170,8 @@ const BulkTrader = observer(() => {
     const stopRef = useRef(false);
     const riskRef = useRef(null);
     const mountedRef = useRef(true);
-    const settlementTimersRef = useRef(new Set());
+    const reconciliationRef = useRef(null);
+    const preflightIntentRef = useRef(0);
     const earlySettlementsRef = useRef(null);
     if (!earlySettlementsRef.current) earlySettlementsRef.current = createEarlySettlementBuffer();
 
@@ -188,24 +189,19 @@ const BulkTrader = observer(() => {
         return () => { cancelled = true; };
     }, [activeAccountId, accountMode, client?.is_logged_in]);
 
-    const clearSettlementTimers = () => {
-        settlementTimersRef.current.forEach(timer => clearTimeout(timer));
-        settlementTimersRef.current.clear();
-    };
-
     useEffect(() => {
         mountedRef.current = true;
         return () => {
             mountedRef.current = false;
             stopRef.current = true;
-            clearSettlementTimers();
+            preflightIntentRef.current++;
             earlySettlementsRef.current.clear();
         };
     }, []);
 
     useEffect(() => {
         // Never let a timer or buffered event from account A update account B.
-        clearSettlementTimers();
+        preflightIntentRef.current++;
         earlySettlementsRef.current.clear();
         stopRef.current = true;
         if (runRef.current) {
@@ -306,36 +302,52 @@ const BulkTrader = observer(() => {
             api_base.api === api && api_base.account_id === activeAccountId &&
             api_base.is_authorized && api?.connection?.readyState === 1;
 
-        // When returning to this tab or reconnecting, reconcile saved records
-        // that still appear open. Skip anything settled by the live stream
-        // before its recovery request starts; never guess an outcome.
-        const recoverUnsettled = async (api, generation) => {
+        // One shared reconciliation worker for this account/socket. A manual
+        // dispatch and the idle watchdog reuse the same in-flight sweep.
+        let sweepPromise = null;
+        const lastChecked = new Map();
+        const recoverUnsettled = (force = false) => {
+            if (sweepPromise) return sweepPromise;
+            const api = observedApi, socket = observedSocket, generation = socketGeneration;
             const canObserve = () => validSocket(api) && observedApi === api &&
-                observedSocket === api.connection && socketGeneration === generation;
-            const pendingIds = recordsRef.current
-                .filter(item => item.contractId && item.status === 'open')
-                .map(item => String(item.contractId));
-
-            for (const contractId of pendingIds) {
-                if (!canObserve()) return;
-                if (!recordsRef.current.some(item =>
-                    item.contractId === contractId && item.status === 'open'
-                )) continue;
+                observedSocket === socket && api?.connection === socket &&
+                socketGeneration === generation && localStorage.getItem('active_loginid') === activeAccountId &&
+                isAdminTestActive() === isSimulated && (!isSimulated || isAdminTestTransportReady(api_base));
+            if (!api || !canObserve()) return Promise.resolve();
+            const budget = tradingBudgetSnapshot();
+            const slots = Math.min(8, budget.minuteLimit - budget.minuteUsed, budget.hourLimit - budget.hourUsed);
+            if (budget.backoffRemainingMs > 0 || slots < 1) return Promise.resolve();
+            const now = Date.now();
+            const open = recordsRef.current.filter(item => item.contractId && item.status === 'open');
+            const ids = new Set(open.map(item => String(item.contractId)));
+            for (const id of lastChecked.keys()) if (!ids.has(id)) lastChecked.delete(id);
+            const pending = open.filter(item => {
+                const id = String(item.contractId);
+                return (force || now >= (item.settlementCheckAfter ?? (Number(item.timestamp || 0) + 5000))) &&
+                    (force || !lastChecked.has(id) || now - lastChecked.get(id) >= 5000);
+            }).sort((a, b) => (lastChecked.get(String(a.contractId)) ?? 0) - (lastChecked.get(String(b.contractId)) ?? 0))
+                .slice(0, slots);
+            if (!pending.length) return Promise.resolve();
+            const task = Promise.allSettled(pending.map(async item => {
+                const contractId = String(item.contractId);
+                lastChecked.set(contractId, now);
+                const stillOpen = () => recordsRef.current.some(row => String(row.contractId) === contractId && row.status === 'open');
+                const sendDeadline = Date.now() + 10000;
                 try {
-                    const data = await request(
-                        api,
-                        { proposal_open_contract: 1, contract_id: Number(contractId) },
-                        12000,
-                        canObserve
-                    );
-                    if (canObserve()) applyContractUpdate(data.proposal_open_contract);
+                    const data = await request(api, { proposal_open_contract: 1, contract_id: Number(contractId) },
+                        8000, () => canObserve() && stillOpen() && Date.now() < sendDeadline);
+                    if (canObserve() && String(data?.proposal_open_contract?.contract_id) === contractId) {
+                        applyContractUpdate(data.proposal_open_contract);
+                    }
                 } catch {
-                    // Keep it open, not fabricated as lost. The live stream
-                    // or a later session may still deliver a final status.
+                    // Retain unresolved rows. A later sweep or broker stream
+                    // can settle them; never infer an outcome or retry a buy.
                 }
-                if (canObserve()) await delay(120);
-            }
+            })).finally(() => { if (sweepPromise === task) sweepPromise = null; });
+            sweepPromise = task;
+            return task;
         };
+        reconciliationRef.current = recoverUnsettled;
 
         const watchSocket = () => {
             const api = api_base.api;
@@ -346,6 +358,8 @@ const BulkTrader = observer(() => {
                     observedApi = null;
                     observedSocket = null;
                     socketGeneration++;
+                    sweepPromise = null;
+                    lastChecked.clear();
                 }
                 return;
             }
@@ -355,6 +369,8 @@ const BulkTrader = observer(() => {
             observedApi = api;
             observedSocket = api.connection;
             const generation = ++socketGeneration;
+            sweepPromise = null;
+            lastChecked.clear();
             try {
                 listener = api.onMessage().subscribe(event => {
                     if (!validSocket(api) || observedApi !== api || observedSocket !== api.connection ||
@@ -364,7 +380,7 @@ const BulkTrader = observer(() => {
                         applyContractUpdate(data.proposal_open_contract);
                     }
                 });
-                void recoverUnsettled(api, generation);
+                void recoverUnsettled();
             } catch {
                 observedApi = null;
                 observedSocket = null;
@@ -374,46 +390,18 @@ const BulkTrader = observer(() => {
         };
 
         watchSocket();
-        const reconnectWatch = setInterval(watchSocket, 1500);
+        const reconnectWatch = setInterval(() => {
+            watchSocket();
+            void recoverUnsettled();
+        }, 1500);
         return () => {
             stopped = true;
             socketGeneration++;
             clearInterval(reconnectWatch);
+            if (reconciliationRef.current === recoverUnsettled) reconciliationRef.current = null;
             listener?.unsubscribe?.();
         };
-    }, [activeAccountId, accountMode]);
-
-    // A one-tick contract can settle before its first streamed update reaches
-    // this tab. Only query Deriv if the shared stream has NOT closed the
-    // contract after a grace period. A second delayed check is a safety net.
-    // This avoids the previous unconditional status request after each buy.
-    const scheduleSettlementCheck = (api, contractId, initialDelayMs, remainingChecks = 1) => {
-        const timer = setTimeout(async () => {
-            settlementTimersRef.current.delete(timer);
-            const canObserve = () => mountedRef.current && activeAccountRef.current === activeAccountId &&
-                api_base.api === api && api_base.account_id === activeAccountId &&
-                api.connection?.readyState === 1;
-            const isStillOpen = () => recordsRef.current.some(record =>
-                record.contractId === contractId && record.status === 'open'
-            );
-
-            if (!canObserve() || !isStillOpen()) return;
-            try {
-                const data = await request(
-                    api, { proposal_open_contract: 1, contract_id: Number(contractId) },
-                    12000, canObserve
-                );
-                if (canObserve()) applyContractUpdate(data.proposal_open_contract);
-            } catch {
-                // No automatic buy retry and no invented settlement result.
-            }
-
-            if (remainingChecks > 0 && canObserve() && isStillOpen()) {
-                scheduleSettlementCheck(api, contractId, 8000, remainingChecks - 1);
-            }
-        }, initialDelayMs);
-        settlementTimersRef.current.add(timer);
-    };
+    }, [activeAccountId, accountMode, isSimulated]);
 
     // Fetch all currently available synthetic Volatility and Step indices from
     // Deriv. The built-in list is a short fallback, not a fabricated Step symbol.
@@ -520,6 +508,11 @@ const BulkTrader = observer(() => {
     });
 
     const stop = () => {
+        if (preflightRef.current && !runRef.current) {
+            preflightIntentRef.current++;
+            setMessage('Queued trade cancelled. Previous contracts will continue to reconcile; no new orders submitted.');
+            return;
+        }
         stopRef.current = true;
         const reason = riskRef.current?.latch.stop('User stopped') || 'User stopped';
         setSessionReason(reason);
@@ -541,10 +534,6 @@ const BulkTrader = observer(() => {
         }
         if (!valid) {
             setMessage(validation.errors.join(' '));
-            return;
-        }
-        if (sessionId && recordsRef.current.some(row => row.sessionId === sessionId && ['open','buying','quoting'].includes(row.status))) {
-            setMessage('The previous session is still settling. Wait for its outstanding contracts before starting a new session.');
             return;
         }
         // A simulated account is never allowed to borrow a real Deriv socket.
@@ -631,16 +620,53 @@ const BulkTrader = observer(() => {
             } catch (error) { return { allowed: false, message: 'Could not verify the account balance: ' + messageFor(error) }; }
         };
         preflightRef.current = true;
+        const intent = ++preflightIntentRef.current;
+        const intentSafe = () => preflightIntentRef.current === intent && identitySafe();
+        const outstanding = () => recordsRef.current.filter(row => ['open','buying','quoting'].includes(row.status));
+        const initialOutstanding = outstanding();
+        // Bound the delayed purchase intent. Reconciliation continues even
+        // after it expires; a later trade requires a fresh explicit tap.
+        const deadline = initialOutstanding.length ? Date.now() + 30000 : Infinity;
         setIsPreflighting(true);
         try {
+            if (initialOutstanding.length) {
+                setReportsOpen(true);
+                const total = initialOutstanding.length;
+                let first = true;
+                while (intentSafe() && outstanding().length && Date.now() < deadline) {
+                    const remaining = outstanding().length;
+                    setMessage(`Reconciling previous session · ${Math.max(0, total - remaining)}/${total} contracts verified. New batch queued; press Cancel queued trade to cancel.`);
+                    const sweep = reconciliationRef.current?.(first);
+                    first = false;
+                    // Never wait indefinitely on an API response or queued permit.
+                    await Promise.race([sweep || delay(250), delay(500)]);
+                    if (intentSafe() && outstanding().length) await delay(250);
+                }
+                if (!intentSafe()) {
+                    if (mountedRef.current && activeAccountRef.current === activeAccountId && preflightIntentRef.current === intent)
+                        setMessage('Account or connection changed during reconciliation. No new batch started.');
+                    return;
+                }
+                if (outstanding().length || Date.now() >= deadline) {
+                    setMessage('Queued trade expired. Outstanding contracts continue to reconcile automatically; tap a trade button again when ready.');
+                    return;
+                }
+                log('Previous outstanding contracts verified against Deriv. Continuing the requested batch.');
+            }
+            if (!intentSafe()) return;
             setMessage('Verifying selected account balance and batch exposure…');
             const funds = await verifyFunds(sessionConfig.batchSize);
+            if (!intentSafe()) return;
+            if (Date.now() >= deadline) {
+                setMessage('Queued trade expired before balance verification. Tap again to start a new batch.');
+                return;
+            }
             if (!funds.allowed) { setMessage(funds.message); return; }
         } finally {
             preflightRef.current = false;
             if (mountedRef.current) setIsPreflighting(false);
         }
-        if (!identitySafe()) {
+        if (!intentSafe()) {
             setMessage('Account or connection changed before submission. No batch started.');
             return;
         }
@@ -782,6 +808,7 @@ const BulkTrader = observer(() => {
                         contractId,
                         price: Number(result.buy.buy_price ?? price),
                         status: 'open',
+                        settlementCheckAfter: Date.now() + Math.max(5000, durationTicks * 2500 + 2000),
                     };
                     // With 1-tick contracts the final result can arrive
                     // before buy's req_id acknowledgement. Apply the genuine
@@ -792,11 +819,8 @@ const BulkTrader = observer(() => {
                         : boughtRecord;
                     upsertRunRecord(finalRecord);
                     logRun(`Purchased ${buttonLabel} #${i + 1}, contract ${contractId}, stake ${price.toFixed(2)} ${currency}.`);
-                    // Shared live contract-status stream is the primary source
-                    // for settlement. Query only if no settlement arrives.
-                    scheduleSettlementCheck(
-                        api, contractId, Math.max(5000, durationTicks * 2500 + 2000)
-                    );
+                    // The shared stream is primary; the reconciliation worker
+                    // repeatedly verifies unresolved contract IDs after their grace period.
                     return true;
                 } catch (error) {
                     const reason = messageFor(error);
@@ -1009,6 +1033,7 @@ const BulkTrader = observer(() => {
 
                     
             </div>
+                {isPreflighting && !isRunning && <button className='bulk-trader__stop' type='button' onClick={stop}>Cancel queued trade</button>}
                 {isRunning && <button className='bulk-trader__stop' type='button' onClick={stop}>
                     Stop bulk orders ({progress}/{sessionProgress.total} processed; {inFlight} in flight)
                 </button>}

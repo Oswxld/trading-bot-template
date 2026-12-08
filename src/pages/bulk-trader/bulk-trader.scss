@@ -312,3 +312,16 @@
     &__other-contracts { margin: 8px 0; }
     &__other-contracts summary { cursor: pointer; font-size: 12px; padding: 6px 0; }
 }
+
+.bulk-trader {
+    &__api-status { background: #11151c; border: 1px solid #242a35; color: #d2d5df;
+        border-radius: 6px; padding: 8px 10px; margin: 6px 0; font-size: 11px; }
+    &__api-status-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    &__api-status-heading strong { color: #00d897; font-size: 12px; }
+    &__api-status.is-waiting { border-color: #6b5728; }
+    &__api-status.is-waiting strong, &__cooldown-clock { color: #f5b942; }
+    &__cooldown-clock { font-family: 'IBM Plex Mono', monospace; font-variant-numeric: tabular-nums; font-size: 16px; font-weight: 600; }
+    &__api-status-metrics { display: flex; flex-wrap: wrap; gap: 3px 12px; margin: 5px 0; }
+    &__api-status-metrics b { font-family: 'IBM Plex Mono', monospace; color: #f0f2f5; }
+    &__api-status small { color: #a9b0bd; line-height: 1.35; display: block; }
+}

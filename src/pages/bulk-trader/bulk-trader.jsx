@@ -27,6 +27,7 @@ import { LIMIT, validateBulkConfig, validateBatchBalance, executionConfigBlock, 
 import { useBulkConfig } from './use-bulk-config';
 import { shortcuts, makeProposal } from './bulk-dispatch';
 import { useBulkPayoutQuotes } from './use-bulk-payout-quotes';
+import BulkApiStatus from './bulk-api-status';
 import './bulk-trader.scss';
 
 /**
@@ -119,6 +120,7 @@ const BulkTrader = observer(() => {
     const [inFlight, setInFlight] = useState(0);
     const [sessionProgress, setSessionProgress] = useState({ total: 0, batches: 0 });
     const [sessionId, setSessionId] = useState(null);
+    const [capacityWait, setCapacityWait] = useState('');
 
     // The session contains bulk records per account, independent of configuration.
     // Prefer the OAuth account list, but recover from incomplete sessionStorage.
@@ -205,6 +207,7 @@ const BulkTrader = observer(() => {
         setReportAccount(activeAccountId);
         setSessionId(null);
         setSessionProgress({ total: 0, batches: 0 });
+        setCapacityWait('');
         setProgress(0);
     }, [activeAccountId]);
 
@@ -260,20 +263,21 @@ const BulkTrader = observer(() => {
         if (!activeAccountId || accountMode === 'unavailable') return undefined;
         let stopped = false;
         let observedApi = null;
+        let observedSocket = null;
         let listener = null;
         let socketGeneration = 0;
 
         const validSocket = api => !stopped && mountedRef.current &&
             activeAccountRef.current === activeAccountId &&
             api_base.api === api && api_base.account_id === activeAccountId &&
-            api?.connection?.readyState === 1;
+            api_base.is_authorized && api?.connection?.readyState === 1;
 
         // When returning to this tab or reconnecting, reconcile saved records
         // that still appear open. Skip anything settled by the live stream
         // before its recovery request starts; never guess an outcome.
         const recoverUnsettled = async (api, generation) => {
             const canObserve = () => validSocket(api) && observedApi === api &&
-                socketGeneration === generation;
+                observedSocket === api.connection && socketGeneration === generation;
             const pendingIds = recordsRef.current
                 .filter(item => item.contractId && item.status === 'open')
                 .map(item => String(item.contractId));
@@ -306,18 +310,20 @@ const BulkTrader = observer(() => {
                     listener?.unsubscribe?.();
                     listener = null;
                     observedApi = null;
+                    observedSocket = null;
                     socketGeneration++;
                 }
                 return;
             }
-            if (observedApi === api) return;
+            if (observedApi === api && observedSocket === api.connection) return;
             listener?.unsubscribe?.();
             listener = null;
             observedApi = api;
+            observedSocket = api.connection;
             const generation = ++socketGeneration;
             try {
                 listener = api.onMessage().subscribe(event => {
-                    if (!validSocket(api) || observedApi !== api ||
+                    if (!validSocket(api) || observedApi !== api || observedSocket !== api.connection ||
                         socketGeneration !== generation) return;
                     const data = event?.data || event;
                     if (data.msg_type === 'proposal_open_contract' && data.proposal_open_contract) {
@@ -327,6 +333,7 @@ const BulkTrader = observer(() => {
                 void recoverUnsettled(api, generation);
             } catch {
                 observedApi = null;
+                observedSocket = null;
                 listener?.unsubscribe?.();
                 listener = null;
             }
@@ -479,6 +486,7 @@ const BulkTrader = observer(() => {
 
     const stop = () => {
         stopRef.current = true;
+        setCapacityWait('');
         setMessage('Stopping new operations. Already submitted buys may still confirm; check the Deriv statement if any confirmation is missing.');
     };
 
@@ -617,6 +625,7 @@ const BulkTrader = observer(() => {
         const runId = Date.now() + '-' + (++nextRequestId);
         setSessionId(runId);
         setSessionProgress({ total, batches: 0 });
+        setCapacityWait('');
         setMessage('Dispatching eligible purchases within account, open-contract and API capacity limits…');
         log('Started ' + total + ' ' + buttonLabel + ' operations on ' + accountLabel + ' for ' +
             (chosenMarket?.label || market) + '; batch size ' + sessionConfig.batchSize + ', maximum open ' + sessionConfig.maxOpen + '.');
@@ -630,15 +639,11 @@ const BulkTrader = observer(() => {
         const usedProposalIds = new Set();
         const confirmedContractIds = new Set(recordsRef.current.filter(row => row.contractId).map(row => String(row.contractId)));
 
-        const onThrottle = waitMs => {
+        const onThrottle = () => {
             if (!mountedRef.current || activeAccountRef.current !== activeAccountId ||
-                localStorage.getItem('active_loginid') !== activeAccountId) return;
-            const usage = tradingBudgetSnapshot();
-            setMessage(
-                `Rate limiter: waiting ~${Math.ceil(waitMs / 1000)}s for request capacity ` +
-                `(last minute ${usage.minuteUsed}/${usage.minuteLimit}, ` +
-                `last hour ${usage.hourUsed}/${usage.hourLimit}). You can press Stop.`
-            );
+                localStorage.getItem('active_loginid') !== activeAccountId || stopRef.current) return;
+            setCapacityWait('capacity');
+            setMessage('Waiting for API request capacity. Eligible work resumes automatically; you can press Stop.');
         };
 
         // An outstanding buy can confirm AFTER a user switches accounts or
@@ -793,12 +798,14 @@ const BulkTrader = observer(() => {
                 onWait: reason => {
                     if (reason === lastWait) return;
                     lastWait = reason;
-                    if (mountedRef.current && activeAccountRef.current === activeAccountId)
+                    if (mountedRef.current && activeAccountRef.current === activeAccountId) {
+                        setCapacityWait(reason);
                         setMessage(reason === 'open' ? 'Waiting for open contracts to settle…' : 'Waiting for API request capacity…');
+                    }
                 },
                 onProgress: ({ total, completed, active, batches }) => {
                     if (mountedRef.current && activeAccountRef.current === activeAccountId) {
-                        if (active > 0 && lastWait) { lastWait = ''; setMessage('Dispatching eligible purchases…'); }
+                        if (active > 0 && lastWait) { lastWait = ''; setCapacityWait(''); setMessage('Dispatching eligible purchases…'); }
                         setProgress(completed);
                         setInFlight(active);
                         setSessionProgress({ total, batches });
@@ -832,6 +839,7 @@ const BulkTrader = observer(() => {
             releaseBulkRun(activeAccountId);
             if (mountedRef.current && activeAccountRef.current === activeAccountId) {
                 setInFlight(0);
+                setCapacityWait('');
                 // A finished batch must never strand its buttons in the disabled
                 // "running" state, even after an unexpected async exception.
                 setStatus(current => current === 'running' ? 'stopped' : current);
@@ -851,6 +859,7 @@ const BulkTrader = observer(() => {
         setInFlight(0);
         setSessionId(null);
         setSessionProgress({ total: 0, batches: 0 });
+        setCapacityWait('');
         setMessage('');
         setStatus('idle');
     };
@@ -1004,6 +1013,15 @@ const BulkTrader = observer(() => {
                     <strong>{valid ? exposure.toFixed(2) : '—'} {currency}</strong>
                     <small>Entered stake total for {valid ? numberTrades : '—'} orders; actual quotes may differ</small>
                 </div>
+                <BulkApiStatus readBudget={tradingBudgetSnapshot}
+                    isConnected={() => !!activeAccountId && api_base.account_id === activeAccountId &&
+                        api_base.is_authorized && api_base.api?.connection?.readyState === 1 &&
+                        isAdminTestActive() === isSimulated &&
+                        (!isSimulated || isAdminTestTransportReady(api_base))}
+                    running={isRunning} waiting={capacityWait}
+                    open={records.filter(row => row.status === 'open').length}
+                    reserved={records.filter(row => ['quoting','buying','unconfirmed'].includes(row.status)).length}
+                    maxOpen={maxOpen} simulated={isSimulated} />
                 <section className='bulk-trader__instant-dispatch' aria-label='1-Click Instant Dispatch'>
                     <h2>1-Click Instant Dispatch</h2>
                     <p className='bulk-trader__dispatch-exposure'>

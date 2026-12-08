@@ -44,4 +44,23 @@ describe('capacity-driven Bulk Trader scheduling (mock execution only)',()=>{
             {sessionId:'s',contractId:'2',batchNumber:1,entryTickTime:2},
             {sessionId:'s',contractId:'3',batchNumber:2,entryTickTime:2}], 's')).toMatchObject({known:3,largest:2});
     });
+    it('resumes the remaining eligible operations when cooldown clears without replaying earlier indexes', async()=>{
+        const ids=[];let backingOff=false;let waits=0;
+        const result=await runCapacityBatches({...common,
+            config:{...cfg,batchSize:4,maxOpen:2},
+            getBudget:()=>({...budget,backoffRemainingMs:backingOff?1000:0}),
+            wait:async()=>{waits++;backingOff=false;},
+            execute:async i=>{ids.push(i);if(i===1)backingOff=true;return true;}
+        });
+        expect(result.completed).toBe(4);
+        expect(ids).toEqual([0,1,2,3]);expect(waits).toBe(1);
+    });
+    it('does not resume after Stop during a capacity wait',async()=>{
+        let running=true;const execute=jest.fn();
+        const r=await runCapacityBatches({...common,config:cfg,shouldContinue:()=>running,
+            getBudget:()=>({...budget,backoffRemainingMs:1000}),
+            wait:async()=>{running=false;},execute});
+        expect(r.started).toBe(0);expect(execute).not.toHaveBeenCalled();
+    });
+
 });

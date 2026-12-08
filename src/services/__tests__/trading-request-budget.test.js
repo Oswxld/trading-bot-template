@@ -211,4 +211,25 @@ describe('Deriv shared trading WebSocket request budget', () => {
         limiter.noteTradingRateLimit(api);
         expect(limiter.tradingBudgetSnapshot().backoffRemainingMs).toBe(1_000);
     });
+    it('reports exact rolling capacity for one request versus a fresh two-request operation', () => {
+        const {socket}=createSocket();
+        limiter.trackTradingSocket(socket);
+        for(let i=0;i<239;i++) sendTrade(socket);
+        expect(limiter.tradingBudgetSnapshot()).toMatchObject({nextRequestWaitMs:0,nextOperationWaitMs:60020});
+        jest.advanceTimersByTime(58000);
+        expect(limiter.tradingBudgetSnapshot().nextOperationWaitMs).toBe(2020);
+        jest.advanceTimersByTime(2020);
+        expect(limiter.tradingBudgetSnapshot().nextOperationWaitMs).toBe(0);
+    });
+    it('keeps backoff and rolling capacity across socket replacements', () => {
+        const first=createSocket(), second=createSocket();
+        limiter.trackTradingSocket(first.socket);
+        sendTrade(first.socket);
+        limiter.noteTradingRateLimit({connection:first.socket});
+        limiter.trackTradingSocket(second.socket);
+        expect(limiter.tradingBudgetSnapshot()).toMatchObject({minuteUsed:1,nextOperationWaitMs:1000});
+        jest.advanceTimersByTime(1000);
+        expect(limiter.tradingBudgetSnapshot()).toMatchObject({minuteUsed:1,nextOperationWaitMs:0});
+    });
+
 });

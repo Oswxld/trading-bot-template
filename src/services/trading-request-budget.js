@@ -112,7 +112,7 @@ const waitNeeded = now => {
 
 /**
  * Serialize the permit check and synchronous send, NOT the API response.
- * Up to 5 Bulk Trader purchases can still overlap while their individual
+ * Eligible Bulk Trader purchases can overlap while their individual
  * proposal/buy confirmations arrive. Queued calls are cancellable.
  */
 export const sendTradingRequestWithinBudget = async (api, send, canSend, onThrottle) => {
@@ -165,13 +165,16 @@ export const noteTradingRateLimit = api => {
 };
 
 export const tradingBudgetSnapshot = () => {
-    prune(Date.now());
+    const now = Date.now();
+    prune(now);
     return {
         minuteUsed: meter.minute.length,
         minuteLimit: TRADING_SOFT_LIMITS.minute,
         hourUsed: meter.hour.length,
         hourLimit: TRADING_SOFT_LIMITS.hour,
-        backoffRemainingMs: Math.max(0, meter.backoffUntil - Date.now()),
+        backoffRemainingMs: Math.max(0, meter.backoffUntil - now),
+        nextRequestWaitMs: waitNeeded(now),
+        nextOperationWaitMs: tradingCapacityWaitMs(TRADING_SOFT_LIMITS.minute, 2, now),
     };
 };
 

@@ -133,7 +133,7 @@ const SpotLine = ({ value, entry, loading }) => (
     </div>
 );
 
-const TradesTable = ({ records, currency, detailed = false, simulated = false }) => (
+const TradesTable = ({ records, currency, detailed = false }) => (
     <div className='bulk-reports__table-scroll'>
         <table className={`bulk-reports__table${detailed
             ? ' bulk-reports__table--detailed'
@@ -176,7 +176,7 @@ const TradesTable = ({ records, currency, detailed = false, simulated = false })
                                         label='Waiting for contract reference' />
                                 </td>
                                 <td><MarketCell item={item} /></td>
-                                <td><TradeTypeCell item={item} />{(simulated||item.simulated)&&<small>SIMULATED</small>}</td>
+                                <td><TradeTypeCell item={item} /></td>
                                 <td><Field value={item.entrySpot}
                                     loading={isBulkRowAwaitingData(item)} label='Waiting for entry spot' /></td>
                                 <td><Field value={item.exitSpot}
@@ -186,7 +186,7 @@ const TradesTable = ({ records, currency, detailed = false, simulated = false })
                             </>
                         ) : (
                             <>
-                                <td><IconPair item={item} />{(simulated||item.simulated)&&<small>SIMULATED</small>}</td>
+                                <td><IconPair item={item} /></td>
                                 <td className='bulk-reports__spot-lines'>
                                     <SpotLine entry value={item.entrySpot}
                                         loading={isBulkRowAwaitingData(item)} />
@@ -208,10 +208,9 @@ const TradesTable = ({ records, currency, detailed = false, simulated = false })
 
 export { TradesTable };
 
-const exportCsv = (records, currency, simulated = false) => {
-    const columns = [...(simulated?['Execution source']:[]),'Timestamp', 'Reference', 'Market', 'Trade type', 'Entry spot', 'Exit spot', 'Buy price', 'Profit/Loss', 'Status', 'Error'];
+const exportCsv = (records, currency) => {
+    const columns = ['Timestamp', 'Reference', 'Market', 'Trade type', 'Entry spot', 'Exit spot', 'Buy price', 'Profit/Loss', 'Status', 'Error'];
     const rows = records.map(item => [
-        ...(simulated?['SIMULATED — NO REAL FUNDS']:[]),
         item.timestamp ? new Date(item.timestamp).toISOString() : '',
         item.contractId, item.symbolName || item.symbol, item.contractType,
         item.entrySpot ?? '', item.exitSpot ?? '', item.price ?? '',
@@ -222,7 +221,7 @@ const exportCsv = (records, currency, simulated = false) => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${simulated?'SIMULATED-':''}bulk-trader-${currency}-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `bulk-trader-${currency}-${new Date().toISOString().slice(0, 10)}.csv`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -323,7 +322,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                     <button type='button' aria-label={mobileCollapsed ? 'Expand activity summary' : 'Collapse activity summary'}
                         aria-expanded={!mobileCollapsed} onClick={() => setMaximized(value => !value)}>
                         <span className={mobileProfit > 0 ? 'bulk-reports__profit' : mobileProfit < 0 ? 'bulk-reports__loss' : ''}>
-                            <small>{simulated ? 'SIMULATED P/L' : 'Session P/L'}</small><b>{mobileProfitText}</b>
+                            <small>Session P/L</small><b>{mobileProfitText}</b>
                         </span>
                         <span><small>Confirmed / settled</small><b>{mobileStats.confirmed}/{mobileStats.settled}</b></span>
                         <span><small>Open</small><b>{mobileStats.open}</b></span>
@@ -332,7 +331,6 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                     </button>
                 </div>}
                 {!mobileCollapsed && <>
-                {simulated&&<p role='note' style={{padding:'8px',fontWeight:700}}>SIMULATED — NO REAL FUNDS · All outcomes and balances are fictional.</p>}
                 {expandedAnalysis && <AnalysisWallet session={analysisSession} currency={currency} simulated={simulated}/>}
                 <nav className='bulk-reports__tabs' aria-label='Bulk trading report sections'>
                     {sections.map((section, index) => (
@@ -360,17 +358,17 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                             </strong>
                             <small>{mostRecent.contractId
                                 ? `Contract ${mostRecent.contractId}`
-                                : simulated?'Waiting for local simulator confirmation':'Waiting for Deriv purchase confirmation'}</small>
+                                : 'Waiting for Deriv purchase confirmation'}</small>
                         </> : <span>{emptyMessage}</span>}
                     </div>}
 
                     {active === 1 && <div className='bulk-reports__transactions'>
                         <div className='bulk-reports__actions'>
-                            <button type='button' onClick={() => exportCsv(records, currency, simulated)}
+                            <button type='button' onClick={() => exportCsv(records, currency)}
                                 disabled={!records.length}>Download</button>
                             <button type='button' onClick={() => setDetail(true)}>View Detail</button>
                         </div>
-                        <TradesTable records={records} currency={currency} simulated={simulated} />
+                        <TradesTable records={records} currency={currency} />
                     </div>}
 
                     {active === 2 && <div className='bulk-reports__journal'>
@@ -406,11 +404,11 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
             </aside>}
 
             {detail && <DraggableResizeWrapper boundary={expandedAnalysis?'.quant-fullscreen-report':'.main'}
-                header={simulated?'SIMULATED — Transactions detailed summary':'Transactions detailed summary'}
+                header='Transactions detailed summary'
                 onClose={() => setDetail(false)}
                 modalWidth={880} modalHeight={430} minWidth={320} minHeight={320} enableResizing>
                 <div className='bulk-reports__detail'>
-                    <TradesTable records={records} currency={currency} simulated={simulated} detailed />
+                    <TradesTable records={records} currency={currency} detailed />
                     <div className='bulk-reports__detail-stats'>
                         <div><b>Account</b><span>{accountId || '—'}</span></div>
                         <div><b>No. of runs</b><span>{confirmed.length}</span></div>
@@ -421,7 +419,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                         <div><b>Total profit/loss</b><span>{amount(profit, currency)}</span></div>
                         <div><b>Balance</b><span>{balance == null ? '—' : amount(balance, currency)}</span></div>
                     </div>
-                    <p className='bulk-reports__fine-print'>{simulated?'SIMULATED — all balances, trades and outcomes are fictional.':'Totals reflect this Bulk Trader\'s locally recorded purchases.'} Open contracts have no settled profit/loss yet.</p>
+                    <p className='bulk-reports__fine-print'>Totals reflect this Bulk Trader's locally recorded purchases. Open contracts have no settled profit/loss yet.</p>
                 </div>
             </DraggableResizeWrapper>}
 
@@ -429,7 +427,9 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                 <div className='bulk-reports__info-dialog' role='dialog' aria-modal='true' aria-label='Statistics information' onClick={e => e.stopPropagation()}>
                     <button type='button' onClick={() => setShowInfo(false)} aria-label='Close'>×</button>
                     <h3>About these statistics</h3>
-                    {expandedAnalysis?<p>{simulated?'SIMULATED — no real funds. ':' '}Current execution and overall performance are separate. Overall figures accumulate confirmed Analyser orders across both modes in this browser tab's authenticated login period; they exclude external trades, transfers and deposits. Total payout and win rate count settled contracts only. Transactions and detailed reports may include earlier locally retained orders. The markup estimate is 3% of realised payout, not verified commission or an additional deduction. {simulated?'These fictional outcomes do not measure prediction accuracy.':'The Deriv statement remains authoritative.'}</p>:simulated?<p>SIMULATED — these statistics describe local fictional purchases and payouts only. They are not broker results or prediction accuracy.</p>:<p>These statistics are for purchases placed with this Bulk Trader only. Total stake is the cost of confirmed contracts. Total payout is the realized return calculated from the confirmed buy price plus Deriv's settled profit, not the potential payout quoted before settlement. Profit/loss counts verified settled contracts only; Deriv's account statement remains authoritative.</p>}
+                    {expandedAnalysis
+                        ? <p>Current execution and overall performance are separate. Overall figures accumulate confirmed Analyser orders across both modes in this browser tab's authenticated login period; they exclude external trades, transfers and deposits. Total payout and win rate count settled contracts only. Transactions and detailed reports may include earlier locally retained orders. The markup estimate is 3% of realised payout, not verified commission or an additional deduction. The Deriv statement remains authoritative.</p>
+                        : <p>These statistics are for purchases placed with this Bulk Trader only. Total stake is the cost of confirmed contracts. Total payout is the realized return calculated from the confirmed buy price plus Deriv's settled profit, not the potential payout quoted before settlement. Profit/loss counts verified settled contracts only; Deriv's account statement remains authoritative.</p>}
                 </div>
             </div>}
         </>

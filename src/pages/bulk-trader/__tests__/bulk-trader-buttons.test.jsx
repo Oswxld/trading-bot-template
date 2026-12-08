@@ -111,7 +111,7 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         await waitFor(() => expect(requestBulkApi).toHaveBeenCalledWith(
             expect.objectContaining({
                 payload: expect.objectContaining({
-                    proposal: 1, contract_type: 'DIGITDIFF', barrier: '5',
+                    proposal: 1, contract_type: 'DIGITDIFF', barrier: '4',
                 }),
             })
         ));
@@ -180,7 +180,7 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         expect(digits()).toBe('125789');
         expect(screen.getByLabelText('Recent market digits')).toBeInTheDocument();
         fireEvent.change(screen.getByLabelText('TRADE TYPE'), { target: { value: 'OVER_UNDER' } });
-        fireEvent.change(screen.getByLabelText('PREDICTION'), { target: { value: '7' } });
+        fireEvent.change(screen.getByLabelText('Digit'), { target: { value: '7' } });
         expect(digits()).toBe('125789');
         act(() => api_base.api.emit({ msg_type: 'tick', subscription: { id: 'history-stream' },
             tick: { symbol: 'R_100', quote: 100.10, pip_size: 2, epoch: 7 } }));
@@ -273,7 +273,7 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
             return normalRequest(options);
         });
         render(<BulkTrader />);
-        fireEvent.change(screen.getByLabelText('NO OF TRADES'), { target: { value: '3' } });
+        fireEvent.change(screen.getByLabelText('Batch Size'), { target: { value: '3' } });
         fireEvent.click(screen.getByRole('button', { name: 'Differs' }));
 
         await waitFor(() => expect(requestBulkApi.mock.calls.filter(([{ payload }]) => payload.proposal)).toHaveLength(3), { timeout: 4000 });

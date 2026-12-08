@@ -23,6 +23,8 @@ import { runBoundedBulkOperations } from './bulk-execution';
 import BulkReports from './bulk-reports';
 import { ANALYSIS_PRESETS, validSampleSize } from './bulk-digit-window';
 import { useBulkMarketAnalysis } from './use-bulk-market-analysis';
+import { LIMIT, LEGACY_BATCH_LIMIT, validateBulkConfig, validateBatchBalance, legacyConfigBlock, makeBulkSessionConfig } from './bulk-config';
+import { useBulkConfig } from './use-bulk-config';
 import './bulk-trader.scss';
 
 /**
@@ -50,7 +52,7 @@ const TRADE_TYPES = [
     { value: 'RISE_FALL', label: 'Rise/Fall', actions: [['PUT', 'Fall'], ['CALL', 'Rise']] },
 ];
 const NEEDS_DIGIT = new Set(['DIGITDIFF', 'DIGITMATCH', 'DIGITOVER', 'DIGITUNDER']);
-const MAX_TRADES = 50;
+const MAX_TRADES = LEGACY_BATCH_LIMIT;
 // Cap concurrent, unconfirmed purchase operations; fewer trades use fewer slots.
 const MAX_IN_FLIGHT_PURCHASES = 5;
 // Start up to 5 operations, staggered by 500 ms; actual trading requests
@@ -89,17 +91,26 @@ const request = (api, payload, timeout = 15000, canSend = () => true, onThrottle
 
 const BulkTrader = observer(() => {
     const { client } = useStore();
-    const [market, setMarket] = useState('R_100');
+    const activeAccountId = client?.loginid || localStorage.getItem('active_loginid') || '';
+    const configScope = activeAccountId ? (isAdminTestActive() ? 'simulated:' : 'authenticated:') + activeAccountId : '';
+    const { config, update } = useBulkConfig(configScope);
+    const { market, tradeType, prediction, sampleSize, duration, stake, quantity,
+        maxTrades, maxOpen, batchMode, stopLossEnabled, stopLoss, takeProfitEnabled, takeProfit } = config;
+    const setMarket = value => update('market', value);
+    const setTradeType = value => update('tradeType', value);
+    const setPrediction = value => update('prediction', value);
+    const setSampleSize = value => update('sampleSize', value);
+    const setDuration = value => update('duration', value);
+    const setStake = value => update('stake', value);
+    const setQuantity = value => update('quantity', value);
     const [markets, setMarkets] = useState(DEFAULT_MARKETS);
     const [availableContracts, setAvailableContracts] = useState(null);
-    const [tradeType, setTradeType] = useState('MATCH_DIFF');
-    const [prediction, setPrediction] = useState('5');
-    const [sampleSize, setSampleSize] = useState('1000');
-    const [duration, setDuration] = useState('1');
-    const [stake, setStake] = useState('0.50');
-    const [quantity, setQuantity] = useState('1');
-    const [customAnalysis, setCustomAnalysis] = useState(false);
-    const [customDraft, setCustomDraft] = useState('1000');
+    const [customAnalysis, setCustomAnalysis] = useState(!ANALYSIS_PRESETS.includes(Number(sampleSize)));
+    const [customDraft, setCustomDraft] = useState(sampleSize);
+    useEffect(() => {
+        setCustomAnalysis(!ANALYSIS_PRESETS.includes(Number(sampleSize)));
+        setCustomDraft(sampleSize);
+    }, [configScope, sampleSize]);
     const [marketError, setMarketError] = useState('');
     const [status, setStatus] = useState('idle');
     // Show reports by default on larger screens; keep the entire trade form
@@ -111,9 +122,7 @@ const BulkTrader = observer(() => {
     const [progress, setProgress] = useState(0);
     const [inFlight, setInFlight] = useState(0);
 
-    // The session contains bulk records per *account* so tab navigation never
-    // mixes contract history between users and does not wipe completed results.
-    const activeAccountId = client?.loginid || localStorage.getItem('active_loginid') || '';
+    // The session contains bulk records per account, independent of configuration.
     // Prefer the OAuth account list, but recover from incomplete sessionStorage.
     // The authenticated WebSocket is the source of truth for demo fallback;
     // a login-ID prefix alone must never authorize a purchase.
@@ -437,18 +446,18 @@ const BulkTrader = observer(() => {
     const stakeValue = Number(stake);
     const numberTrades = Number(quantity);
     const durationTicks = Number(duration);
-    const sample = Number(sampleSize);
-    const valid = Number.isFinite(stakeValue) && stakeValue > 0 &&
-        Number.isInteger(numberTrades) && numberTrades >= 1 && numberTrades <= MAX_TRADES &&
-        Number.isInteger(durationTicks) && durationTicks >= 1 && durationTicks <= 10 &&
-        Number.isInteger(sample) && sample >= 10 && sample <= 5000 &&
-        /^[0-9]$/.test(prediction);
-    const exposure = valid ? stakeValue * numberTrades : 0;
+    const validation = validateBulkConfig(config);
+    const valid = validation.valid;
+    const exposure = validation.exposure ?? 0;
     const currentSelection = TRADE_TYPES.find(item => item.value === tradeType) || TRADE_TYPES[0];
     const chosenMarket = markets.find(item => item.value === market);
     const isRunning = status === 'running';
     const maxOrders = isReal ? REAL_LIMITS.trades : MAX_TRADES;
-    // No locally imposed monetary ceiling. Deriv enforces available funds.
+    const configLocked = isRunning || isPreflighting;
+    const trackedOpenCount = records.filter(item => ['open', 'buying'].includes(item.status)).length;
+    const executionBlock = valid ? legacyConfigBlock(config, trackedOpenCount, maxOrders) : '';
+    // The 2,000-trade configuration is staged. Existing execution remains
+    // bounded until the new dispatcher and risk controller are connected.
 
     const stop = () => {
         stopRef.current = true;
@@ -468,9 +477,12 @@ const BulkTrader = observer(() => {
             return;
         }
         if (!valid) {
-            setMessage('Enter a positive stake, trades (1–50), duration (1–10 ticks) and history ticks (10–5,000).');
+            setMessage(validation.errors.join(' '));
             return;
         }
+        const blocked = legacyConfigBlock(config, recordsRef.current.filter(
+            item => ['open', 'buying'].includes(item.status)).length, maxOrders);
+        if (blocked) { setMessage(blocked); return; }
         // A simulated account is never allowed to borrow a real Deriv socket.
         if (isSimulated && !isAdminTestTransportReady(api_base)) {
             setMessage('Simulated account is not connected. Re-enter Admin Test Mode.');
@@ -496,8 +508,11 @@ const BulkTrader = observer(() => {
             setMessage('The chosen market is closed or suspended.');
             return;
         }
+        const sessionConfig = makeBulkSessionConfig(config, {
+            accountId: activeAccountId, currency, contractType, buttonLabel,
+        });
         const api = api_base.api;
-        if (!api || api.connection?.readyState !== 1 || api_base.account_id !== activeAccountId) {
+        if (!api || api.connection?.readyState !== 1 || api_base.account_id !== sessionConfig.accountId) {
             setMessage('Wait for the selected account WebSocket to connect.');
             return;
         }
@@ -543,6 +558,15 @@ const BulkTrader = observer(() => {
                     setMessage(check.message);
                     return;
                 }
+                if (!validateBatchBalance(sessionConfig.stake, sessionConfig.batchSize, check.available)) {
+                    setMessage('Requested batch stake exceeds the verified available balance. No orders sent.');
+                    return;
+                }
+            } else if (client?.balance !== null && client?.balance !== undefined &&
+                client.balance !== '' && Number.isFinite(Number(client.balance)) &&
+                !validateBatchBalance(sessionConfig.stake, sessionConfig.batchSize, client.balance)) {
+                setMessage('Requested batch stake exceeds the displayed available balance. No orders sent.');
+                return;
             }
             if (!mountedRef.current || activeAccountRef.current !== activeAccountId ||
                 api_base.account_id !== activeAccountId || api_base.api !== api ||
@@ -663,7 +687,7 @@ const BulkTrader = observer(() => {
                     symbol: market,
                     symbolName: chosenMarket?.label || market,
                     contractType: buttonLabel,
-                    prediction: NEEDS_DIGIT.has(contractType) ? prediction : null,
+                    prediction: NEEDS_DIGIT.has(contractType) ? String(sessionConfig.digit) : null,
                 });
                 upsertRunRecord(pendingRecord);
                 let subscriptionId = null;
@@ -671,16 +695,16 @@ const BulkTrader = observer(() => {
                 try {
                     const proposalRequest = {
                         proposal: 1,
-                        amount: stakeValue,
+                        amount: sessionConfig.stake,
                         basis: 'stake',
                         contract_type: contractType,
                         currency,
-                        duration: durationTicks,
+                        duration: sessionConfig.durationTicks,
                         duration_unit: 't',
                         underlying_symbol: market,
                         subscribe: 1,
                     };
-                    if (NEEDS_DIGIT.has(contractType)) proposalRequest.barrier = prediction;
+                    if (NEEDS_DIGIT.has(contractType)) proposalRequest.barrier = String(sessionConfig.digit);
 
                     const quote = await request(api, proposalRequest, 15000, isSafe, onThrottle);
                     const proposal = quote?.proposal;
@@ -837,13 +861,13 @@ const BulkTrader = observer(() => {
                 </div>
                 <div className='bulk-trader__form-grid'>
                     <label>MARKET
-                        <select value={market} disabled={isRunning} onChange={e => setMarket(e.target.value)}>
+                        <select value={market} disabled={configLocked} onChange={e => setMarket(e.target.value)}>
                             {markets.map(item => <option value={item.value} key={item.value}
                                 disabled={item.isOpen === false}>{item.label}{item.isOpen === false ? ' (closed)' : ''}</option>)}
                         </select>
                     </label>
                     <label>TRADE TYPE
-                        <select value={tradeType} disabled={isRunning} onChange={e => setTradeType(e.target.value)}>
+                        <select value={tradeType} disabled={configLocked} onChange={e => setTradeType(e.target.value)}>
                             {TRADE_TYPES.map(item => <option value={item.value} key={item.value}>{item.label}</option>)}
                         </select>
                     </label>
@@ -864,8 +888,8 @@ const BulkTrader = observer(() => {
                                 onClick={() => setSampleSize(String(Number(customDraft)))}>Apply</button>
                         </span>}
                     </label>
-                    <label>PREDICTION
-                        <select value={prediction} disabled={isRunning || tradeType === 'EVEN_ODD' || tradeType === 'RISE_FALL'}
+                    <label>Digit
+                        <select value={prediction} disabled={configLocked || tradeType === 'EVEN_ODD' || tradeType === 'RISE_FALL'}
                             onChange={e => setPrediction(e.target.value)}>
                             {Array.from({ length: 10 }, (_, index) => <option key={index} value={index}>{index}</option>)}
                         </select>
@@ -919,19 +943,50 @@ const BulkTrader = observer(() => {
                 </div>
                 <p className='bulk-trader__frequency-note'>Historical frequencies, not next-tick predictions.</p>
                 <div className='bulk-trader__trade-grid'>
-                    <label>TICKS
-                        <input type='number' min='1' max='10' step='1' disabled={isRunning} value={duration}
+                    <label>Duration (Ticks)
+                        <input type='number' min='1' max='10' step='1' disabled={configLocked} value={duration}
                             onChange={e => setDuration(e.target.value)} />
                     </label>
                     <label>STAKE
-                        <input type='number' min='0.01' step='0.01' disabled={isRunning} value={stake}
+                        <input type='number' min='0.01' step='0.01' disabled={configLocked} value={stake}
                             onChange={e => setStake(e.target.value)} />
                     </label>
-                    <label>NO OF TRADES
-                        <input type='number' min='1' max={maxOrders} step='1' disabled={isRunning} value={quantity}
+                    <label>Batch Size
+                        <input type='number' min='1' max={LIMIT} step='1' disabled={configLocked} value={quantity}
                             onChange={e => setQuantity(e.target.value)} />
                     </label>
                 </div>
+                <div className='bulk-trader__trade-grid bulk-trader__advanced-config'>
+                    <label>Maximum Trades
+                        <input type='number' min='1' max={LIMIT} step='1' disabled={configLocked} value={maxTrades}
+                            onChange={e => update('maxTrades', e.target.value)} />
+                    </label>
+                    <label>Maximum Open Contracts
+                        <input type='number' min='1' max={LIMIT} step='1' disabled={configLocked} value={maxOpen}
+                            onChange={e => update('maxOpen', e.target.value)} />
+                    </label>
+                    <label>Batch Mode
+                        <select value={batchMode} disabled={configLocked} onChange={e => update('batchMode', e.target.value)}>
+                            <option value='single'>Single Batch</option>
+                            <option value='continuous'>Continuous Batch (staged)</option>
+                        </select>
+                    </label>
+                    <div className='bulk-trader__risk-input'>
+                        <label><input type='checkbox' checked={stopLossEnabled} disabled={configLocked}
+                            onChange={e => update('stopLossEnabled', e.target.checked)} /> Stop Loss</label>
+                        <input aria-label='Stop Loss amount' type='number' min='0.01' step='any' value={stopLoss}
+                            disabled={configLocked || !stopLossEnabled} onChange={e => update('stopLoss', e.target.value)} />
+                    </div>
+                    <div className='bulk-trader__risk-input'>
+                        <label><input type='checkbox' checked={takeProfitEnabled} disabled={configLocked}
+                            onChange={e => update('takeProfitEnabled', e.target.checked)} /> Take Profit</label>
+                        <input aria-label='Take Profit amount' type='number' min='0.01' step='any' value={takeProfit}
+                            disabled={configLocked || !takeProfitEnabled} onChange={e => update('takeProfit', e.target.value)} />
+                    </div>
+                </div>
+                <p className='bulk-trader__notice'>Configuration supports 2,000 trades. Continuous mode and risk limits are staged;
+                    the existing single-batch engine supports up to {maxOrders} trades until the new engine is integrated.</p>
+                {executionBlock && <p role='status' className='bulk-trader__notice'>{executionBlock}</p>}
                 <div className='bulk-trader__total'>
                     <span>TOTAL STAKE</span>
                     <strong>{valid ? exposure.toFixed(2) : '—'} {currency}</strong>
@@ -962,7 +1017,7 @@ const BulkTrader = observer(() => {
                     account and WebSocket are verified.
                 </p>}
                 {!valid && <p className='bulk-trader__notice' role='status'>
-                    Check stake, number of trades, duration, history ticks and prediction.
+                    {validation.errors.join(' ')}
                 </p>}
                 {availableContracts && currentSelection.actions.every(([type]) => !availableContracts.has(type)) &&
                     <p className='bulk-trader__notice' role='status'>

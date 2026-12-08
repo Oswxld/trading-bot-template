@@ -1,0 +1,33 @@
+import { useEffect, useState } from 'react';
+import { DEFAULT_BULK_CONFIG, sanitizeBulkConfig, validateBulkConfig } from './bulk-config';
+
+const storageKey = (scope) => 'bulk-trader:configuration:v1:' + encodeURIComponent(scope);
+const read = (scope) => {
+    if (!scope) return { ...DEFAULT_BULK_CONFIG };
+    try { return sanitizeBulkConfig(JSON.parse(localStorage.getItem(storageKey(scope)) || 'null')); }
+    catch { return { ...DEFAULT_BULK_CONFIG }; }
+};
+
+// Configuration is isolated per account and simulation/real transport. No session
+// execution state, credentials or automatic starts are ever persisted.
+export function useBulkConfig(scope) {
+    const [state, setState] = useState(() => ({ scope, config: read(scope) }));
+    let current = state;
+    if (state.scope !== scope) {
+        current = { scope, config: read(scope) };
+        setState(current);
+    }
+    const config = current.config;
+    useEffect(() => {
+        if (!scope || !validateBulkConfig(config).valid) return;
+        try { localStorage.setItem(storageKey(scope), JSON.stringify(config)); }
+        catch { /* storage unavailable: configuration still works for this page */ }
+    }, [scope, config]);
+    const update = (field, next) => setState(previous => {
+        const old = previous.scope === scope ? previous.config : read(scope);
+        const value = typeof next === 'function' ? next(old[field]) : next;
+        return Object.is(old[field], value) && previous.scope === scope
+            ? previous : { scope, config: { ...old, [field]: value } };
+    });
+    return { config, update };
+}

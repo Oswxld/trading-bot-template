@@ -284,3 +284,11 @@
 
 // The responsive report layout is styled in bulk-reports.scss. No fixed
 // Deriv drawer positioning is used on the Bulk Trader tab.
+
+.bulk-trader {
+    &__advanced-config { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    &__risk-input { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+    &__risk-input label { display: flex; align-items: center; gap: 6px; flex-direction: row; }
+    &__risk-input label input[type='checkbox'] { width: 16px; height: 16px; flex: 0 0 16px; }
+    &__risk-input > input { min-width: 0; width: 100%; }
+}

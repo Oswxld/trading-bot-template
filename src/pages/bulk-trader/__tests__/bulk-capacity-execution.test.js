@@ -1,0 +1,47 @@
+import { operationCapacity, runCapacityBatches, countOutstanding, entryTickStats } from '../bulk-capacity-execution';
+
+const budget={minuteLimit:240,minuteUsed:0,hourLimit:12000,hourUsed:0,backoffRemainingMs:0};
+const cfg={batchMode:'single',batchSize:20,maxTrades:2000,maxOpen:50};
+const common={shouldContinue:()=>true,getOpenCount:()=>0,getBudget:()=>budget,verifyFunds:async()=>({allowed:true})};
+describe('capacity-driven Bulk Trader scheduling (mock execution only)',()=>{
+    it('derives concurrency from available requests and open slots',()=>{
+        expect(operationCapacity(budget,0,2000,2000)).toBe(120);
+        expect(operationCapacity(budget,7,10,100)).toBe(3);
+        expect(operationCapacity({...budget,minuteUsed:239},0,20,20)).toBe(0);
+        expect(operationCapacity({...budget,backoffRemainingMs:1},0,20,20)).toBe(0);
+        expect(countOutstanding([{status:'open'},{status:'buying'},{status:'unconfirmed'},{status:'won'}])).toBe(3);
+    });
+    it('attempts a full 2,000-operation session with a final partial batch',async()=>{
+        const ids=[];
+        const r=await runCapacityBatches({...common,config:{...cfg,batchMode:'continuous',batchSize:60,maxOpen:80},
+            execute:async(i)=>{ids.push(i);return true;}});
+        expect(r).toMatchObject({completed:2000,confirmed:2000,batches:34,peakInFlight:60});
+        expect(new Set(ids).size).toBe(2000);
+    });
+    it('does not launch a second single batch and respects open slots',async()=>{
+        const r=await runCapacityBatches({...common,config:{...cfg,batchSize:17,maxOpen:7},execute:async()=>true});
+        expect(r).toMatchObject({completed:17,batches:1,peakInFlight:7});
+    });
+    it('pauses when open slots are full and never dispatches on insufficient funds',async()=>{
+        let open=3;
+        const r=await runCapacityBatches({...common,config:{...cfg,batchSize:5,maxOpen:3},
+            getOpenCount:()=>open,wait:async()=>{open=0;},execute:async()=>true});
+        expect(r.completed).toBe(5);
+        const execute=jest.fn();
+        const failed=await runCapacityBatches({...common,config:cfg,verifyFunds:async()=>({allowed:false,message:'Funds'}),execute});
+        expect(failed.reason).toBe('Funds');expect(execute).not.toHaveBeenCalled();
+    });
+    it('does not repeat an entirely rejected continuous batch',async()=>{
+        const r=await runCapacityBatches({...common,config:{...cfg,batchMode:'continuous',batchSize:3,maxTrades:10},execute:async()=>false});
+        expect(r.completed).toBe(3);expect(r.reason).toMatch(/No purchases confirmed/);
+    });
+    it('honors stop before further operations and reports actual broker entry timestamps only',async()=>{
+        let stopped=false;
+        const r=await runCapacityBatches({...common,config:{...cfg,maxOpen:5},
+            shouldContinue:()=>!stopped,execute:async()=>{stopped=true;return true;}});
+        expect(r.confirmed).toBe(1);expect(r.started).toBe(5);
+        expect(entryTickStats([{sessionId:'s',contractId:'1',batchNumber:1,entryTickTime:2},
+            {sessionId:'s',contractId:'2',batchNumber:1,entryTickTime:2},
+            {sessionId:'s',contractId:'3',batchNumber:2,entryTickTime:2}], 's')).toMatchObject({known:3,largest:2});
+    });
+});

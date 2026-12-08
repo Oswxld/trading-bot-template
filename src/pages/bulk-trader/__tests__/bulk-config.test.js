@@ -1,5 +1,5 @@
 import { DEFAULT_BULK_CONFIG as defaults, sanitizeBulkConfig, validateBulkConfig,
-    validateBatchBalance, legacyConfigBlock, makeBulkSessionConfig } from '../bulk-config';
+    validateBatchBalance, executionConfigBlock, makeBulkSessionConfig } from '../bulk-config';
 
 describe('Bulk Trader configuration', () => {
     it('validates all new limits independently of the old execution engine', () => {
@@ -16,12 +16,11 @@ describe('Bulk Trader configuration', () => {
         expect(validateBulkConfig({...defaults,stopLossEnabled:true,stopLoss:'0'}).valid).toBe(false);
         expect(validateBulkConfig({...defaults,takeProfitEnabled:true,takeProfit:''}).valid).toBe(false);
     });
-    it('fails closed rather than executing staged controls on the legacy engine', () => {
-        expect(legacyConfigBlock(defaults)).toBe('');
-        expect(legacyConfigBlock({...defaults,quantity:'51'})).not.toBe('');
-        expect(legacyConfigBlock({...defaults,batchMode:'continuous'})).not.toBe('');
-        expect(legacyConfigBlock({...defaults,stopLossEnabled:true,stopLoss:'5'})).not.toBe('');
-        expect(legacyConfigBlock({...defaults,quantity:'2',maxOpen:'2'},1)).not.toBe('');
+    it('enables continuous and large batches while blocking unconnected risk settings', () => {
+        expect(executionConfigBlock(defaults)).toBe('');
+        expect(executionConfigBlock({...defaults,quantity:'2000'})).toBe('');
+        expect(executionConfigBlock({...defaults,batchMode:'continuous'})).toBe('');
+        expect(executionConfigBlock({...defaults,stopLossEnabled:true,stopLoss:'5'})).not.toBe('');
     });
     it('checks funds without rejecting a floating-point boundary', () => {
         expect(validateBatchBalance(.1,3,.3)).toBe(true);

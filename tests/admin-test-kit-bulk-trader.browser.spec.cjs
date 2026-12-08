@@ -54,7 +54,7 @@ async function enterAdminBulk(page, probability) {
 async function enterBatchParameters(page, { quantity, duration = 1, stake = 0.5 } = {}) {
     const labels = page.locator('.bulk-trader__trade-grid label');
     await labels.filter({ hasText: 'Batch Size' }).locator('input').fill(String(quantity));
-    await labels.filter({ hasText: 'TICKS' }).locator('input').fill(String(duration));
+    await labels.filter({ hasText: 'Duration (Ticks)' }).locator('input').fill(String(duration));
     await labels.filter({ hasText: 'STAKE' }).locator('input').fill(String(stake));
     await expect(page.locator('.bulk-trader__total strong'))
         .toContainText((quantity * stake).toFixed(2));
@@ -151,6 +151,7 @@ test('6D: simultaneous simulated losses contribute zero realized payout and exac
 test('6D: Stop prevents new orders but already-open ten-tick contracts still settle', async ({ page }) => {
     await enterAdminBulk(page, 0);
     await enterBatchParameters(page, { quantity: 14, duration: 10, stake: 0.5 });
+    await page.getByLabel('Maximum Open Contracts').fill('3');
     await beginBatch(page);
     await expect.poll(async () => (await readPaper(page)).length,
         { timeout: 20000 }).toBeGreaterThanOrEqual(2);

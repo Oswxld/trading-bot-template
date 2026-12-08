@@ -2,6 +2,7 @@ import {
     isBulkRowAwaitingData,
     makePendingBulkRecord,
     upsertBulkRecord,
+    retainBulkRecords,
     recoverInterruptedBulkRecords,
 } from '../bulk-trade-records';
 import { mergeContractSettlement } from '../bulk-contract-monitor';
@@ -99,14 +100,15 @@ describe('Bulk Trader live transaction row lifecycle', () => {
         expect(isBulkRowAwaitingData(recovered[0])).toBe(false);
     });
 
-    it('retains previous 300-row history cap and does not mutate old records', () => {
-        const oldRows = Array.from({ length: 300 }, (_, i) =>
-            makePendingBulkRecord(details(i + 1))
-        );
-        const before = oldRows.slice();
-        const next = upsertBulkRecord(oldRows, makePendingBulkRecord(details(0)));
-        expect(next).toHaveLength(300);
+    it('retains 4,000 recent rows and every unresolved older contract', () => {
+        const oldRows = Array.from({length:4000},(_,i)=>({...makePendingBulkRecord(details(i+1)),status:'won'}));
+        oldRows[3999] = {...oldRows[3999],status:'unconfirmed'};
+        const before=oldRows.slice();
+        const next=upsertBulkRecord(oldRows,makePendingBulkRecord(details(0)));
+        expect(next).toHaveLength(4001);
         expect(next[0].localId).toBe('batch-123:0');
+        expect(next.at(-1).status).toBe('unconfirmed');
+        expect(retainBulkRecords(next,2000).some(row=>row.status==='unconfirmed')).toBe(true);
         expect(oldRows).toEqual(before);
     });
 });

@@ -64,6 +64,8 @@ export const mergeContractSettlement = (record, contract) => {
         status,
         profit: verified ? profit : record.profit,
         entrySpot: contract.entry_spot ?? record.entrySpot,
+        entryTickTime: Number.isSafeInteger(Number(contract.entry_tick_time ?? contract.entry_spot_time)) && Number(contract.entry_tick_time ?? contract.entry_spot_time) > 0
+            ? Number(contract.entry_tick_time ?? contract.entry_spot_time) : record.entryTickTime ?? null,
         exitSpot: contract.exit_spot ?? record.exitSpot,
     };
     // The API 'payout' field may remain a potential win amount even if the
@@ -76,7 +78,7 @@ export const mergeContractSettlement = (record, contract) => {
 };
 
 export const createEarlySettlementBuffer = ({
-    maxEntries = 100,
+    maxEntries = 2000,
     maxAgeMs = 60_000,
     now = Date.now,
 } = {}) => {

@@ -1,6 +1,5 @@
 // Phase 3 configuration. This module performs no network requests or trades.
 export const LIMIT = 2000;
-export const LEGACY_BATCH_LIMIT = 50;
 export const DEFAULT_BULK_CONFIG = Object.freeze({
     "market": "R_100",
     "tradeType": "MATCH_DIFF",
@@ -59,10 +58,8 @@ export function validateBatchBalance(stake,quantity,balance){
     return Number.isFinite(exposure)&&exposure<=Number(balance)+Math.min(1e-9,Number(balance)*Number.EPSILON*4);
 }
 
-export function legacyConfigBlock(config,openCount=0,legacyLimit=LEGACY_BATCH_LIMIT){
-    if(config.batchMode!=='single'||config.stopLossEnabled||config.takeProfitEnabled)return 'Continuous batches and Stop Loss / Take Profit are staged settings. Execution support is not connected yet; disable them to run the existing single-batch engine.';
-    if(Number(config.quantity)>legacyLimit)return 'Batch sizes above '+legacyLimit+' are configurable but not executable until the new engine is connected.';
-    if(!Number.isSafeInteger(openCount)||openCount<0||Number(config.quantity)+openCount>Number(config.maxOpen))return 'This batch plus existing open contracts exceeds your maximum open contracts. Reduce the batch or wait for settlement.';
+export function executionConfigBlock(config){
+    if(config.stopLossEnabled||config.takeProfitEnabled)return 'Stop Loss / Take Profit are staged settings. Disable them until the risk controller is connected.';
     return '';
 }
 

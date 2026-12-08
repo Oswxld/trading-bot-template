@@ -84,6 +84,9 @@ jobs:
           npx jest \
             src/components/layout/header/__tests__/account-switcher.spec.tsx \
             src/features/digit-analyzer/__tests__/analysis-settlement-recovery.test.js \
+            src/features/digit-analyzer/__tests__/analysis-live-settlement.test.js \
+            src/features/digit-analyzer/__tests__/next-digit-order.test.js \
+            src/features/digit-analyzer/__tests__/over-under-rate-limit.test.js \
             src/pages/bulk-trader/__tests__/analysis-overall-ledger.test.js \
             src/pages/bulk-trader/__tests__/bulk-account-safety.test.js \
             src/pages/bulk-trader/__tests__/bulk-digit-window.test.js \

@@ -1,11 +1,10 @@
 import {prepareDistinctQuotes} from './bulk-execution.mjs';
 import { requestBulkApi } from '@/pages/bulk-trader/bulk-api-request';
-import { isVerifiedSettlement } from '@/pages/bulk-trader/bulk-contract-monitor';
+import { createSettlementObserver } from './analysis-live-settlement';
 import { classifyBulkFailure } from '@/pages/bulk-trader/bulk-request-safety';
 import { nextDigitTypes, chooseNextDigitQuote, nextDigitLabel } from './next-digit-contract-choice';
 
 let nextId = 80000000 + Math.floor(Math.random() * 1000000);
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const errorMessage = error => error?.message || error?.error?.message || 'Deriv rejected the request.';
 
 /** Send through the existing, authenticated, rate-budgeted Options socket. */
@@ -146,6 +145,8 @@ export const placeNextDigitMatch = async ({
 
     // Persist the possible purchase before the money-moving call. Unlike display callbacks, failure must prevent dispatch.
     beforeBuy({price:ask,proposalId});
+    const monitor=createSettlementObserver(api,canObserve);
+    try {
     let bought;
     try {
         bought = await request(api, { buy: proposalId, price: ask }, freshBuy);
@@ -175,39 +176,14 @@ export const placeNextDigitMatch = async ({
     if (!Number.isFinite(price) || price<=0 || price>stake+1e-9) throw Object.assign(Error('Unknown purchase price for '+contractId+'. Check Deriv statement.'),{unconfirmed:true});
     try { onBought({ contractId, price, symbol, digit, accountId }); } catch { /* Broker confirmation still authoritative. */ }
 
-    // The session scheduler owns purchase slots. This worker observes only its confirmed contract.
-    for (let poll = 0; poll < 15; poll += 1) {
-        if (!canObserve()) {
-            const uncertain = new Error('Account changed or WebSocket disconnected before settlement. Reconcile contract ' + contractId + ' manually.');
-            uncertain.unconfirmed = true;
-            throw uncertain;
-        }
-        await sleep(poll === 0 ? 1200 : 2000);
-        try {
-            const reply = await request(
-                api, { proposal_open_contract: 1, contract_id: Number(contractId) }, canObserve, 12000, 'settlement'
-            );
-            const contract = reply?.proposal_open_contract;
-            if (isVerifiedSettlement(contract) && String(contract.contract_id) === contractId) {
-                return {
-                    contractId,
-                    price: Number.isFinite(price) ? price : ask,
-                    profit: Number(contract.profit),
-                    status: Number(contract.profit) >= 0 ? 'won' : 'lost',
-                    symbol, digit, accountId, contractType,
-                    entrySpot: contract.entry_spot ?? null,
-                    exitSpot: contract.exit_spot ?? null,
-                    entryTickTime: contract.entry_tick_time ?? null,
-                    exitTickTime: contract.exit_tick_time ?? null,
-                };
-            }
-        } catch (error) {
-            if (!canObserve()) break;
-            if (error?.overUnderCooldown) poll--;
-            // A transient status-request error does not justify a second buy.
-        }
-    }
-    const unresolved = new Error('Contract ' + contractId + ' has no verified settlement yet. Check Deriv statement before rearming.');
-    unresolved.unconfirmed = true;
-    throw unresolved;
+    const contract=await monitor.waitFor(contractId,request);
+    if(!contract)throw Object.assign(Error('Contract '+contractId+' has no verified settlement yet. Check Deriv statement before rearming.'),{unconfirmed:true});
+    return {
+        contractId,price,profit:Number(contract.profit),
+        status:Number(contract.profit)>=0?'won':'lost',symbol,digit,accountId,contractType,
+        entrySpot:contract.entry_spot??null,exitSpot:contract.exit_spot??null,
+        entryTickTime:contract.entry_tick_time??null,exitTickTime:contract.exit_tick_time??null,
+    };
+    }finally{monitor.close();}
+
 };

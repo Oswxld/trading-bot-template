@@ -17,7 +17,8 @@ export function describeCapacity(snapshot,connected){
     const localActive=minuteBlocked||hourBlocked||(!brokerActive&&wait>0);
     const reason=!connected?'connection':brokerActive&&localActive?'both':brokerActive?'broker':localActive?'budget':'ready';
     return {ready,reason,waitMs:wait,remaining:Math.min(minute,hour),countdown:formatCooldown(wait),
-        minuteBlocked,hourBlocked,brokerCountdown:formatCooldown(snapshot?.backoffRemainingMs||0)};
+        minuteBlocked,hourBlocked,brokerCountdown:formatCooldown(snapshot?.backoffRemainingMs||0),
+        brokerHintMs:snapshot?.brokerRetryRemainingMs||0,lastRateLimit:snapshot?.lastRateLimit||null};
 
 }
 
@@ -26,10 +27,11 @@ export function capacityStatus(state,running,waiting,simulated=false){
     const origin=simulated?'Simulated trading API':'Trading API (Deriv or its SDK)';
     const localWindow=state.minuteBlocked&&state.hourBlocked?'minute and hourly':state.minuteBlocked?'minute':state.hourBlocked?'hourly':'rolling';
     const localDetail='Internal '+localWindow+' request budget has fewer than two available slots for a proposal + buy.';
+    const timing=state.brokerHintMs>0?' API-provided retry duration remaining: '+formatCooldown(state.brokerHintMs)+'. Timer also respects local capacity.':' No API retry duration is available; the wait is a local estimate.';
     const resume=running?' Eligible queued work resumes automatically when capacity permits.':' Waiting for request capacity.';
     if(state.reason==='connection')return {title:'API connection unavailable',detail:'Reconnect and verify account before starting a new session.'};
-    if(state.reason==='both')return {title:'Broker + internal cooldown',detail:origin+' reported a rate-limit error (backoff '+state.brokerCountdown+'). '+localDetail+' Countdown shows the longer wait.'+resume};
-    if(state.reason==='broker')return {title:simulated?'Simulated API cooldown':'Broker cooldown',detail:origin+' reported a rate-limit error. Our internal request allowance is not exhausted; the timer is protective backoff.'+resume};
+    if(state.reason==='both')return {title:'Broker + internal cooldown',detail:origin+' reported a rate-limit error (backoff '+state.brokerCountdown+'). '+localDetail+' Countdown shows the longer wait.'+timing+resume};
+    if(state.reason==='broker')return {title:simulated?'Simulated API cooldown':'Broker cooldown',detail:origin+' reported a rate-limit error. Our internal request allowance is not exhausted; the timer is protective backoff.'+timing+resume};
     if(state.reason==='budget')return {title:'Internal cooldown',detail:localDetail+resume};
     if(waiting==='open'&&running)return {title:'Waiting for open contracts',detail:'Waiting for verified settlement before opening more contracts.'};
     return {title:'API Ready',detail:'Local request capacity available.'};

@@ -29,6 +29,7 @@ export const requestBulkApi = ({
     let timer;
     let finished = false;
     let dispatched = false;
+    let dispatchedAt;
     let rateLimitReported = false;
     const originalSocket = api?.connection;
     const eligible = () => !finished && api?.connection === originalSocket &&
@@ -40,10 +41,10 @@ export const requestBulkApi = ({
         requestType,
         apiCode: code,
     });
-    const noteRateLimitOnce = error => {
+    const noteRateLimitOnce = (error,reply,correlated=false) => {
         if (!rateLimitReported && isTradingRateLimitError(error)) {
             rateLimitReported = true;
-            noteTradingRateLimit(api);
+            noteTradingRateLimit(api,error,reply,{dispatchedAt,correlated,requestType:['proposal','buy','sell','proposal_open_contract'].find(key=>Object.prototype.hasOwnProperty.call(payload,key))||'other'});
         }
     };
     const onSocketClose = () => done(failure(
@@ -70,7 +71,7 @@ export const requestBulkApi = ({
             const data = reply?.data || reply;
             if (Number(data?.req_id ?? data?.echo_req?.req_id) !== reqId) return;
             if (data.error) {
-                noteRateLimitOnce(data.error);
+                noteRateLimitOnce(data.error,data,true);
                 done(failure('api_rejected', messageFor(data.error), data.error.code));
             } else {
                 done(null, data);
@@ -82,6 +83,7 @@ export const requestBulkApi = ({
             if (finished) return;
             if (!eligible()) { done(failure('cancelled', 'Request stopped before dispatch.')); return; }
             dispatched = true; // Conservatively uncertain if api.send throws.
+            dispatchedAt = Date.now();
             timer = setTimeout(() => done(failure(
                 'timeout',
                 'Deriv did not confirm this request within the timeout. Check the account statement before buying again.'
@@ -97,7 +99,7 @@ export const requestBulkApi = ({
                 if (Number(data?.req_id ?? data?.echo_req?.req_id) === reqId && data?.error) {
                     acceptResponse(data); return;
                 }
-                noteRateLimitOnce(data?.error || error);
+                noteRateLimitOnce(data?.error || error,data,false);
                 done(failure('send_rejected', messageFor(data?.error || error), data?.error?.code || error?.code));
             });
         };

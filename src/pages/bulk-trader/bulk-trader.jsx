@@ -315,7 +315,7 @@ const BulkTrader = observer(() => {
                 isAdminTestActive() === isSimulated && (!isSimulated || isAdminTestTransportReady(api_base));
             if (!api || !canObserve()) return Promise.resolve();
             const budget = tradingBudgetSnapshot();
-            const slots = Math.min(8, budget.minuteLimit - budget.minuteUsed, budget.hourLimit - budget.hourUsed);
+            const slots = Math.min(4, budget.minuteLimit - budget.minuteUsed, budget.hourLimit - budget.hourUsed);
             if (budget.backoffRemainingMs > 0 || slots < 1) return Promise.resolve();
             const now = Date.now();
             const open = recordsRef.current.filter(item => item.contractId && item.status === 'open');
@@ -324,7 +324,7 @@ const BulkTrader = observer(() => {
             const pending = open.filter(item => {
                 const id = String(item.contractId);
                 return (force || now >= (item.settlementCheckAfter ?? (Number(item.timestamp || 0) + 5000))) &&
-                    (force || !lastChecked.has(id) || now - lastChecked.get(id) >= 5000);
+                    (force || !lastChecked.has(id) || now - lastChecked.get(id) >= 10000);
             }).sort((a, b) => (lastChecked.get(String(a.contractId)) ?? 0) - (lastChecked.get(String(b.contractId)) ?? 0))
                 .slice(0, slots);
             if (!pending.length) return Promise.resolve();

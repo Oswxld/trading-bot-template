@@ -2,9 +2,9 @@
  * Client-side soft budget for Deriv's shared trading WebSocket request group:
  * proposal, buy, sell and proposal_open_contract.
  *
- * The published limits are 360/min and 14,400/hour. Bulk Trader deliberately
- * uses lower soft caps of 240/min and 12,000/hour to leave capacity for Deriv
- * Bot, settlement checks and other traffic. These caps are not server limits.
+ * Deriv currently documents 80 requests per minute for this shared bucket.
+ * The hourly ceiling is a local derived safeguard (80 x 60), not a separate
+ * published broker quota. Other tabs/devices are not visible to this meter.
  *
  * Install on the *WebSocket* before constructing DerivAPIBasic so ALL actual
  * outgoing trading frames on this browser connection are counted, even when
@@ -13,8 +13,8 @@
  * or modified beyond read-only metering.
  */
 export const TRADING_SOFT_LIMITS = Object.freeze({
-    minute: 240,
-    hour: 12000,
+    minute: 80,
+    hour: 4800,
 });
 
 const MINUTE_MS = 60_000;
@@ -32,6 +32,10 @@ const meter = {
     backoffUntil: 0,
     consecutiveRateLimits: 0,
     lastRateLimitAt: 0,
+    incidentStartedAt: 0,
+    lastDiagnostic: null,
+    diagnostics: [],
+    hintUntil: 0,
 };
 
 const isTradingPayload = payload => Boolean(
@@ -151,17 +155,63 @@ export const sendTradingRequestWithinBudget = async (api, send, canSend, onThrot
     }
 };
 
-/** Back off future bulk sends after Deriv reports a rate-limit rejection. */
-export const noteTradingRateLimit = api => {
+// Optional hints are NOT documented as guaranteed WebSocket fields.
+// Honor only unambiguous numeric durations; never guess units from prose.
+export function readRetryDelayMs(error,reply){
+    const sources=[error,error?.details,reply,reply?.meta,reply?.error,reply?.error?.details];
+    let delay=null;
+    for(const source of sources){
+        if(!source||typeof source!=='object')continue;
+        for(const [field,multiplier] of [['retry_after_ms',1],['retry_after_seconds',1000],['retry_after',1000]]){
+            const raw=source[field];
+            if(typeof raw!=='number'&&!(typeof raw==='string'&&/^\d+(?:\.\d+)?$/.test(raw)))continue;
+            const ms=Math.ceil(Number(raw)*multiplier);
+            if(Number.isSafeInteger(ms)&&ms>=0&&ms<=Number.MAX_SAFE_INTEGER-Date.now())delay=Math.max(delay??0,ms);
+        }
+    }
+    return delay;
+}
+
+// Never log raw responses, echo_req, URLs, credentials or arbitrary error
+// details. Retain the actionable rate-limit metadata in a bounded local log.
+export const tradingRateLimitDiagnostics = () => meter.diagnostics.map(item=>({...item}));
+
+/** One rejection incident, not one escalation per concurrently rejected request.
+ * The next real rejection after the wait can increase the delay. No ambiguous
+ * purchase is replayed by this meter. The request gate remains authoritative.
+ */
+export const noteTradingRateLimit = (api,error,reply,context={}) => {
     if (!api?.connection) return;
     const now = Date.now();
-    // Treat rate-limit errors separated by more than a minute as a fresh
-    // burst. Without this reset, intermittent errors escalate forever.
-    if (now - meter.lastRateLimitAt >= MINUTE_MS) meter.consecutiveRateLimits = 0;
-    meter.consecutiveRateLimits += 1;
-    meter.lastRateLimitAt = now;
-    const backoffMs = Math.min(30_000, 1000 * 2 ** Math.min(5, meter.consecutiveRateLimits - 1));
-    meter.backoffUntil = Math.max(meter.backoffUntil, now + backoffMs);
+    const retryMs=readRetryDelayMs(error,reply);
+    const dispatchedAt=Number.isFinite(context.dispatchedAt)?context.dispatchedAt:now;
+    const sameIncident=meter.consecutiveRateLimits>0&&
+        (now<meter.backoffUntil||dispatchedAt<=meter.incidentStartedAt);
+    if(!sameIncident){
+        if(now-meter.lastRateLimitAt>=MINUTE_MS)meter.consecutiveRateLimits=0;
+        meter.consecutiveRateLimits++;
+        meter.incidentStartedAt=now;
+        meter.hintUntil=0;
+        const fallback=Math.min(30000,1000*2**Math.min(5,meter.consecutiveRateLimits-1));
+        const estimated=tradingCapacityWaitMs(TRADING_SOFT_LIMITS.minute,2,now);
+        meter.backoffUntil=Math.max(meter.backoffUntil,now+fallback,now+estimated);
+    }
+    if(retryMs!==null){
+        meter.hintUntil=Math.max(meter.hintUntil,now+retryMs);
+        meter.backoffUntil=Math.max(meter.backoffUntil,meter.hintUntil);
+    }
+    meter.lastRateLimitAt=now;
+    const rawCode=String(error?.code||error?.name||'RateLimit');
+    const code=/^[A-Za-z][A-Za-z_]{0,79}$/.test(rawCode)?rawCode:'RateLimit';
+    const type=['proposal','buy','sell','proposal_open_contract','other'].includes(context.requestType)?context.requestType:'other';
+    const diagnostic={at:now,code,requestType:type,source:context.correlated?'broker-response':'api-sdk',
+        retryAfterMs:retryMs,incident:meter.consecutiveRateLimits,combined:sameIncident,
+        minuteUsed:meter.minute.length,hourUsed:meter.hour.length,
+        estimatedWaitMs:Math.max(0,meter.backoffUntil-now)};
+    meter.lastDiagnostic=diagnostic;
+    meter.diagnostics.push(diagnostic);
+    if(meter.diagnostics.length>50)meter.diagnostics.shift();
+    if(typeof console!=='undefined')console.warn('[Trading rate limit]',diagnostic);
 };
 
 export const tradingBudgetSnapshot = () => {
@@ -173,6 +223,8 @@ export const tradingBudgetSnapshot = () => {
         hourUsed: meter.hour.length,
         hourLimit: TRADING_SOFT_LIMITS.hour,
         backoffRemainingMs: Math.max(0, meter.backoffUntil - now),
+        brokerRetryRemainingMs: Math.max(0,meter.hintUntil-now),
+        lastRateLimit: meter.lastDiagnostic ? {...meter.lastDiagnostic} : null,
         nextRequestWaitMs: waitNeeded(now),
         nextOperationWaitMs: tradingCapacityWaitMs(TRADING_SOFT_LIMITS.minute, 2, now),
     };

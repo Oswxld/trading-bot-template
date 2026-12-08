@@ -229,11 +229,20 @@ const exportCsv = (records, currency, simulated = false) => {
     URL.revokeObjectURL(url);
 };
 
-function BulkReports({ records, journal, accountId, currency, balance, isRunning, onReset, reportsOpen, onReportsToggle, reportTitle = 'Bulk Trader Reports', emptyMessage = 'No bulk trades yet. Select an account and place a trade to see its summary.', inline = false, simulated = false, analysisSession = null, expandRequest = 0, terminalSessionPanel = null, terminalLayout = false, resetMessage = 'Reset the bulk trader report for this account? This only clears this website\'s local report. Deriv account statements are not changed.' }) {
+function BulkReports({ records, journal, accountId, currency, balance, isRunning, onReset, reportsOpen, onReportsToggle, reportTitle = 'Bulk Trader Reports', emptyMessage = 'No bulk trades yet. Select an account and place a trade to see its summary.', inline = false, simulated = false, analysisSession = null, expandRequest = 0, terminalSessionPanel = null, terminalLayout = false, terminalMobile = false, terminalSessionKey = null, terminalMobileSummary = null, resetMessage = 'Reset the bulk trader report for this account? This only clears this website\'s local report. Deriv account statements are not changed.' }) {
     const [active, setActive] = useState(0);
     const [detail, setDetail] = useState(false);
     const [maximized, setMaximized] = useState(false);
     const [showInfo, setShowInfo] = useState(false);
+    useEffect(() => {
+        if (!terminalMobile) return;
+        setMaximized(false);
+        setActive(0);
+    }, [terminalMobile, terminalSessionKey]);
+    const mobileCollapsed = terminalMobile && !maximized;
+    const mobileStats = terminalMobileSummary || {profit:0,confirmed:0,settled:0,open:0,total:0,completed:0};
+    const mobileProfit = Number(mobileStats.profit);
+    const mobileProfitText = (mobileProfit > 0 ? '+' : '') + (Number.isFinite(mobileProfit) ? mobileProfit.toFixed(2) : '—') + ' ' + currency;
     useEffect(() => {
         if (!analysisSession || !expandRequest) return;
         setActive(0);
@@ -284,7 +293,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
         <>
             {reportsOpen && <aside
                 id='bulk-reports-panel'
-                className={`bulk-reports__panel${maximized ? ' bulk-reports__panel--maximized' : ''}${analysisSession ? ' quant-analysis-report' : ''}${terminalLayout ? ' bulk-reports__panel--terminal' : ''}`}
+                className={`bulk-reports__panel${maximized && !terminalMobile ? ' bulk-reports__panel--maximized' : ''}${analysisSession ? ' quant-analysis-report' : ''}${terminalLayout ? ' bulk-reports__panel--terminal' : ''}${terminalMobile ? (mobileCollapsed ? ' bulk-reports__panel--terminal-mobile-collapsed' : ' bulk-reports__panel--terminal-mobile-expanded') : ''}`}
                 aria-label={reportTitle}
                 style={inline && !maximized ? {
                     position: 'relative', inset: 'auto', top: 'auto', right: 'auto',
@@ -297,15 +306,29 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                     <strong>{reportTitle}</strong>
                     <div className='bulk-reports__header-actions'>
                         <button type='button' onClick={() => setMaximized(value => !value)}
-                            aria-label={maximized ? 'Restore reports size' : 'Expand reports'}
+                            aria-expanded={terminalMobile ? maximized : undefined}
+                            aria-label={terminalMobile && maximized ? 'Collapse activity' : maximized ? 'Restore reports size' : 'Expand reports'}
                             title={maximized ? 'Restore size' : 'Expand reports'}>
-                            {maximized ? 'Restore' : 'Expand'}
+                            {maximized ? (terminalMobile ? 'Collapse' : 'Restore') : 'Expand'}
                         </button>
                         <button type='button' onClick={() => { setMaximized(false); onReportsToggle(false); }}
                             aria-label='Hide Bulk Trader reports'>✕</button>
                     </div>
                 </header>
 
+                {terminalMobile && <div className='bulk-reports__mobile-snapshot'>
+                    <button type='button' aria-label={mobileCollapsed ? 'Expand activity summary' : 'Collapse activity summary'}
+                        aria-expanded={!mobileCollapsed} onClick={() => setMaximized(value => !value)}>
+                        <span className={mobileProfit > 0 ? 'bulk-reports__profit' : mobileProfit < 0 ? 'bulk-reports__loss' : ''}>
+                            <small>{simulated ? 'SIMULATED P/L' : 'Session P/L'}</small><b>{mobileProfitText}</b>
+                        </span>
+                        <span><small>Confirmed / settled</small><b>{mobileStats.confirmed}/{mobileStats.settled}</b></span>
+                        <span><small>Open</small><b>{mobileStats.open}</b></span>
+                        <span><small>{mobileStats.running ? 'Remaining' : 'Processed'}</small><b>{mobileStats.running ? Math.max(0,mobileStats.total-mobileStats.completed) : mobileStats.completed}/{mobileStats.total}</b></span>
+                        <span className='bulk-reports__mobile-chevron' aria-hidden='true'>{mobileCollapsed ? '⌃' : '⌄'}</span>
+                    </button>
+                </div>}
+                {!mobileCollapsed && <>
                 {simulated&&<p role='note' style={{padding:'8px',fontWeight:700}}>SIMULATED — NO REAL FUNDS · All outcomes and balances are fictional.</p>}
                 {expandedAnalysis && <AnalysisWallet session={analysisSession} currency={currency} simulated={simulated}/>}
                 <nav className='bulk-reports__tabs' aria-label='Bulk trading report sections'>
@@ -376,6 +399,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                 {!expandedAnalysis && <footer className='bulk-reports__footer'>
                     <button type='button' onClick={onClear} disabled={(!records.length && !journal.length) || isRunning}>Reset</button>
                 </footer>}
+                </>}
             </aside>}
 
             {detail && <DraggableResizeWrapper boundary={expandedAnalysis?'.quant-fullscreen-report':'.main'}

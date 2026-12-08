@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, within, fireEvent } from '@testing-library/react';
 
 jest.mock('@/components/draggable/draggable-resize-wrapper', () => ({
     __esModule: true,
@@ -22,7 +22,7 @@ jest.mock('@/components/transactions/transaction-loaders', () => ({
     TransactionFieldLoader: () => <svg data-testid='deriv-transaction-shimmer' />,
 }));
 
-import { TradesTable } from '../bulk-reports';
+import BulkReports, { TradesTable } from '../bulk-reports';
 
 const record = overrides => ({
     localId: 'batch:0',
@@ -94,4 +94,27 @@ describe('Bulk Trader native Deriv-style transactions display', () => {
         expect(screen.getByText('Unconfirmed')).toBeInTheDocument();
         expect(screen.queryByTestId('deriv-transaction-shimmer')).not.toBeInTheDocument();
     });
+    it('opens mobile activity collapsed, expands tabs, and collapses without resetting trades', () => {
+        const reset=jest.fn(), toggle=jest.fn();
+        render(<BulkReports records={[record({status:'won',profit:.4,exitSpot:'510.92'})]}
+            journal={[{id:1,timestamp:Date.now(),message:'Verified settlement'}]} accountId='VRTC1'
+            currency='USD' balance={100} isRunning={true} onReset={reset}
+            reportsOpen={true} onReportsToggle={toggle} terminalLayout terminalMobile
+            terminalSessionKey='session-1' terminalMobileSummary={{profit:.4,confirmed:1,settled:1,open:0,total:5,completed:1,running:true}} />);
+        const panel=screen.getByRole('complementary',{name:'Bulk Trader Reports'});
+        expect(panel).toHaveClass('bulk-reports__panel--terminal-mobile-collapsed');
+        expect(screen.getByText('+0.40 USD')).toBeInTheDocument();
+        expect(screen.queryByRole('button',{name:'Transactions'})).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button',{name:'Expand activity summary'}));
+        expect(panel).toHaveClass('bulk-reports__panel--terminal-mobile-expanded');
+        fireEvent.click(screen.getByRole('button',{name:'Transactions'}));
+        expect(screen.getByRole('table')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button',{name:'Journal'}));
+        expect(screen.getByText('Verified settlement')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button',{name:'Collapse activity summary'}));
+        expect(panel).toHaveClass('bulk-reports__panel--terminal-mobile-collapsed');
+        expect(reset).not.toHaveBeenCalled();
+        expect(toggle).not.toHaveBeenCalled();
+    });
+
 });

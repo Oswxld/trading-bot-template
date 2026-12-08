@@ -3,7 +3,7 @@ import { describeCapacity } from './bulk-cooldown';
 
 // Poll the actual rolling windows rather than decrementing a guessed timer.
 // Only this compact strip rerenders on the countdown interval.
-export default function BulkApiStatus({ readBudget, isConnected, running, waiting, open, reserved, maxOpen, simulated }) {
+export default function BulkApiStatus({ readBudget, isConnected, running, waiting, open, reserved, maxOpen, simulated, compact = false }) {
     const [sample, setSample] = useState(() => ({ budget: readBudget(), connected: isConnected() }));
     useEffect(() => {
         const refresh = () => setSample({ budget: readBudget(), connected: isConnected() });
@@ -24,6 +24,14 @@ export default function BulkApiStatus({ readBudget, isConnected, running, waitin
             {sample.connected && !state.ready && state.waitMs > 0 &&
                 <span className='bulk-trader__cooldown-clock' aria-label='API cooldown countdown'>{state.countdown}</span>}
         </div>
+        {compact ? <details className='bulk-trader__mobile-api-details'>
+            <summary>Open {open}/{maxOpen} · Reserved {reserved} · API details</summary>
+            <div className='bulk-trader__api-status-metrics'>
+                <span>Requests/min: <b>{sample.budget.minuteUsed}/{sample.budget.minuteLimit}</b></span>
+                <span>Requests/hour: <b>{sample.budget.hourUsed}/{sample.budget.hourLimit}</b></span>
+            </div>
+            <small>{next} {!state.ready && sample.connected && 'Countdown estimates capacity for a new proposal + buy; broker limits may change.'}</small>
+        </details> : <>
         <div className='bulk-trader__api-status-metrics'>
             <span>Open: <b>{open}/{maxOpen}</b></span>
             <span>Reserved / unresolved: <b>{reserved}</b></span>
@@ -31,5 +39,7 @@ export default function BulkApiStatus({ readBudget, isConnected, running, waitin
             <span>Requests/hour: <b>{sample.budget.hourUsed}/{sample.budget.hourLimit}</b></span>
         </div>
         <small>{next} {!state.ready && sample.connected && 'Countdown estimates capacity for a new proposal + buy; broker limits may change.'}</small>
+        </>}
+        {compact && !state.ready && <small>{next}</small>}
     </div>;
 }

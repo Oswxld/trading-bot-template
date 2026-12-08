@@ -437,4 +437,28 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         expect(screen.getByRole('button',{name:'Select digit 6'})).toHaveAttribute('aria-pressed','true');
     });
 
+    it('uses a single persistent mobile dock with shared settings and reveals compact reports on Run', async () => {
+        const previousWidth=window.innerWidth;
+        Object.defineProperty(window,'innerWidth',{configurable:true,value:390});
+        try {
+            init({id:'VRTC7001'});
+            render(<BulkTrader/>);
+            const root=screen.getByLabelText('Bulk Trader');
+            expect(root).toHaveClass('bulk-trader--mobile-terminal');
+            const dock=screen.getByLabelText('Trading execution controls');
+            expect(dock.parentElement).toBe(root);
+            expect(root.querySelectorAll('.bulk-trader__execution-dock')).toHaveLength(1);
+            expect(root.querySelectorAll('.bulk-trader__market-control')).toHaveLength(1);
+            expect(dock.querySelectorAll('.bulk-trader__dispatch-button')).toHaveLength(6);
+            fireEvent.click(screen.getByRole('button',{name:'Continuous Batch'}));
+            expect(screen.getByLabelText('Batch Mode')).toHaveValue('continuous');
+            fireEvent.change(screen.getByLabelText('Maximum Trades'),{target:{value:'1'}});
+            fireEvent.click(screen.getByRole('button',{name:'Under 8'}));
+            await waitFor(()=>expect(root).toHaveClass('bulk-trader--reports-open'));
+            expect(root.querySelectorAll('.bulk-trader__execution-dock')).toHaveLength(1);
+        } finally {
+            Object.defineProperty(window,'innerWidth',{configurable:true,value:previousWidth});
+        }
+    });
+
 });

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { describeCapacity } from './bulk-cooldown';
+import { describeCapacity, capacityStatus } from './bulk-cooldown';
 
 // Poll the actual rolling windows rather than decrementing a guessed timer.
 // Only this compact strip rerenders on the countdown interval.
@@ -12,11 +12,7 @@ export default function BulkApiStatus({ readBudget, isConnected, running, waitin
         return () => clearInterval(timer);
     }, [readBudget, isConnected]);
     const state = describeCapacity(sample.budget, sample.connected);
-    const title = state.reason === 'connection' ? 'API connection unavailable'
-        : !state.ready ? 'API cooldown' : waiting === 'open' && running ? 'Waiting for open contracts' : 'API Ready';
-    const next = state.reason === 'connection' ? 'Reconnect and verify account before starting a new session.'
-        : !state.ready ? (running ? 'Eligible queued work resumes automatically when capacity permits.' : 'Waiting for request capacity.')
-        : waiting === 'open' && running ? 'Waiting for verified settlement before opening more contracts.' : 'Local request capacity available.';
+    const { title, detail: next } = capacityStatus(state, running, waiting, simulated);
     return <div className={'bulk-trader__api-status ' + (state.ready && waiting !== 'open' ? 'is-ready' : 'is-waiting')}
         aria-label='Bulk Trader API status'>
         <div className='bulk-trader__api-status-heading'>

@@ -239,6 +239,9 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
         setMaximized(false);
         setActive(0);
     }, [terminalMobile, terminalSessionKey]);
+    useEffect(() => {
+        if (terminalMobile && !reportsOpen) setMaximized(false);
+    }, [terminalMobile, reportsOpen]);
     const mobileCollapsed = terminalMobile && !maximized;
     const mobileStats = terminalMobileSummary || {profit:0,confirmed:0,settled:0,open:0,total:0,completed:0};
     const mobileProfit = Number(mobileStats.profit);

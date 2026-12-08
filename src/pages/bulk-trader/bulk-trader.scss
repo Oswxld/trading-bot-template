@@ -662,3 +662,14 @@
         .bulk-trader__dispatch-button { min-height:40px; }
     }
 }
+
+@media(max-width:1023px) {
+    .bulk-trader.bulk-trader--terminal .bulk-trader__dock-content {
+        display:flex; flex-direction:column; gap:2px;
+    }
+    .bulk-trader.bulk-trader--terminal .bulk-trader__dock-content > * { flex-shrink:0; }
+    .bulk-trader.bulk-trader--terminal .bulk-trader__execution-dock > .bulk-trader__stop { flex-shrink:0; }
+    .bulk-trader.bulk-trader--terminal .bulk-reports__panel--terminal-mobile-expanded .bulk-reports__mobile-snapshot button {
+        min-height:38px;
+    }
+}

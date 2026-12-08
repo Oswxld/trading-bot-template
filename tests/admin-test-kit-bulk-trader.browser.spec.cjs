@@ -247,3 +247,41 @@ test('presentation: Bulk Trader reports chosen market and Put/Digit Differs with
     expect(reports.filter(c => c.contractType === 'Fall')).toHaveLength(2);
     expect(reports.filter(c => c.contractType === 'Differs')).toHaveLength(2);
 });
+
+
+test('mobile terminal keeps one execution dock accessible across phone sizes (no purchases)', async ({page}) => {
+    await page.setViewportSize({width:390,height:844});
+    await enterAdminBulk(page, 50);
+    await page.locator('.bulk-trader__other-contracts').evaluate(el => { el.open = false; });
+    const root=page.getByRole('region',{name:'Bulk Trader',exact:true});
+    await expect(root).toHaveClass(/bulk-trader--mobile-terminal/);
+    const dock=page.locator('.bulk-trader__execution-dock');
+    const shortcuts=dock.locator('.bulk-trader__dispatch-button');
+    await expect(dock).toHaveCount(1);
+    await expect(shortcuts).toHaveCount(6);
+    const originalDigit=await page.getByLabel('Digit',{exact:true}).inputValue();
+    for(const viewport of [{width:360,height:800},{width:390,height:844},{width:412,height:915},{width:430,height:932},{width:375,height:812}]){
+        await page.setViewportSize(viewport);
+        await expect(dock).toBeVisible();
+        const geometry=await root.evaluate(el=>{
+            const dock=el.querySelector('.bulk-trader__execution-dock');
+            const bounds=el.getBoundingClientRect(), db=dock.getBoundingClientRect();
+            const buttons=[...dock.querySelectorAll('.bulk-trader__dispatch-button')].map(b=>b.getBoundingClientRect());
+            return {overflow:el.scrollWidth>el.clientWidth+1, dockInside:db.bottom<=bounds.bottom+1,
+                sixFit:buttons.length===6&&buttons.every(r=>r.top>=db.top-1&&r.bottom<=db.bottom+1&&r.left>=bounds.left-1&&r.right<=bounds.right+1)};
+        });
+        expect(geometry).toMatchObject({overflow:false,dockInside:true,sixFit:true});
+    }
+    await root.locator('.bulk-trader__report-toggle').click();
+    const activity=root.getByRole('complementary',{name:'Bulk Trader Reports'});
+    await expect(activity).toHaveClass(/terminal-mobile-collapsed/);
+    await activity.getByRole('button',{name:'Expand activity summary'}).click();
+    await expect(activity).toHaveClass(/terminal-mobile-expanded/);
+    await activity.getByRole('button',{name:'Transactions',exact:true}).click();
+    await expect(activity.getByRole('table')).toBeVisible();
+    await expect(dock).toBeVisible();
+    await activity.getByRole('button',{name:'Collapse activity summary'}).click();
+    await expect(activity).toHaveClass(/terminal-mobile-collapsed/);
+    await expect(page.getByLabel('Digit',{exact:true})).toHaveValue(originalDigit);
+    expect(await readPaper(page)).toHaveLength(0);
+});

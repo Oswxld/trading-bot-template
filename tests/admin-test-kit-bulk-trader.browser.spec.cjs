@@ -44,6 +44,7 @@ async function enterAdminBulk(page, probability) {
         sessionStorage.setItem('yolo:local-admin-win-probability', String(value));
     }, probability);
     await page.goto('/#bulk_trader', { waitUntil: 'domcontentloaded' });
+    await page.locator('.bulk-trader__other-contracts').evaluate(el => { el.open = true; });
     await expect(page.locator('.bulk-trader__buttons')).toBeVisible({ timeout: 35000 });
     await dismissWelcomeTour(page);
     await expect(page.getByRole('region', { name: 'Bulk Trader' })).toBeVisible();
@@ -52,8 +53,8 @@ async function enterAdminBulk(page, probability) {
 
 async function enterBatchParameters(page, { quantity, duration = 1, stake = 0.5 } = {}) {
     const labels = page.locator('.bulk-trader__trade-grid label');
-    await labels.filter({ hasText: 'NO OF TRADES' }).locator('input').fill(String(quantity));
-    await labels.filter({ hasText: 'TICKS' }).locator('input').fill(String(duration));
+    await labels.filter({ hasText: 'Batch Size' }).locator('input').fill(String(quantity));
+    await labels.filter({ hasText: 'Duration (Ticks)' }).locator('input').fill(String(duration));
     await labels.filter({ hasText: 'STAKE' }).locator('input').fill(String(stake));
     await expect(page.locator('.bulk-trader__total strong'))
         .toContainText((quantity * stake).toFixed(2));
@@ -150,6 +151,7 @@ test('6D: simultaneous simulated losses contribute zero realized payout and exac
 test('6D: Stop prevents new orders but already-open ten-tick contracts still settle', async ({ page }) => {
     await enterAdminBulk(page, 0);
     await enterBatchParameters(page, { quantity: 14, duration: 10, stake: 0.5 });
+    await page.getByLabel('Maximum Open Contracts').fill('3');
     await beginBatch(page);
     await expect.poll(async () => (await readPaper(page)).length,
         { timeout: 20000 }).toBeGreaterThanOrEqual(2);
@@ -190,6 +192,7 @@ test('6D: report survives Bulk Trader navigation and explicit Reset does not cha
     const settledBalance = await readBalance(page);
     await page.goto('/#bot_builder', { waitUntil: 'domcontentloaded' });
     await page.goto('/#bulk_trader', { waitUntil: 'domcontentloaded' });
+    await page.locator('.bulk-trader__other-contracts').evaluate(el => { el.open = true; });
     await expect(page.locator('.bulk-trader__buttons')).toBeVisible({ timeout: 20000 });
     const report = page.getByRole('complementary', { name: 'Bulk Trader reports' });
     await report.getByRole('button', { name: 'Transactions' }).click();
@@ -211,7 +214,7 @@ test('presentation: Bulk Trader reports chosen market and Put/Digit Differs with
     await enterAdminBulk(page, 100);
     await page.locator('.bulk-trader__form-grid label').filter({ hasText: 'MARKET' })
         .locator('select').selectOption('R_75');
-    await page.locator('.bulk-trader__form-grid label').filter({ hasText: 'TRADE TYPE' })
+    await page.locator('.bulk-trader__other-contracts .bulk-trader__form-grid label').filter({ hasText: 'TRADE TYPE' })
         .locator('select').selectOption('RISE_FALL');
     await enterBatchParameters(page, { quantity: 2, stake: 1 });
     await expect(page.locator('.bulk-trader__buy-a')).toBeEnabled({ timeout: 15000 });
@@ -227,9 +230,9 @@ test('presentation: Bulk Trader reports chosen market and Put/Digit Differs with
     await page.evaluate(() => sessionStorage.setItem('yolo:local-admin-win-probability', '0'));
     await page.locator('.bulk-trader__form-grid label').filter({ hasText: 'MARKET' })
         .locator('select').selectOption('1HZ25V');
-    await page.locator('.bulk-trader__form-grid label').filter({ hasText: 'TRADE TYPE' })
+    await page.locator('.bulk-trader__other-contracts .bulk-trader__form-grid label').filter({ hasText: 'TRADE TYPE' })
         .locator('select').selectOption('MATCH_DIFF');
-    await page.locator('.bulk-trader__form-grid label').filter({ hasText: 'PREDICTION' })
+    await page.locator('.bulk-trader__form-grid label').filter({ hasText: 'Digit' })
         .locator('select').selectOption('3');
     await expect(page.locator('.bulk-trader__buy-a')).toBeEnabled({ timeout: 15000 });
     await page.locator('.bulk-trader__buy-a').click(); // Differs = DIGITDIFF
@@ -243,4 +246,47 @@ test('presentation: Bulk Trader reports chosen market and Put/Digit Differs with
     const reports = await readReports(page);
     expect(reports.filter(c => c.contractType === 'Fall')).toHaveLength(2);
     expect(reports.filter(c => c.contractType === 'Differs')).toHaveLength(2);
+});
+
+
+test('mobile terminal keeps one execution dock accessible across phone sizes (no purchases)', async ({page}) => {
+    await page.setViewportSize({width:390,height:844});
+    await enterAdminBulk(page, 50);
+    await page.locator('.bulk-trader__other-contracts').evaluate(el => { el.open = false; });
+    const root=page.getByRole('region',{name:'Bulk Trader',exact:true});
+    await expect(root).toHaveClass(/bulk-trader--mobile-terminal/);
+    const dock=page.locator('.bulk-trader__execution-dock');
+    const shortcuts=dock.locator('.bulk-trader__dispatch-button');
+    await expect(dock).toHaveCount(1);
+    await expect(shortcuts).toHaveCount(6);
+    const originalDigit=await page.getByLabel('Digit',{exact:true}).inputValue();
+    for(const viewport of [{width:360,height:800},{width:390,height:844},{width:412,height:915},{width:430,height:932},{width:375,height:812}]){
+        await page.setViewportSize(viewport);
+        await expect(dock).toBeVisible();
+        const geometry=await root.evaluate(el=>{
+            const dock=el.querySelector('.bulk-trader__execution-dock');
+            const bounds=el.getBoundingClientRect(), db=dock.getBoundingClientRect();
+            const buttons=[...dock.querySelectorAll('.bulk-trader__dispatch-button')].map(b=>b.getBoundingClientRect());
+            const tab=el.closest('.dc-tabs__content--main__tabs').getBoundingClientRect();
+            const shell=el.closest('.layout').getBoundingClientRect();
+            const footer=el.closest('.layout').querySelector(':scope > .app-footer');
+            const expectedBottom=footer ? footer.getBoundingClientRect().top : shell.bottom;
+            return {fillsTab:Math.abs(bounds.bottom-tab.bottom)<=2, fillsAvailableHeight:Math.abs(bounds.bottom-expectedBottom)<=2,
+                overflow:el.scrollWidth>el.clientWidth+1, dockInside:db.bottom<=bounds.bottom+1,
+                sixFit:buttons.length===6&&buttons.every(r=>r.top>=db.top-1&&r.bottom<=db.bottom+1&&r.left>=bounds.left-1&&r.right<=bounds.right+1)};
+        });
+        expect(geometry).toMatchObject({fillsTab:true,fillsAvailableHeight:true,overflow:false,dockInside:true,sixFit:true});
+    }
+    await root.locator('.bulk-trader__report-toggle').click();
+    const activity=root.getByRole('complementary',{name:'Bulk Trader Reports'});
+    await expect(activity).toHaveClass(/terminal-mobile-collapsed/);
+    await activity.getByRole('button',{name:'Expand activity summary'}).click();
+    await expect(activity).toHaveClass(/terminal-mobile-expanded/);
+    await activity.getByRole('button',{name:'Transactions',exact:true}).click();
+    await expect(activity.getByRole('table')).toBeVisible();
+    await expect(dock).toBeVisible();
+    await activity.getByRole('button',{name:'Collapse activity summary'}).click();
+    await expect(activity).toHaveClass(/terminal-mobile-collapsed/);
+    await expect(page.getByLabel('Digit',{exact:true})).toHaveValue(originalDigit);
+    expect(await readPaper(page)).toHaveLength(0);
 });

@@ -1,9 +1,9 @@
 {
     "brand_name": "TriggerTrades",
-    "brand_domain": "apexwealth.site",
+    "brand_domain": "triggertrades.site",
     "brand_hostname": {
-        "staging": "staging.apexwealth.site/dashboard",
-        "production": "apexwealth.site/dashboard"
+        "staging": "staging.triggertrades.site/dashboard",
+        "production": "triggertrades.site/dashboard"
     },
     "domain_name": "TriggerTrades",
     "colors": {
@@ -94,10 +94,10 @@
         },
         "hostname": {
             "production": {
-                "com": "apexwealth.site"
+                "com": "triggertrades.site"
             },
             "staging": {
-                "com": "staging.apexwealth.site"
+                "com": "staging.triggertrades.site"
             }
         },
         "auth2_url": {

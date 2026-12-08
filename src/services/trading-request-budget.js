@@ -112,7 +112,7 @@ const waitNeeded = now => {
 
 /**
  * Serialize the permit check and synchronous send, NOT the API response.
- * Up to 5 Bulk Trader purchases can still overlap while their individual
+ * Eligible Bulk Trader purchases can overlap while their individual
  * proposal/buy confirmations arrive. Queued calls are cancellable.
  */
 export const sendTradingRequestWithinBudget = async (api, send, canSend, onThrottle) => {
@@ -165,12 +165,28 @@ export const noteTradingRateLimit = api => {
 };
 
 export const tradingBudgetSnapshot = () => {
-    prune(Date.now());
+    const now = Date.now();
+    prune(now);
     return {
         minuteUsed: meter.minute.length,
         minuteLimit: TRADING_SOFT_LIMITS.minute,
         hourUsed: meter.hour.length,
         hourLimit: TRADING_SOFT_LIMITS.hour,
-        backoffRemainingMs: Math.max(0, meter.backoffUntil - Date.now()),
+        backoffRemainingMs: Math.max(0, meter.backoffUntil - now),
+        nextRequestWaitMs: waitNeeded(now),
+        nextOperationWaitMs: tradingCapacityWaitMs(TRADING_SOFT_LIMITS.minute, 2, now),
     };
+};
+
+// Read-only stricter rolling-window policy for individual consumers.
+// Count actual outgoing trading frames, including traffic from other modules.
+export const tradingCapacityWaitMs = (minuteLimit, slots = 1, now = Date.now()) => {
+    if (!Number.isInteger(minuteLimit) || minuteLimit < 1 || minuteLimit > TRADING_SOFT_LIMITS.minute ||
+        !Number.isInteger(slots) || slots < 1 || slots > minuteLimit) throw new Error('Invalid request budget');
+    prune(now);
+    const index = meter.minute.length - minuteLimit + slots - 1;
+    const minuteWait = index >= 0 ? meter.minute[index] + MINUTE_MS - now + 20 : 0;
+    const hourlyIndex = meter.hour.length - TRADING_SOFT_LIMITS.hour + slots - 1;
+    const hourWait = hourlyIndex >= 0 ? meter.hour[hourlyIndex] + HOUR_MS - now + 20 : 0;
+    return Math.max(0, minuteWait, hourWait, meter.backoffUntil - now);
 };

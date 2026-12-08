@@ -34,6 +34,12 @@ import { OAuthTokenExchangeService } from '@/services/oauth-token-exchange.servi
 import { requestBulkApi } from '../bulk-api-request';
 import BulkTrader from '../bulk-trader';
 
+const renderLegacy = () => {
+    const result = render(<BulkTrader />);
+    result.container.querySelector('.bulk-trader__other-contracts').open = true;
+    return result;
+};
+
 const makeApi = () => {
     const listeners = new Set();
     return {
@@ -65,6 +71,7 @@ const init = ({ id, cachedAccount = null, clientVirtual = 1, isAuthorized = true
             is_logged_in: true,
         },
     });
+    let proposalCount = 0, purchaseCount = 0;
     requestBulkApi.mockImplementation(({ payload }) => {
         if (payload.contracts_for) return Promise.resolve({
             contracts_for: { available: [
@@ -79,10 +86,10 @@ const init = ({ id, cachedAccount = null, clientVirtual = 1, isAuthorized = true
             balance: { loginid: id, currency: 'USD', balance: 100 },
         });
         if (payload.proposal) return Promise.resolve({
-            proposal: { id: 'p123', ask_price: 0.5 },
+            proposal: { id: 'p' + (123 + proposalCount++), ask_price: 0.5 },
         });
         if (payload.buy) return Promise.resolve({
-            buy: { contract_id: 873352, buy_price: 0.5 },
+            buy: { contract_id: 873352 + purchaseCount++, buy_price: 0.5 },
         });
         if (payload.proposal_open_contract) return Promise.resolve({});
         return Promise.resolve({});
@@ -104,59 +111,60 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
     it('restores demo button access without a cached OAuth list and submits a mocked Differs purchase', async () => {
         init({ id: 'VRTC7001' });
         window.confirm.mockReturnValue(true);
-        render(<BulkTrader />);
+        renderLegacy();
         const button = screen.getByRole('button', { name: 'Differs' });
         expect(button).toBeEnabled();
         fireEvent.click(button);
         await waitFor(() => expect(requestBulkApi).toHaveBeenCalledWith(
             expect.objectContaining({
                 payload: expect.objectContaining({
-                    proposal: 1, contract_type: 'DIGITDIFF', barrier: '5',
+                    proposal: 1, contract_type: 'DIGITDIFF', barrier: '4',
                 }),
             })
         ));
         await waitFor(() => expect(requestBulkApi).toHaveBeenCalledWith(
             expect.objectContaining({ payload: { buy: 'p123', price: 0.5 } })
         ));
-        expect(window.confirm).toHaveBeenCalledTimes(1);
+        expect(window.confirm).not.toHaveBeenCalled();
     });
 
-    it('restores Matches access for a cached demo account', async () => {
+    it('directly submits Matches for a cached demo account', async () => {
         init({
             id: 'VRTC7001',
             cachedAccount: { account_id: 'VRTC7001', currency: 'USD', account_type: 'demo' },
         });
-        render(<BulkTrader />);
+        renderLegacy();
         const button = screen.getByRole('button', { name: 'Matches' });
         expect(button).toBeEnabled();
         fireEvent.click(button);
-        expect(window.confirm).toHaveBeenCalledTimes(1);
-        expect(requestBulkApi).not.toHaveBeenCalledWith(
+        expect(window.confirm).not.toHaveBeenCalled();
+        await waitFor(() => expect(requestBulkApi).toHaveBeenCalledWith(
             expect.objectContaining({ payload: expect.objectContaining({ buy: expect.anything() }) })
-        );
+        ));
     });
 
-    it('verifies a real-account balance and asks for consent before any real purchase', async () => {
+    it('verifies a real-account balance before direct mocked execution', async () => {
         init({
             id: 'CR7001', clientVirtual: 0,
             cachedAccount: { account_id: 'CR7001', currency: 'USD', account_type: 'real' },
         });
-        render(<BulkTrader />);
+        renderLegacy();
         expect(screen.getByRole('button', { name: 'Matches' })).toBeEnabled();
         fireEvent.click(screen.getByRole('button', { name: 'Matches' }));
         await waitFor(() => expect(requestBulkApi).toHaveBeenCalledWith(
             expect.objectContaining({ payload: { balance: 1 } })
         ));
-        await waitFor(() => expect(window.confirm).toHaveBeenCalledTimes(1));
-        expect(screen.getByRole('button', { name: 'Matches' })).toBeEnabled();
-        expect(requestBulkApi).not.toHaveBeenCalledWith(
+        expect(window.confirm).not.toHaveBeenCalled();
+        await waitFor(() => expect(requestBulkApi).toHaveBeenCalledWith(
             expect.objectContaining({ payload: expect.objectContaining({ buy: expect.anything() }) })
-        );
+        ));
+        const payloads = requestBulkApi.mock.calls.map(([options]) => options.payload);
+        expect(payloads.findIndex(p => p.balance)).toBeLessThan(payloads.findIndex(p => p.buy));
     });
 
     it('explains a missing authenticated account without silently placing an order', async () => {
         init({ id: 'VRTC7001', isAuthorized: false });
-        render(<BulkTrader />);
+        renderLegacy();
         const button = screen.getByRole('button', { name: 'Differs' });
         expect(button).toBeEnabled();
         fireEvent.click(button);
@@ -164,44 +172,28 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         expect(window.confirm).not.toHaveBeenCalled();
     });
 
-    it('relabels the SAME live tick history immediately when the trade type or prediction changes', async () => {
+    it('keeps actual recent digits independent of trade type and updates on each new tick', async () => {
         init({ id: 'VRTC7001' });
-        render(<BulkTrader />);
-
+        renderLegacy();
         await waitFor(() => expect(api_base.api.send.mock.calls.some(
             ([payload]) => Boolean(payload.ticks_history)
         )).toBe(true));
         const request = api_base.api.send.mock.calls.find(([payload]) => payload.ticks_history)[0];
         act(() => api_base.api.emit({
-            msg_type: 'history',
-            req_id: request.req_id,
-            pip_size: 2,
-            history: { prices: [100.01, 100.02, 100.05, 100.07, 100.08, 100.09] },
+            msg_type: 'history', req_id: request.req_id, pip_size: 2,
+            subscription: { id: 'history-stream' },
+            history: { prices: [100.01, 100.02, 100.05, 100.07, 100.08, 100.09], times: [1, 2, 3, 4, 5, 6] },
         }));
-        const badges = () => [...document.querySelectorAll('.bulk-trader__recent span')];
-        const letters = () => badges().map(node => node.textContent).join('');
-
-        expect(letters()).toBe('DDMDDD');
-        expect(screen.getByLabelText('Recent tick results for Matches/Differs')).toBeInTheDocument();
-
+        const digits = () => [...document.querySelectorAll('.bulk-trader__recent span')].map(node => node.textContent).join('');
+        expect(digits()).toBe('125789');
+        expect(screen.getByLabelText('Recent market digits')).toBeInTheDocument();
         fireEvent.change(screen.getByLabelText('TRADE TYPE'), { target: { value: 'OVER_UNDER' } });
-        expect(letters()).toBe('UU=OOO');
-        expect(screen.getByLabelText('Recent tick results for Over/Under')).toBeInTheDocument();
-        expect(badges()[0]).toHaveClass('bulk-trader__recent-primary');
-        expect(badges()[2]).toHaveClass('bulk-trader__recent-neutral');
-        expect(badges()[3]).toHaveClass('bulk-trader__recent-secondary');
-
-        fireEvent.change(screen.getByLabelText('PREDICTION'), { target: { value: '7' } });
-        expect(letters()).toBe('UUU=OO');
-
-        fireEvent.change(screen.getByLabelText('TRADE TYPE'), { target: { value: 'EVEN_ODD' } });
-        expect(letters()).toBe('OEOOEO');
-        expect(screen.getByLabelText('Recent tick results for Even/Odd')).toBeInTheDocument();
-        expect(badges()[1]).toHaveClass('bulk-trader__recent-primary');
-        expect(badges()[0]).toHaveClass('bulk-trader__recent-secondary');
-
-        fireEvent.change(screen.getByLabelText('TRADE TYPE'), { target: { value: 'MATCH_DIFF' } });
-        expect(letters()).toBe('DDDMDD');
+        fireEvent.change(screen.getByLabelText('Digit'), { target: { value: '7' } });
+        expect(digits()).toBe('125789');
+        act(() => api_base.api.emit({ msg_type: 'tick', subscription: { id: 'history-stream' },
+            tick: { symbol: 'R_100', quote: 100.10, pip_size: 2, epoch: 7 } }));
+        expect(digits()).toBe('1257890');
+        expect(screen.getByLabelText('Latest digit 0')).toHaveClass('bulk-trader__recent-latest');
     });
 
     it.each([
@@ -215,7 +207,7 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         try {
             init({ id: 'VRTC7001' });
             window.confirm.mockReturnValue(true);
-            render(<BulkTrader />);
+            renderLegacy();
             const reportsToggle = screen.getByRole('button', { name: /View Summary \/ Transactions \/ Journal/ });
             expect(reportsToggle).toHaveAttribute('aria-expanded', 'false');
             expect(document.querySelector('.bulk-trader')).not.toHaveClass('bulk-trader--reports-open');
@@ -224,7 +216,7 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
             const tradeButton = screen.getByRole('button', { name: button });
             await waitFor(() => expect(tradeButton).toBeEnabled());
             fireEvent.click(tradeButton);
-            await waitFor(() => expect(window.confirm).toHaveBeenCalledTimes(1));
+            expect(window.confirm).not.toHaveBeenCalled();
             await waitFor(() => expect(reportsToggle).toHaveAttribute('aria-expanded', 'true'));
             expect(document.querySelector('.bulk-trader')).toHaveClass('bulk-trader--reports-open');
             // A report is now visible without clicking its toggle.
@@ -234,14 +226,15 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         }
     });
 
-    it('does not open reports for a cancelled trade confirmation', async () => {
+    it('does not open reports for an invalid configuration', async () => {
         const previousWidth = window.innerWidth;
         Object.defineProperty(window, 'innerWidth', { configurable: true, value: 375 });
         try {
             init({ id: 'VRTC7001' });
-            render(<BulkTrader />);
+            renderLegacy();
+            fireEvent.change(screen.getByLabelText('Batch Size'), { target: { value: '0' } });
             fireEvent.click(screen.getByRole('button', { name: 'Matches' }));
-            await waitFor(() => expect(window.confirm).toHaveBeenCalledTimes(1));
+            expect(window.confirm).not.toHaveBeenCalled();
             expect(screen.getByRole('button', { name: /View Summary \/ Transactions \/ Journal/ }))
                 .toHaveAttribute('aria-expanded', 'false');
             expect(document.querySelector('.bulk-trader')).not.toHaveClass('bulk-trader--reports-open');
@@ -256,7 +249,7 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         const normalRequest = requestBulkApi.getMockImplementation();
         let attempts = 0;
         requestBulkApi.mockImplementation(options => {
-            if (options.payload.proposal && attempts++ === 0) {
+            if (options.payload.proposal && options.payload.subscribe && attempts++ === 0) {
                 return Promise.reject(Object.assign(new Error('Deriv rejected the first proposal'), {
                     bulkRequest: { kind: 'api_rejected', requestType: 'proposal', dispatched: true },
                 }));
@@ -264,14 +257,14 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
             return normalRequest(options);
         });
 
-        render(<BulkTrader />);
+        renderLegacy();
         const button = screen.getByRole('button', { name: 'Matches' });
         fireEvent.click(button);
         await waitFor(() => expect(screen.getByText(/Completed[.] 1[/]1 operations/)).toBeInTheDocument());
         expect(button).toBeEnabled();
 
         fireEvent.click(button);
-        await waitFor(() => expect(window.confirm).toHaveBeenCalledTimes(2));
+        expect(window.confirm).not.toHaveBeenCalled();
         await waitFor(() => expect(requestBulkApi.mock.calls.some(([{ payload }]) => payload.buy)).toBe(true));
     });
 
@@ -281,18 +274,18 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         const normalRequest = requestBulkApi.getMockImplementation();
         let proposals = 0;
         requestBulkApi.mockImplementation(options => {
-            if (options.payload.proposal && proposals++ < 2) {
+            if (options.payload.proposal && options.payload.subscribe && proposals++ < 2) {
                 return Promise.reject(Object.assign(new Error('Quote rejected'), {
                     bulkRequest: { kind: 'api_rejected', requestType: 'proposal', dispatched: true },
                 }));
             }
             return normalRequest(options);
         });
-        render(<BulkTrader />);
-        fireEvent.change(screen.getByLabelText('NO OF TRADES'), { target: { value: '3' } });
+        renderLegacy();
+        fireEvent.change(screen.getByLabelText('Batch Size'), { target: { value: '3' } });
         fireEvent.click(screen.getByRole('button', { name: 'Differs' }));
 
-        await waitFor(() => expect(requestBulkApi.mock.calls.filter(([{ payload }]) => payload.proposal)).toHaveLength(3), { timeout: 4000 });
+        await waitFor(() => expect(requestBulkApi.mock.calls.filter(([{ payload }]) => payload.proposal && payload.subscribe)).toHaveLength(3), { timeout: 4000 });
         await waitFor(() => expect(requestBulkApi.mock.calls.filter(([{ payload }]) => payload.buy)).toHaveLength(1), { timeout: 4000 });
         await waitFor(() => expect(screen.getByText(/Completed[.] 3[/]3 operations/)).toBeInTheDocument(), { timeout: 4000 });
     });
@@ -308,13 +301,13 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
             }
             return normalRequest(options);
         });
-        render(<BulkTrader />);
+        renderLegacy();
         const button = screen.getByRole('button', { name: 'Matches' });
         fireEvent.click(button);
         await waitFor(() => expect(typeof confirmBuy).toBe('function'));
         fireEvent.click(button);
         expect(screen.getByText(/previous batch is still processing/i)).toBeInTheDocument();
-        expect(window.confirm).toHaveBeenCalledTimes(1);
+        expect(window.confirm).not.toHaveBeenCalled();
         expect(requestBulkApi.mock.calls.filter(([{ payload }]) => payload.buy)).toHaveLength(1);
         await act(async () => confirmBuy({ buy: { contract_id: 45678, buy_price: 0.5 } }));
         await waitFor(() => expect(screen.getByText(/Completed[.] 1[/]1 operations/)).toBeInTheDocument());
@@ -326,9 +319,9 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         sessionStorage.setItem('bulk-trader:records:VRTC7001', JSON.stringify([
             { localId: 'old-batch:0', status: 'unconfirmed', reason: 'Previous buy acknowledgement missing' },
         ]));
-        render(<BulkTrader />);
+        renderLegacy();
         fireEvent.click(screen.getByRole('button', { name: 'Matches' }));
-        await waitFor(() => expect(window.confirm).toHaveBeenCalledTimes(1));
+        expect(window.confirm).not.toHaveBeenCalled();
         await waitFor(() => expect(requestBulkApi.mock.calls.filter(([{ payload }]) => payload.buy)).toHaveLength(1));
     });
 
@@ -340,11 +333,132 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         sessionStorage.setItem('bulk-trader:records:CR7001', JSON.stringify([
             { localId: 'old-batch:0', status: 'unconfirmed', reason: 'Previous buy acknowledgement missing' },
         ]));
-        render(<BulkTrader />);
+        renderLegacy();
         fireEvent.click(screen.getByRole('button', { name: 'Matches' }));
         expect(screen.getByText(/earlier purchase has no confirmation/i)).toBeInTheDocument();
         expect(window.confirm).not.toHaveBeenCalled();
         expect(requestBulkApi.mock.calls.some(([{ payload }]) => payload.buy)).toBe(false);
+    });
+
+    it.each([['Over 4','DIGITOVER','4'],['Under 4','DIGITUNDER','4'],['Under 8','DIGITUNDER','8'],
+        ['Over 3','DIGITOVER','3'],['Under 7','DIGITUNDER','7'],['Over 2','DIGITOVER','2']])
+    ('dispatches %s with its own digit and no second confirmation', async (label, type, digit) => {
+        init({ id: 'VRTC7001' });
+        render(<BulkTrader />);
+        fireEvent.click(screen.getByRole('button', { name: label }));
+        await waitFor(() => expect(requestBulkApi).toHaveBeenCalledWith(expect.objectContaining({
+            payload: expect.objectContaining({proposal:1, subscribe:1, contract_type:type, barrier:digit})
+        })));
+        await waitFor(() => expect(requestBulkApi.mock.calls.some(([{payload}]) => payload.buy)).toBe(true));
+        expect(window.confirm).not.toHaveBeenCalled();
+    });
+
+    it('updates only the selected-digit shortcuts', () => {
+        init({ id: 'VRTC7001' });
+        render(<BulkTrader />);
+        fireEvent.change(screen.getByLabelText('Digit'), { target: {value:'6'} });
+        for (const name of ['Over 6','Under 6','Under 8','Over 3','Under 7','Over 2'])
+            expect(screen.getByRole('button',{name})).toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('Digit'), { target: {value:'9'} });
+        expect(screen.getByRole('button',{name:'Over 9'})).toBeDisabled();
+    });
+
+    it('renders broker-provided payout multipliers without submitting a buy', async () => {
+        init({ id: 'VRTC7001' });
+        const normalRequest = requestBulkApi.getMockImplementation();
+        requestBulkApi.mockImplementation(options => options.payload.proposal && !options.payload.subscribe
+            ? Promise.resolve({proposal:{id:'display-only',ask_price:.5,payout:.95}})
+            : normalRequest(options));
+        render(<BulkTrader />);
+        await waitFor(() => expect(screen.getByRole('button',{name:'Under 8'})).toHaveTextContent('1.90×'), {timeout:3000});
+        expect(requestBulkApi.mock.calls.some(([{payload}]) => payload.buy)).toBe(false);
+    });
+
+    it('connects continuous batches to the selected maximum operations', async () => {
+        init({ id: 'VRTC7001' });
+        render(<BulkTrader />);
+        fireEvent.change(screen.getByLabelText('Batch Mode'), {target:{value:'continuous'}});
+        fireEvent.change(screen.getByLabelText('Batch Size'), {target:{value:'2'}});
+        fireEvent.change(screen.getByLabelText('Maximum Trades'), {target:{value:'5'}});
+        fireEvent.click(screen.getByRole('button',{name:'Under 8'}));
+        await waitFor(() => expect(screen.getByText(/Completed[.] 5[/]5 operations/)).toBeInTheDocument());
+        const buys=requestBulkApi.mock.calls.filter(([{payload}])=>payload.buy);
+        expect(buys).toHaveLength(5);
+        expect(new Set(buys.map(([{payload}])=>payload.buy)).size).toBe(5);
+    });
+    it('rejects an enabled risk limit without a positive amount before a buy', async () => {
+        init({ id: 'VRTC7001' });
+        render(<BulkTrader />);
+        fireEvent.click(screen.getByLabelText('Stop Loss'));
+        fireEvent.click(screen.getByRole('button',{name:'Over 4'}));
+        expect(requestBulkApi.mock.calls.some(([{payload}])=>payload.buy)).toBe(false);
+        expect(screen.getAllByText(/Enter a positive Stop Loss/).length).toBeGreaterThan(0);
+    });
+
+    it.each([['Stop Loss','Stop Loss amount','0.5','lost',-0.5],['Take Profit','Take Profit amount','0.4','won',0.4]])
+    ('stops a continuous session on a verified %s settlement',async(label,input,limit,status,profit)=>{
+        init({id:'VRTC7001'});
+        const normal=requestBulkApi.getMockImplementation();
+        requestBulkApi.mockImplementation(async options=>{
+            const result=await normal(options);
+            if(options.payload.buy){
+                api_base.api.emit({msg_type:'proposal_open_contract',proposal_open_contract:{
+                    contract_id:result.buy.contract_id,status,is_sold:1,profit
+                }});
+            }
+            return result;
+        });
+        render(<BulkTrader/>);
+        fireEvent.change(screen.getByLabelText('Batch Mode'),{target:{value:'continuous'}});
+        fireEvent.change(screen.getByLabelText('Batch Size'),{target:{value:'1'}});
+        fireEvent.change(screen.getByLabelText('Maximum Trades'),{target:{value:'5'}});
+        fireEvent.change(screen.getByLabelText('Maximum Open Contracts'),{target:{value:'1'}});
+        fireEvent.click(screen.getByLabelText(label));
+        fireEvent.change(screen.getByLabelText(input),{target:{value:limit}});
+        fireEvent.click(screen.getByRole('button',{name:'Over 4'}));
+        await waitFor(()=>expect(screen.getByText(new RegExp('Stopped[.] 1/5 operations'))).toBeInTheDocument());
+        expect(requestBulkApi.mock.calls.filter(([{payload}])=>payload.buy)).toHaveLength(1);
+        expect(screen.getAllByText(new RegExp(label+' reached')).length).toBeGreaterThan(0);
+    });
+
+    it('keeps one shared terminal configuration and one live analysis workspace', () => {
+        init({id:'VRTC7001'});
+        render(<BulkTrader/>);
+        expect(screen.getByLabelText('Bulk Trader')).toHaveClass('bulk-trader--terminal');
+        const config=screen.getByLabelText('Trading configuration');
+        const analysis=screen.getByLabelText('Live digit analysis and execution');
+        expect(config).toContainElement(screen.getByLabelText('Batch Size'));
+        expect(analysis).toContainElement(screen.getByLabelText('ANALYSIS TICKS'));
+        expect(analysis).toContainElement(screen.getByRole('button',{name:'Under 8'}));
+        expect(analysis.querySelectorAll('.bulk-trader__digit')).toHaveLength(10);
+        fireEvent.click(screen.getByRole('button',{name:'Select digit 6'}));
+        expect(screen.getByLabelText('Digit')).toHaveValue('6');
+        expect(screen.getByRole('button',{name:'Over 6'})).toBeInTheDocument();
+        expect(screen.getByRole('button',{name:'Select digit 6'})).toHaveAttribute('aria-pressed','true');
+    });
+
+    it('uses a single persistent mobile dock with shared settings and reveals compact reports on Run', async () => {
+        const previousWidth=window.innerWidth;
+        Object.defineProperty(window,'innerWidth',{configurable:true,value:390});
+        try {
+            init({id:'VRTC7001'});
+            render(<BulkTrader/>);
+            const root=screen.getByLabelText('Bulk Trader');
+            expect(root).toHaveClass('bulk-trader--mobile-terminal');
+            const dock=screen.getByLabelText('Trading execution controls');
+            expect(dock.parentElement).toBe(root);
+            expect(root.querySelectorAll('.bulk-trader__execution-dock')).toHaveLength(1);
+            expect(root.querySelectorAll('.bulk-trader__market-control')).toHaveLength(1);
+            expect(dock.querySelectorAll('.bulk-trader__dispatch-button')).toHaveLength(6);
+            fireEvent.click(screen.getByRole('button',{name:'Continuous Batch'}));
+            expect(screen.getByLabelText('Batch Mode')).toHaveValue('continuous');
+            fireEvent.change(screen.getByLabelText('Maximum Trades'),{target:{value:'1'}});
+            fireEvent.click(screen.getByRole('button',{name:'Under 8'}));
+            await waitFor(()=>expect(root).toHaveClass('bulk-trader--reports-open'));
+            expect(root.querySelectorAll('.bulk-trader__execution-dock')).toHaveLength(1);
+        } finally {
+            Object.defineProperty(window,'innerWidth',{configurable:true,value:previousWidth});
+        }
     });
 
 });

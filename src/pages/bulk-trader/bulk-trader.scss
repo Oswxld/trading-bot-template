@@ -143,7 +143,7 @@
 
     &__digits {
         display: grid;
-        grid-template-columns: repeat(10, minmax(0, 1fr));
+        grid-template-columns: repeat(5, minmax(0, 1fr));
         margin-top: 16px;
         gap: 8px;
         align-items: start;
@@ -171,40 +171,33 @@
         position: relative;
         b { font-size: clamp(14px, 1.25vw, 18px); line-height: 1.25; }
         small { font-size: 9px; font-weight: 700; }
-        &--top { border-color: #35d3bb; box-shadow: 0 1px 8px #35d3bb88; }
-        &--second { border-color: #4c91ff; box-shadow: 0 1px 8px #4c91ff88; }
-        &--third { border-color: #fb575f; box-shadow: 0 1px 8px #fb575f88; }
-        &--active {
-            color: #fff;
-            background: #24218a;
-            border-color: #574bff;
-            box-shadow: 0 1px 9px #665affaa, inset 0 0 0 3px #3025a5;
-        }
+        &--top { border-color: #00a878; }
+        &--second { border-color: #e8aa26; }
+        &--third { border-color: #929baa; }
+        &--least { border-color: #f6465d; }
     }
-    &__tick-indicator { font-size: 10px; color: #fe4551; margin-top: 8px; }
-
+    &__tick-indicator { font-size: 12px; color: #6366f1; height: 15px; line-height: 15px; }
+    &__rank-legend, &__analysis-stats {
+        display: flex; justify-content: space-around; flex-wrap: wrap; gap: 6px;
+        margin: 6px 0; font-size: 11px;
+    }
+    &__rank-legend {
+        .rank-first { color: #00a878; } .rank-second { color: #b27a00; }
+        .rank-third { color: #929baa; } .rank-least { color: #f6465d; }
+    }
+    &__frequency-note { text-align: center; font-size: 10px; color: var(--text-general, #555); margin: 4px 0 8px; }
+    &__custom-analysis { display: flex; gap: 4px; }
+    &__custom-analysis input { min-width: 0; flex: 1; }
+    &__custom-analysis button { padding: 0 8px; }
     &__recent {
-        display: flex;
-        gap: 7px;
-        justify-content: center;
-        align-items: center;
-        min-height: 36px;
-        margin: 0 auto 6px;
+        display: grid; grid-template-columns: repeat(15, minmax(0, 1fr)); gap: 3px;
+        max-width: 470px; margin: 6px auto;
         span {
-            background: #48b2b2;
-            color: #fff;
-            text-align: center;
-            border-radius: 3px;
-            line-height: 25px;
-            height: 25px;
-            width: 25px;
-            font-weight: 700;
-            font-size: 13px;
+            background: #363b45; color: #fff; text-align: center;
+            border-radius: 3px; line-height: 22px; min-width: 0;
+            font-size: 11px; font-weight: 700;
         }
-        // The first action in each digit pair is teal; the second is red.
-        // Equality in Over/Under is neither outcome, so show it neutrally.
-        .bulk-trader__recent-secondary { background: #e9444c; }
-        .bulk-trader__recent-neutral { background: #737d89; }
+        .bulk-trader__recent-latest { background: #6366f1; }
     }
 
     &__trade-grid {
@@ -283,11 +276,460 @@
 
     @media (max-width: 380px) {
         &__digits { gap: 0; }
-        &__digit { width: 28px; height: 28px; b { font-size: 11px; } small { font-size: 7px; } }
-        &__recent { gap: 4px; span { width: 22px; height: 22px; line-height: 22px; } }
+        &__digit { width: 40px; height: 40px; b { font-size: 12px; } small { font-size: 9px; } }
+        &__recent { gap: 2px; span { line-height: 19px; } }
     }
 }
 
 
 // The responsive report layout is styled in bulk-reports.scss. No fixed
 // Deriv drawer positioning is used on the Bulk Trader tab.
+
+.bulk-trader {
+    &__advanced-config { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    &__risk-input { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+    &__risk-input label { display: flex; align-items: center; gap: 6px; flex-direction: row; }
+    &__risk-input label input[type='checkbox'] { width: 16px; height: 16px; flex: 0 0 16px; }
+    &__risk-input > input { min-width: 0; width: 100%; }
+}
+
+.bulk-trader {
+    &__instant-dispatch { background: #11151c; color: #f0f2f5; border: 1px solid #242a35;
+        border-radius: 8px; padding: 10px; margin: 8px 0; }
+    &__instant-dispatch h2 { font-size: 13px; font-weight: 700; margin: 0 0 5px; text-transform: uppercase; }
+    &__dispatch-exposure { font-size: 11px; color: #c3c9d4; margin: 0 0 8px; }
+    &__dispatch-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
+    &__dispatch-button { display: flex; flex-direction: column; align-items: center; justify-content: center;
+        min-height: 46px; gap: 3px; padding: 5px 3px; background: #171c25; color: #f0f2f5;
+        border: 1px solid #333c4d; border-radius: 6px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+    &__dispatch-button small { font-family: 'IBM Plex Mono', monospace; font-size: 11px; font-weight: 500; color: #d2d5df; }
+    &__dispatch-button.dispatch-over { border-color: #6366f1; }
+    &__dispatch-button.dispatch-under { border-color: #667085; }
+    &__dispatch-button:disabled { opacity: .45; cursor: not-allowed; }
+    &__dispatch-button:focus-visible { outline: 2px solid #f5b942; outline-offset: 2px; }
+    &__instant-dispatch .bulk-trader__frequency-note { color: #a9b0bd; }
+    &__real-dispatch-warning { font-size: 11px; color: #f5b942; margin: 0 0 8px; }
+    &__other-contracts { margin: 8px 0; }
+    &__other-contracts summary { cursor: pointer; font-size: 12px; padding: 6px 0; }
+}
+
+.bulk-trader {
+    &__api-status { background: #11151c; border: 1px solid #242a35; color: #d2d5df;
+        border-radius: 6px; padding: 8px 10px; margin: 6px 0; font-size: 11px; }
+    &__api-status-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    &__api-status-heading strong { color: #00d897; font-size: 12px; }
+    &__api-status.is-waiting { border-color: #6b5728; }
+    &__api-status.is-waiting strong, &__cooldown-clock { color: #f5b942; }
+    &__cooldown-clock { font-family: 'IBM Plex Mono', monospace; font-variant-numeric: tabular-nums; font-size: 16px; font-weight: 600; }
+    &__api-status-metrics { display: flex; flex-wrap: wrap; gap: 3px 12px; margin: 5px 0; }
+    &__api-status-metrics b { font-family: 'IBM Plex Mono', monospace; color: #f0f2f5; }
+    &__api-status small { color: #a9b0bd; line-height: 1.35; display: block; }
+}
+
+.bulk-trader {
+    &__session-status { background:#11151c; border:1px solid #242a35; color:#d2d5df;
+        border-radius:8px; padding:10px; margin:8px 0; font-size:11px; }
+    &__session-status header { display:flex; justify-content:space-between; gap:8px; align-items:center; font-size:12px; }
+    &__session-status header strong { color:#f0f2f5; }
+    &__session-status header span { color:#f5b942; }
+    &__session-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin:8px 0; }
+    &__session-grid > div { background:#171c25; padding:6px; border:1px solid #242a35; border-radius:4px; min-width:0; }
+    &__session-grid small { display:block; color:#a9b0bd; font-size:10px; }
+    &__session-grid b { display:block; margin-top:3px; font:600 12px 'IBM Plex Mono',monospace; overflow-wrap:anywhere; color:#f0f2f5; }
+    &__session-grid b.is-positive { color:#00d897; } &__session-grid b.is-negative { color:#f6465d; }
+    &__session-reason, &__session-limits { margin:6px 0; }
+    &__session-status > small { color:#a9b0bd; line-height:1.35; }
+    @media(max-width:380px) { &__session-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+}
+
+// Phase 8: scoped OswaldTest terminal workspace. Keep application header,
+// navigation, wallet/account switching, and all shared report behavior intact.
+.bulk-trader.bulk-trader--terminal {
+    --general-main-1:#11151c; --general-main-2:#171c25;
+    --general-section-1:#171c25; --general-section-2:#242a35;
+    --general-section-3:#333c4d; --general-section-4:#333c4d;
+    --text-prominent:#f0f2f5; --text-general:#c3c9d4; --text-less-prominent:#a9b0bd;
+    --terminal-mono:'IBM Plex Mono','Consolas',monospace;
+    display:flex; flex-direction:column; gap:8px;
+    min-height:0; width:100%; background:#090b10; color:#f0f2f5;
+    padding:8px; font-family:'IBM Plex Sans',system-ui,sans-serif; color-scheme:dark;
+    box-sizing:border-box; height:calc(100dvh - 16rem); overflow:auto;
+    *, *::before, *::after { box-sizing:border-box; }
+    .bulk-trader__report-toolbar { grid-area:toolbar; margin:0; padding:6px 10px; min-height:44px; gap:8px;
+        background:#11151c; border:1px solid #242a35; border-radius:6px; }
+    .bulk-trader__report-title strong { font-size:14px; }
+    .bulk-trader__report-title span { font-size:10px; }
+    .bulk-trader__toolbar-wallet { display:flex; align-items:center; gap:8px; margin-left:auto;
+        padding:6px 9px; border:1px solid #242a35; background:#171c25; border-radius:5px; min-width:0; }
+    .bulk-trader__toolbar-wallet span { font-size:10px; color:#a9b0bd; }
+    .bulk-trader__toolbar-wallet strong { font:600 13px var(--terminal-mono); color:#f0f2f5; overflow-wrap:anywhere; }
+    .bulk-trader__report-toggle { min-height:30px; padding:5px 10px; background:#171c25; border:1px solid #333c4d; font-size:11px; }
+    .bulk-trader__report-toggle:hover { background:#242a35; }
+    .bulk-trader__workspace { grid-area:workspace; display:grid; gap:8px; min-width:0; }
+    .bulk-trader__configuration, .bulk-trader__market-panel { min-width:0; border:1px solid #242a35;
+        border-radius:8px; background:#11151c; padding:10px; display:flex; flex-direction:column; gap:7px; }
+    .bulk-trader__panel-heading, .bulk-trader__history-heading { display:flex; justify-content:space-between; align-items:center;
+        gap:6px; border-bottom:1px solid #242a35; padding:0 0 6px; font-size:11px; font-weight:600; }
+    .bulk-trader__panel-heading h2 { margin:0; font-size:12px; text-transform:uppercase; }
+    .bulk-trader__panel-heading span, .bulk-trader__history-heading span { color:#a9b0bd; font-size:10px; font-weight:400; }
+    label { color:#a9b0bd; gap:4px; font-size:11px; letter-spacing:0; font-weight:500; }
+    input:not([type='checkbox']), select { background:#171c25; border:1px solid #333c4d; border-radius:5px;
+        color:#f0f2f5; height:34px; padding:5px 7px; font:500 12px var(--terminal-mono); text-align:left; min-width:0; }
+    select { font-family:inherit; }
+    input:focus-visible,select:focus-visible,button:focus-visible,summary:focus-visible { outline:2px solid #6366f1; outline-offset:2px; }
+    input[type='checkbox'] { accent-color:#6366f1; }
+    .bulk-trader__trade-grid { gap:6px; margin:0; }
+    .bulk-trader__advanced-config { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .bulk-trader__digit-select { flex-direction:row; align-items:center; justify-content:space-between; }
+    .bulk-trader__digit-select select { width:72px; height:27px; }
+    .bulk-trader__digit-choices { display:grid; grid-template-columns:repeat(10,minmax(0,1fr)); gap:3px; }
+    .bulk-trader__digit-choices button { min-width:0; height:29px; padding:0; border:1px solid #242a35; border-radius:4px;
+        color:#a9b0bd; background:#171c25; font:500 12px var(--terminal-mono); cursor:pointer; }
+    .bulk-trader__digit-choices button[aria-pressed='true'] { background:#494bd6; color:white; border-color:#6366f1; }
+    .bulk-trader__digit-choices button:disabled { cursor:not-allowed; opacity:.65; }
+    .bulk-trader__risk-input { background:#171c25; padding:6px; border:1px solid #242a35; border-radius:5px; }
+    .bulk-trader__risk-input label { color:#c3c9d4; justify-content:space-between; flex-direction:row-reverse; }
+    .bulk-trader__risk-input > input { background:#11151c; }
+    .bulk-trader__total { margin:0; border:1px solid #242a35; border-radius:5px; padding:8px; background:#171c25;
+        align-items:flex-start; gap:3px; }
+    .bulk-trader__total strong { font:600 19px var(--terminal-mono); color:#f0f2f5; }
+    .bulk-trader__total span,.bulk-trader__total small { color:#a9b0bd; }
+    .bulk-trader__other-contracts { margin:0; border:1px solid #242a35; border-radius:5px; padding:4px 7px; }
+    .bulk-trader__other-contracts summary { color:#c3c9d4; }
+    .bulk-trader__other-contracts .bulk-trader__form-grid { grid-template-columns:minmax(0,1fr); margin-bottom:6px; }
+    .bulk-trader__analysis-header { display:flex; justify-content:space-between; align-items:flex-start; gap:10px;
+        padding-bottom:8px; border-bottom:1px solid #242a35; }
+    .bulk-trader__live { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:3px 8px;
+        margin:0; flex:1; min-width:0; }
+    .bulk-trader__live .bulk-trader__market-name { grid-column:1/-1; color:#f0f2f5; font-size:13px; letter-spacing:0; overflow-wrap:anywhere; }
+    .bulk-trader__live strong { font:600 clamp(16px,1.7vw,23px) var(--terminal-mono); color:#f0f2f5; background:#171c25;
+        border:1px solid #333c4d; border-radius:5px; padding:5px 7px; text-align:right; overflow-wrap:anywhere; }
+    .bulk-trader__live .bulk-trader__analysis-status { grid-column:1/-1; color:#00d897; font:500 10px var(--terminal-mono); letter-spacing:0; }
+    .bulk-trader__analysis-control { flex:0 0 100px; min-width:0; }
+    .bulk-trader__analysis-control select { height:29px; }
+    .bulk-trader__analysis-control:has(.bulk-trader__custom-analysis) { flex-basis:145px; }
+    .bulk-trader__custom-analysis button { background:#494bd6; color:white; border:1px solid #6366f1; border-radius:4px; }
+    .bulk-trader__analysis-body { display:flex; flex-direction:column; gap:5px; flex:1 0 auto; justify-content:center; }
+    .bulk-trader__digits { margin:0; gap:5px 8px; }
+    .bulk-trader__digit-cell { min-height:0; }
+    .bulk-trader__digit { width:clamp(42px,4.5vw,62px); height:clamp(42px,4.5vw,62px); border:3px solid #333c4d;
+        background:#11151c; color:#f0f2f5; box-shadow:none; font-family:var(--terminal-mono); }
+    .bulk-trader__digit b { font-size:15px; }
+    .bulk-trader__digit small { color:#a9b0bd; font-size:10px; }
+    .bulk-trader__digit--top { border-color:#00d897; }
+    .bulk-trader__digit--top small { color:#00d897; }
+    .bulk-trader__digit--second { border-color:#f5b942; }
+    .bulk-trader__digit--second small { color:#f5b942; }
+    .bulk-trader__digit--third { border-color:#a9b0bd; }
+    .bulk-trader__digit--least { border-color:#f6465d; }
+    .bulk-trader__digit--least small { color:#f6465d; }
+    .bulk-trader__tick-indicator { color:#818cf8; }
+    .bulk-trader__rank-legend { border-top:1px solid #242a35; padding-top:5px; margin:0 0 3px; }
+    .bulk-trader__rank-legend .rank-first { color:#00d897; }
+    .bulk-trader__rank-legend .rank-second { color:#f5b942; }
+    .bulk-trader__rank-legend .rank-least { color:#f6465d; }
+    .bulk-trader__recent { max-width:none; width:100%; margin:0; gap:4px; }
+    .bulk-trader__recent span { background:#171c25; border:1px solid #242a35; color:#f0f2f5; line-height:24px;
+        font:500 11px/24px var(--terminal-mono); }
+    .bulk-trader__recent .bulk-trader__recent-latest { background:#494bd6; border-color:#6366f1; }
+    .bulk-trader__analysis-stats { background:#171c25; border:1px solid #242a35; border-radius:4px; margin:0; padding:5px; display:grid;
+        grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; }
+    .bulk-trader__analysis-stats span { display:flex; flex-wrap:wrap; justify-content:space-between; gap:3px; color:#a9b0bd; font-size:10px; }
+    .bulk-trader__analysis-stats b { color:#f0f2f5; font-family:var(--terminal-mono); }
+    .bulk-trader__frequency-note { margin:2px 0; color:#a9b0bd; line-height:1.35; }
+    .bulk-trader__execution-dock { border-top:1px solid #242a35; padding-top:5px; margin-top:auto; min-width:0; }
+    .bulk-trader__api-status { margin:0 0 5px; padding:6px 8px; background:#171c25; }
+    .bulk-trader__api-status-metrics { gap:3px 8px; margin:4px 0; }
+    .bulk-trader__instant-dispatch { margin:0; border:0; padding:4px 0; }
+    .bulk-trader__instant-dispatch h2 { font-size:11px; color:#c3c9d4; text-transform:none; }
+    .bulk-trader__dispatch-button { flex-direction:row; justify-content:space-between; padding:7px 8px;
+        min-height:37px; font-size:12px; border-color:#333c4d; }
+    .bulk-trader__dispatch-button:not(:disabled):hover { background:#252b3b; border-color:#6366f1; }
+    .bulk-trader__dispatch-button small { font:500 10px var(--terminal-mono); color:#a9b0bd; }
+    .bulk-trader__stop { margin:5px 0 0; width:100%; min-height:32px; background:#a72d40; border:1px solid #f6465d; }
+    .bulk-trader__notice { margin:0; padding:6px 8px; border-left-color:#f5b942; color:#c3c9d4; background:#171c25;
+        font-size:10px; line-height:1.35; overflow-wrap:anywhere; }
+    .bulk-trader__feedback { margin:5px 0 0; font-size:11px; line-height:1.4; overflow-wrap:anywhere; }
+    .bulk-trader__execution-dock > .bulk-trader__notice { margin-top:4px; }
+    .bulk-reports__panel--terminal { border:1px solid #242a35; box-shadow:none; background:#11151c; color:#f0f2f5;
+        border-radius:8px; grid-area:reports; }
+    .bulk-reports__panel--terminal .bulk-reports__header { background:#11151c; min-height:34px; padding:6px 8px; font-size:12px; border-bottom:1px solid #242a35; }
+    .bulk-reports__panel--terminal .bulk-reports__header-actions { gap:4px; }
+    .bulk-reports__panel--terminal .bulk-reports__header-actions button { background:#171c25; border-color:#333c4d; min-height:25px; font-size:10px; padding:3px 6px; }
+    .bulk-reports__panel--terminal .bulk-reports__tab { min-height:33px; padding:7px 2px; font-size:11px; }
+    .bulk-reports__panel--terminal .bulk-reports__tab--active { color:#f0f2f5; border-bottom-color:#6366f1; background:#171c25; }
+    .bulk-reports__panel--terminal .bulk-reports__panel-body { min-height:0; }
+    .bulk-reports__panel--terminal .bulk-reports__summary { height:auto; min-height:60px; margin:6px 8px; border:1px dashed #333c4d; border-radius:5px; padding:8px; gap:4px; }
+    .bulk-reports__panel--terminal .bulk-reports__summary span,.bulk-reports__panel--terminal .bulk-reports__summary small { font-size:10px; }
+    .bulk-reports__panel--terminal .bulk-reports__stats { max-height:34%; overflow:auto; }
+    .bulk-reports__overall-heading { margin:5px 8px; font-size:11px; font-weight:500; color:#a9b0bd; }
+    .bulk-reports__panel--terminal .bulk-reports__footer { padding:6px 8px; }
+    .bulk-reports__panel--terminal .bulk-reports__footer button { min-height:27px; font-size:11px; }
+    .bulk-reports__panel--terminal .bulk-reports__profit { color:#00d897; }
+    .bulk-reports__panel--terminal .bulk-reports__loss { color:#f6465d; }
+    .bulk-reports__panel--terminal .bulk-reports__actions { padding:6px 8px; gap:6px; }
+    .bulk-reports__panel--terminal .bulk-reports__actions button { min-height:28px; font-size:11px; }
+    .bulk-reports__panel--terminal .bulk-reports__table--compact td { height:auto; min-height:42px; font-size:11px; }
+    .bulk-trader__session-status { margin:6px 8px; padding:6px; }
+    .bulk-trader__session-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; margin:5px 0; }
+    .bulk-trader__session-grid > div { padding:5px 6px; }
+    .bulk-trader__session-grid > div:nth-child(-n+2) b { font-size:18px; }
+    .bulk-trader__session-grid b { font-family:var(--terminal-mono); }
+    @media (min-width:1024px) {
+        display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr);
+        grid-template-areas:'toolbar' 'workspace'; align-items:stretch;
+        &.bulk-trader--reports-open { grid-template-columns:minmax(0,72fr) minmax(260px,28fr);
+            grid-template-areas:'toolbar toolbar' 'workspace reports'; }
+        .bulk-trader__workspace { grid-template-columns:minmax(0,29fr) minmax(0,43fr); min-height:0; }
+        .bulk-trader__configuration,.bulk-trader__market-panel { overflow:auto; min-height:0; scrollbar-width:thin; }
+        .bulk-trader__configuration { gap:6px; }
+        .bulk-trader__configuration > .bulk-trader__notice { margin-top:auto; }
+        .bulk-trader__market-panel { gap:6px; }
+        .bulk-reports__panel--terminal:not(.bulk-reports__panel--maximized) { position:relative; height:100%; min-height:0; max-height:none; top:auto; }
+    }
+    @media (min-width:1024px) and (max-height:820px) {
+        .bulk-trader__configuration,.bulk-trader__market-panel { padding:7px; gap:5px; }
+        .bulk-trader__digit { width:43px; height:43px; }
+        .bulk-trader__digit b { font-size:13px; }
+        .bulk-trader__digit small { font-size:9px; }
+        .bulk-trader__recent span { line-height:19px; }
+        .bulk-trader__dispatch-button { min-height:32px; padding:5px; }
+        .bulk-trader__analysis-header { padding-bottom:4px; }
+        .bulk-trader__analysis-body { gap:3px; }
+        input:not([type='checkbox']),select { height:29px; }
+    }
+    @media(max-width:1023px) {
+        .bulk-trader__workspace { grid-template-columns:minmax(0,1fr); }
+        .bulk-trader__configuration,.bulk-trader__market-panel { overflow:visible; }
+        .bulk-trader__toolbar-wallet { margin-left:0; }
+        .bulk-trader__digit-choices { display:none; }
+        .bulk-trader__dispatch-button { flex-direction:column; min-height:43px; }
+    }
+}
+
+.bulk-trader.bulk-trader--terminal {
+    .bulk-trader__stake-duration { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .bulk-trader__batch-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    .bulk-trader__mode-control { display:flex; flex-direction:column; gap:4px; }
+    .bulk-trader__mode-buttons { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px; padding:3px;
+        background:#171c25; border:1px solid #242a35; border-radius:5px; }
+    .bulk-trader__mode-buttons button { border:0; border-radius:4px; min-height:27px; padding:4px 3px;
+        color:#a9b0bd; background:transparent; font-family:inherit; font-size:11px; font-weight:500; cursor:pointer; }
+    .bulk-trader__mode-buttons button[aria-pressed='true'] { background:#494bd6; color:#fff; font-weight:600; }
+    .bulk-trader__mode-buttons button:disabled { opacity:.65; cursor:not-allowed; }
+    .bulk-trader__execution-feedback { min-width:0; }
+    .bulk-trader__execution-feedback > .bulk-trader__notice { margin-top:4px; }
+    @media(min-width:1024px) {
+        .bulk-trader__mode-control > label { flex-direction:row; align-items:center; justify-content:space-between; }
+        .bulk-trader__mode-control > label select { width:auto; max-width:56%; height:24px; font-size:10px; }
+        .bulk-trader__market-panel { overflow:hidden; }
+        .bulk-trader__analysis-header { flex:0 0 auto; }
+        .bulk-trader__analysis-body { flex:1 1 auto; min-height:0; overflow:auto; justify-content:safe center; scrollbar-width:thin; }
+        .bulk-trader__execution-dock { flex:0 0 auto; }
+        .bulk-trader__execution-feedback { max-height:70px; overflow:auto; scrollbar-width:thin; }
+    }
+    @media(min-width:1024px) and (max-height:650px) {
+        .bulk-trader__market-panel { overflow:auto; }
+        .bulk-trader__analysis-body { flex:1 0 auto; overflow:visible; }
+    }
+    @media(max-width:1023px) { .bulk-trader__mode-buttons { display:none; } }
+}
+
+// Phase 9: mobile terminal — one live form, separate scrolling workspace,
+// compact activity drawer and persistent execution controls.
+.bulk-trader.bulk-trader--terminal {
+    .bulk-trader__stake-duration > .bulk-trader__digit-select { grid-column:1/-1; }
+    @media(min-width:1024px) {
+        .bulk-trader__execution-dock > .bulk-trader__dock-content { min-width:0; }
+    }
+    @media(max-width:1023px) {
+        &.bulk-trader--mobile-terminal {
+            display:flex; flex-direction:column; gap:5px; padding:5px 6px max(5px,env(safe-area-inset-bottom));
+            height:100%; min-height:0; max-height:none; flex:1 1 0; overflow:hidden;
+        }
+        .bulk-trader__report-toolbar { flex:0 0 auto; display:grid; grid-template-columns:minmax(0,1fr) auto auto;
+            gap:4px; padding:5px 6px; min-height:36px; }
+        .bulk-trader__report-title { min-width:0; gap:1px; }
+        .bulk-trader__report-title strong { font-size:12px; }
+        .bulk-trader__report-title span { font-size:9px; line-height:1.25; overflow-wrap:anywhere; }
+        .bulk-trader__toolbar-wallet { flex-direction:column; align-items:flex-end; gap:1px; padding:3px 5px; margin:0; }
+        .bulk-trader__toolbar-wallet span { font-size:8px; }
+        .bulk-trader__toolbar-wallet strong { font-size:11px; }
+        .bulk-trader__report-toggle { font-size:0; min-height:32px; padding:5px 7px; gap:2px; }
+        .bulk-trader__report-toggle span { font-size:14px; }
+        .bulk-trader__workspace { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; gap:5px;
+            overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; scrollbar-width:thin; }
+        .bulk-trader__market-panel { order:0; flex:0 0 auto; gap:5px; padding:6px; }
+        .bulk-trader__configuration { order:1; flex:0 0 auto; gap:5px; padding:6px; }
+        .bulk-trader__panel-heading { display:none; }
+        .bulk-trader__analysis-header { display:grid; grid-template-columns:minmax(0,1fr) minmax(85px,.52fr); gap:3px 6px; padding-bottom:4px; }
+        .bulk-trader__market-control { grid-column:1/-1; min-width:0; }
+        .bulk-trader__market-control label { display:flex; flex-direction:row; align-items:center; }
+        .bulk-trader__market-control select { flex:1; width:0; }
+        .bulk-trader__analysis-header .bulk-trader__market-name { display:none; }
+        .bulk-trader__live { grid-template-columns:minmax(0,1fr); gap:1px; }
+        .bulk-trader__live strong { font-size:16px; border:0; padding:0; text-align:left; background:transparent; }
+        .bulk-trader__live > span:first-of-type { display:none; }
+        .bulk-trader__live .bulk-trader__analysis-status { font-size:9px; }
+        .bulk-trader__analysis-control { min-width:0; }
+        .bulk-trader__analysis-control select { height:29px; }
+        .bulk-trader__custom-analysis { flex-wrap:wrap; }
+        .bulk-trader__custom-analysis input { width:100%; flex-basis:100%; }
+        .bulk-trader__custom-analysis button { min-height:28px; width:100%; }
+        .bulk-trader__analysis-body { flex:0 0 auto; gap:4px; }
+        .bulk-trader__digits { gap:3px; }
+        .bulk-trader__digit { width:clamp(36px,11.2vw,50px); height:clamp(36px,11.2vw,50px); border-width:3px; }
+        .bulk-trader__digit b { font-size:13px; line-height:1.1; }
+        .bulk-trader__digit small { font-size:9px; line-height:1.1; }
+        .bulk-trader__tick-indicator { height:10px; line-height:10px; font-size:10px; }
+        .bulk-trader__rank-legend { font-size:9px; gap:3px; padding-top:3px; }
+        .bulk-trader__history-heading { padding-bottom:2px; font-size:10px; }
+        .bulk-trader__history-heading span { font-size:9px; }
+        .bulk-trader__recent { grid-template-columns:repeat(15,minmax(0,1fr)); gap:2px; }
+        .bulk-trader__recent span { font-size:10px; line-height:17px; }
+        .bulk-trader__analysis-stats { padding:4px; gap:2px; }
+        .bulk-trader__analysis-stats span { font-size:9px; justify-content:center; }
+        .bulk-trader__frequency-note { font-size:9px; }
+        label { font-size:10px; gap:3px; }
+        input:not([type='checkbox']),select { min-height:30px; height:30px; font-size:12px; padding:4px 5px; }
+        .bulk-trader__stake-duration { grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; }
+        .bulk-trader__stake-duration > label:nth-child(2) { order:-1; }
+        .bulk-trader__stake-duration > .bulk-trader__digit-select { grid-column:auto; flex-direction:column; align-items:stretch; }
+        .bulk-trader__digit-select select { width:100%; height:30px; }
+        .bulk-trader__batch-grid { gap:4px; }
+        .bulk-trader__batch-grid label { line-height:1.1; }
+        .bulk-trader__mode-control { order:3; }
+        .bulk-trader__mode-control > label { display:none; }
+        .bulk-trader__mode-buttons { display:grid; }
+        .bulk-trader__mode-buttons button { min-height:34px; font-size:11px; }
+        .bulk-trader__advanced-config { gap:4px; }
+        .bulk-trader__risk-input { padding:4px; gap:3px; }
+        .bulk-trader__risk-input label { font-size:10px; }
+        .bulk-trader__risk-input label input[type='checkbox'] { width:18px; height:18px; flex-basis:18px; }
+        .bulk-trader__total { order:4; padding:4px 6px; flex-direction:row; flex-wrap:wrap; align-items:center; gap:5px; }
+        .bulk-trader__total strong { font-size:13px; }
+        .bulk-trader__total small { flex-basis:100%; font-size:9px; }
+        .bulk-trader__other-contracts { order:5; padding:2px 6px; }
+        .bulk-trader__configuration > .bulk-trader__notice { order:6; font-size:10px; }
+        .bulk-trader__execution-dock { flex:0 1 auto; display:flex; flex-direction:column; min-height:0;
+            max-height:65%; background:#11151c; border:1px solid #242a35; border-radius:7px; padding:5px; margin:0; }
+        .bulk-trader__dock-content { overflow:auto; min-height:0; scrollbar-width:thin; }
+        .bulk-trader__api-status { margin:0 0 3px; padding:4px 5px; font-size:10px; }
+        .bulk-trader__api-status-heading strong { font-size:11px; }
+        .bulk-trader__cooldown-clock { font-size:13px; }
+        .bulk-trader__mobile-api-details { font-size:10px; color:#a9b0bd; margin-top:2px; }
+        .bulk-trader__mobile-api-details summary { cursor:pointer; line-height:1.3; }
+        .bulk-trader__api-status > small { font-size:9px; }
+        .bulk-trader__instant-dispatch { padding:2px 0; }
+        .bulk-trader__instant-dispatch h2 { margin:0 0 2px; font-size:10px; }
+        .bulk-trader__dispatch-exposure { font-size:10px; margin:0 0 4px; line-height:1.3; }
+        .bulk-trader__dispatch-grid { gap:4px; }
+        .bulk-trader__dispatch-button { flex-direction:column; justify-content:center; gap:1px; min-height:44px; padding:3px; font-size:12px; }
+        .bulk-trader__dispatch-button small { font-size:10px; }
+        .bulk-trader__real-dispatch-warning { font-size:10px; margin:0 0 3px; }
+        .bulk-trader__stop { flex:0 0 auto; margin:4px 0 0; min-height:40px; font-size:11px; }
+        .bulk-trader__execution-feedback { max-height:46px; overflow-y:auto; scrollbar-width:thin; }
+        .bulk-trader__execution-feedback:empty { display:none; }
+        .bulk-trader__feedback { margin:3px 0; }
+        .bulk-reports__panel--terminal.bulk-reports__panel--terminal-mobile-collapsed,
+        .bulk-reports__panel--terminal.bulk-reports__panel--terminal-mobile-expanded {
+            position:relative; inset:auto; top:auto; right:auto; bottom:auto; left:auto; width:100%; max-width:100%;
+            height:auto; max-height:none; min-height:0; z-index:auto; margin:0; }
+        .bulk-reports__panel--terminal-mobile-collapsed { flex:0 0 auto; }
+        .bulk-reports__panel--terminal-mobile-collapsed .bulk-reports__header { min-height:25px; padding:2px 6px; }
+        .bulk-reports__panel--terminal-mobile-expanded { flex:1 1 auto; }
+        &:has(.bulk-reports__panel--terminal-mobile-expanded) .bulk-trader__workspace { display:none; }
+        .bulk-reports__mobile-snapshot button { display:grid; grid-template-columns:1.25fr 1.2fr .55fr .9fr auto;
+            width:100%; min-width:0; align-items:center; gap:4px; border:0; background:#171c25; padding:5px 6px;
+            color:#f0f2f5; text-align:left; font-family:inherit; cursor:pointer; }
+        .bulk-reports__mobile-snapshot button > span { min-width:0; overflow-wrap:anywhere; }
+        .bulk-reports__mobile-snapshot small { display:block; font-size:9px; line-height:1.15; color:#a9b0bd; }
+        .bulk-reports__mobile-snapshot b { display:block; font:600 11px var(--terminal-mono); margin-top:2px; }
+        .bulk-reports__mobile-chevron { font-size:15px; text-align:right; }
+        .bulk-reports__panel--terminal-mobile-expanded .bulk-reports__stats { max-height:30%; }
+        .bulk-reports__panel--terminal-mobile-expanded .bulk-reports__panel-body { flex:1 1 auto; overflow:auto; }
+        .bulk-reports__panel--terminal-mobile-expanded .bulk-reports__tab { min-height:38px; }
+        .bulk-reports__panel--terminal-mobile-expanded .bulk-reports__actions button { min-height:36px; }
+        .bulk-reports__panel--terminal-mobile-expanded .bulk-reports__footer button { min-height:34px; }
+    }
+    @media(max-width:1023px) and (max-height:650px) {
+        &.bulk-trader--mobile-terminal { gap:3px; padding:3px; }
+        .bulk-trader__report-toolbar { min-height:30px; }
+        .bulk-trader__execution-dock { max-height:62%; }
+        .bulk-reports__panel--terminal-mobile-collapsed .bulk-reports__header { display:none; }
+        .bulk-reports__mobile-snapshot small { font-size:8px; }
+        .bulk-reports__mobile-snapshot b { font-size:10px; }
+        .bulk-trader__dispatch-button { min-height:40px; }
+    }
+}
+
+@media(max-width:1023px) {
+    .bulk-trader.bulk-trader--terminal .bulk-trader__dock-content {
+        display:flex; flex-direction:column; gap:2px;
+    }
+    .bulk-trader.bulk-trader--terminal .bulk-trader__dock-content > * { flex-shrink:0; }
+    .bulk-trader.bulk-trader--terminal .bulk-trader__execution-dock > .bulk-trader__stop { flex-shrink:0; }
+    .bulk-trader.bulk-trader--terminal .bulk-reports__panel--terminal-mobile-expanded .bulk-reports__mobile-snapshot button {
+        min-height:38px;
+    }
+}
+
+// The active mobile Bulk Trader inherits the actual available tab height.
+// Let the header and navigation consume their natural space once; do not
+// subtract an estimated header height again inside the terminal.
+@media (max-width: 1023px) {
+    .layout:has(.bulk-trader--mobile-terminal) {
+        height: 100vh;
+        height: 100dvh;
+        min-height: 0;
+        box-sizing: border-box;
+
+        > .deriv-header { flex-shrink: 0; }
+
+        > .main-body {
+            flex: 1 1 0;
+            min-height: 0;
+            height: 0;
+        }
+
+        // The desktop footer is fixed and takes no flex space. Reserve it
+        // only if the application actually renders one at this width.
+        &:has(> .app-footer) {
+            padding-bottom: 3.6rem;
+        }
+
+        .main-body :has(> .bot-dashboard):not(.main-body),
+        .bot-dashboard,
+        .main,
+        .main__container,
+        .main__tabs-navigation,
+        .dc-tabs--main__tabs {
+            height: 100%;
+            min-height: 0;
+            box-sizing: border-box;
+        }
+
+        .main { padding: 0; }
+        .dc-tabs--main__tabs {
+            display: grid;
+            grid-template-rows: auto minmax(0, 1fr);
+        }
+
+        .dc-tabs__content--main__tabs {
+            min-height: 0;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            background: #090b10;
+        }
+
+        .bulk-trader--mobile-terminal {
+            height: 100%;
+            flex: 1 1 0;
+            min-height: 0;
+            max-height: none;
+            padding-bottom: max(5px, env(safe-area-inset-bottom, 0px));
+        }
+    }
+}

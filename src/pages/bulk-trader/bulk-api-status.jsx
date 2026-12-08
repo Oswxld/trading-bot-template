@@ -1,0 +1,45 @@
+import { useEffect, useState } from 'react';
+import { describeCapacity } from './bulk-cooldown';
+
+// Poll the actual rolling windows rather than decrementing a guessed timer.
+// Only this compact strip rerenders on the countdown interval.
+export default function BulkApiStatus({ readBudget, isConnected, running, waiting, open, reserved, maxOpen, simulated, compact = false }) {
+    const [sample, setSample] = useState(() => ({ budget: readBudget(), connected: isConnected() }));
+    useEffect(() => {
+        const refresh = () => setSample({ budget: readBudget(), connected: isConnected() });
+        refresh();
+        const timer = setInterval(refresh, 250);
+        return () => clearInterval(timer);
+    }, [readBudget, isConnected]);
+    const state = describeCapacity(sample.budget, sample.connected);
+    const title = state.reason === 'connection' ? 'API connection unavailable'
+        : !state.ready ? 'API cooldown' : waiting === 'open' && running ? 'Waiting for open contracts' : 'API Ready';
+    const next = state.reason === 'connection' ? 'Reconnect and verify account before starting a new session.'
+        : !state.ready ? (running ? 'Eligible queued work resumes automatically when capacity permits.' : 'Waiting for request capacity.')
+        : waiting === 'open' && running ? 'Waiting for verified settlement before opening more contracts.' : 'Local request capacity available.';
+    return <div className={'bulk-trader__api-status ' + (state.ready && waiting !== 'open' ? 'is-ready' : 'is-waiting')}
+        aria-label='Bulk Trader API status'>
+        <div className='bulk-trader__api-status-heading'>
+            <strong role='status'>● {simulated ? 'SIMULATED · ' : ''}{title}</strong>
+            {sample.connected && !state.ready && state.waitMs > 0 &&
+                <span className='bulk-trader__cooldown-clock' aria-label='API cooldown countdown'>{state.countdown}</span>}
+        </div>
+        {compact ? <details className='bulk-trader__mobile-api-details'>
+            <summary>Open {open}/{maxOpen} · Reserved {reserved} · API details</summary>
+            <div className='bulk-trader__api-status-metrics'>
+                <span>Requests/min: <b>{sample.budget.minuteUsed}/{sample.budget.minuteLimit}</b></span>
+                <span>Requests/hour: <b>{sample.budget.hourUsed}/{sample.budget.hourLimit}</b></span>
+            </div>
+            <small>{next} {!state.ready && sample.connected && 'Countdown estimates capacity for a new proposal + buy; broker limits may change.'}</small>
+        </details> : <>
+        <div className='bulk-trader__api-status-metrics'>
+            <span>Open: <b>{open}/{maxOpen}</b></span>
+            <span>Reserved / unresolved: <b>{reserved}</b></span>
+            <span>Requests/min: <b>{sample.budget.minuteUsed}/{sample.budget.minuteLimit}</b></span>
+            <span>Requests/hour: <b>{sample.budget.hourUsed}/{sample.budget.hourLimit}</b></span>
+        </div>
+        <small>{next} {!state.ready && sample.connected && 'Countdown estimates capacity for a new proposal + buy; broker limits may change.'}</small>
+        </>}
+        {compact && !state.ready && <small>{next}</small>}
+    </div>;
+}

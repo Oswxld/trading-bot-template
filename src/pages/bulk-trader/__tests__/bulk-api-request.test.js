@@ -210,4 +210,13 @@ describe('Bulk Trader correlated Deriv request safety', () => {
         expect(ws.sent).toHaveLength(1);
     });
 
+    it('never dispatches a queued request on a replacement socket', async () => {
+        const ws=makeMockApi();
+        const pending=requestBulkApi({api:ws.api,payload:{buy:'old-quote',price:.5},reqId:1013,timeout:1000});
+        ws.api.connection=makeMockApi().connection;
+        await expect(pending).rejects.toMatchObject({bulkRequest:{kind:'cancelled',dispatched:false}});
+        expect(ws.sent).toHaveLength(0);
+        expect(ws.closeListeners.size).toBe(0);
+    });
+
 });

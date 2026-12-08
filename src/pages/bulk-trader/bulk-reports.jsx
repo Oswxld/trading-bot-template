@@ -229,7 +229,7 @@ const exportCsv = (records, currency, simulated = false) => {
     URL.revokeObjectURL(url);
 };
 
-function BulkReports({ records, journal, accountId, currency, balance, isRunning, onReset, reportsOpen, onReportsToggle, reportTitle = 'Bulk Trader Reports', emptyMessage = 'No bulk trades yet. Select an account and place a trade to see its summary.', inline = false, simulated = false, analysisSession = null, expandRequest = 0, resetMessage = 'Reset the bulk trader report for this account? This only clears this website\'s local report. Deriv account statements are not changed.' }) {
+function BulkReports({ records, journal, accountId, currency, balance, isRunning, onReset, reportsOpen, onReportsToggle, reportTitle = 'Bulk Trader Reports', emptyMessage = 'No bulk trades yet. Select an account and place a trade to see its summary.', inline = false, simulated = false, analysisSession = null, expandRequest = 0, terminalSessionPanel = null, terminalLayout = false, resetMessage = 'Reset the bulk trader report for this account? This only clears this website\'s local report. Deriv account statements are not changed.' }) {
     const [active, setActive] = useState(0);
     const [detail, setDetail] = useState(false);
     const [maximized, setMaximized] = useState(false);
@@ -284,7 +284,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
         <>
             {reportsOpen && <aside
                 id='bulk-reports-panel'
-                className={`bulk-reports__panel${maximized ? ' bulk-reports__panel--maximized' : ''}${analysisSession ? ' quant-analysis-report' : ''}`}
+                className={`bulk-reports__panel${maximized ? ' bulk-reports__panel--maximized' : ''}${analysisSession ? ' quant-analysis-report' : ''}${terminalLayout ? ' bulk-reports__panel--terminal' : ''}`}
                 aria-label={reportTitle}
                 style={inline && !maximized ? {
                     position: 'relative', inset: 'auto', top: 'auto', right: 'auto',
@@ -318,6 +318,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                 </nav>
 
                 <div className='bulk-reports__panel-body'>
+                    {active === 0 && terminalSessionPanel}
                     {active === 0 && <div className='bulk-reports__summary'>
                         {mostRecent ? <>
                             <span className={mostRecent.status === 'won' ? 'bulk-reports__profit' : mostRecent.status === 'lost' ? 'bulk-reports__loss' : ''}>
@@ -358,6 +359,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
 
                 {expandedAnalysis && <AnalysisSessionMonitor session={analysisSession} currency={currency} simulated={simulated} onInfo={()=>setShowInfo(true)} onReset={onClear} canReset={!!(records.length || journal.length) && !isRunning}/>}
                 {(!analysisSession || !expandedAnalysis) && active !== 2 && <div className='bulk-reports__stats'>
+                    {terminalLayout && <h3 className='bulk-reports__overall-heading'>Overall recorded performance</h3>}
                     <StatisticsSummary
                         currency={currency}
                         is_mobile={false}

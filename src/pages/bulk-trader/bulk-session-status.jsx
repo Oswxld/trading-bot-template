@@ -1,8 +1,8 @@
 import { sessionLifecycle } from './bulk-session-risk';
 
 const fmt = (value, currency) => Number(value).toFixed(2) + ' ' + currency;
-export default function BulkSessionStatus({ metrics, session, progress, inFlight, status, waiting, reason, preflight, currency, balance, simulated }) {
-    if (!session && !preflight) return null;
+export default function BulkSessionStatus({ metrics, session, progress, inFlight, status, waiting, reason, preflight, currency, balance, simulated, showIdle = false }) {
+    if (!session && !preflight && !showIdle) return null;
     const lifecycle = sessionLifecycle({status,preflight,waiting,reason,metrics});
     const total = session?.total || 0;
     const signedProfit = (metrics.netProfit > 0 ? '+' : '') + fmt(metrics.netProfit,currency);

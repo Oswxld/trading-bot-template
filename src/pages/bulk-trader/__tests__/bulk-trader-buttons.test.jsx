@@ -421,4 +421,20 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         expect(screen.getAllByText(new RegExp(label+' reached')).length).toBeGreaterThan(0);
     });
 
+    it('keeps one shared terminal configuration and one live analysis workspace', () => {
+        init({id:'VRTC7001'});
+        render(<BulkTrader/>);
+        expect(screen.getByLabelText('Bulk Trader')).toHaveClass('bulk-trader--terminal');
+        const config=screen.getByLabelText('Trading configuration');
+        const analysis=screen.getByLabelText('Live digit analysis and execution');
+        expect(config).toContainElement(screen.getByLabelText('Batch Size'));
+        expect(analysis).toContainElement(screen.getByLabelText('ANALYSIS TICKS'));
+        expect(analysis).toContainElement(screen.getByRole('button',{name:'Under 8'}));
+        expect(analysis.querySelectorAll('.bulk-trader__digit')).toHaveLength(10);
+        fireEvent.click(screen.getByRole('button',{name:'Select digit 6'}));
+        expect(screen.getByLabelText('Digit')).toHaveValue('6');
+        expect(screen.getByRole('button',{name:'Over 6'})).toBeInTheDocument();
+        expect(screen.getByRole('button',{name:'Select digit 6'})).toHaveAttribute('aria-pressed','true');
+    });
+
 });

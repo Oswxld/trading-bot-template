@@ -3,22 +3,22 @@ import { makeProposal, parsePayoutQuote, uniqueShortcuts, quoteFresh, hasDisplay
 
 // Sequential low-priority one-shot display quotes. Never reuse these proposal
 // IDs for buys. Stop polling when trading/preflight starts or capacity is low.
-export function useBulkPayoutQuotes({ key, api, enabled, items, market, stake, durationTicks,
+export function useBulkPayoutQuotes({ key, api, socket, enabled, items, market, stake, durationTicks,
     currency, request, budgetSnapshot, canQuote }) {
     const latest = useRef(null);
-    latest.current = { key, api, enabled, items, market, stake, durationTicks, currency, request, budgetSnapshot, canQuote };
-    const [state, setState] = useState({ key: null, api: null, quotes: {} });
+    latest.current = { key, api, socket, enabled, items, market, stake, durationTicks, currency, request, budgetSnapshot, canQuote };
+    const [state, setState] = useState({ key: null, api: null, socket: null, quotes: {} });
     const [clock, setClock] = useState(Date.now);
     useEffect(() => {
         const timer = setInterval(() => setClock(Date.now()), 1000);
         return () => clearInterval(timer);
     }, []);
     useEffect(() => {
-        if (!enabled || !api) return;
+        if (!enabled || !api || !socket) return;
         let cancelled = false, timer;
         const valid = () => {
             const view = latest.current;
-            return !cancelled && view.key === key && view.api === api && view.enabled &&
+            return !cancelled && view.key === key && view.api === api && view.socket === socket && view.enabled &&
                 view.canQuote() && hasDisplayBudget(view.budgetSnapshot());
         };
         const poll = async () => {
@@ -37,8 +37,8 @@ export function useBulkPayoutQuotes({ key, api, enabled, items, market, stake, d
                     } catch { /* no quote is better than inventing a payout */ }
                     if (!valid()) break;
                     setState(previous => ({
-                        key, api, quotes: {
-                            ...(previous.key === key && previous.api === api ? previous.quotes : {}),
+                        key, api, socket, quotes: {
+                            ...(previous.key === key && previous.api === api && previous.socket === socket ? previous.quotes : {}),
                             [item.key]: parsed,
                         },
                     }));
@@ -50,7 +50,7 @@ export function useBulkPayoutQuotes({ key, api, enabled, items, market, stake, d
         // Debounce edits and give user-triggered requests first access to capacity.
         timer = setTimeout(poll, 600);
         return () => { cancelled = true; clearTimeout(timer); };
-    }, [key, api, enabled]);
-    if (state.key !== key || state.api !== api) return {};
+    }, [key, api, socket, enabled]);
+    if (state.key !== key || state.api !== api || state.socket !== socket) return {};
     return Object.fromEntries(Object.entries(state.quotes).filter(([, quote]) => quoteFresh(quote, clock < quote?.quotedAt ? Date.now() : clock)));
 }

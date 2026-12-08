@@ -465,7 +465,7 @@ const BulkTrader = observer(() => {
         availableContracts ? [...availableContracts].sort() : null]);
     const quoteItems = instantShortcuts.filter(item => !availableContracts || availableContracts.has(item.type));
     const payoutQuotes = useBulkPayoutQuotes({
-        key: quoteKey, api: quoteApi,
+        key: quoteKey, api: quoteApi, socket: quoteSocket,
         enabled: !!socketMatches && accountMode !== 'unavailable' && !configLocked &&
             !api_base.is_running && chosenMarket?.isOpen !== false && Number.isFinite(stakeValue) &&
             stakeValue > 0 && Number.isInteger(durationTicks) && durationTicks >= 1 && durationTicks <= 10 &&

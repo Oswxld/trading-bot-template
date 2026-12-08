@@ -15,6 +15,8 @@ import { acquireBulkRun, releaseBulkRun } from '@/pages/bulk-trader/bulk-request
 import { makePendingBulkRecord, recoverInterruptedBulkRecords, upsertBulkRecord } from '@/pages/bulk-trader/bulk-trade-records';
 import BulkReports from '@/pages/bulk-trader/bulk-reports';
 import QuantTradingActions from './quant-trading-actions';
+import { brokerRecoveryOptions, reconcileAnalysis, waitForAnalysisRecovery, unresolvedAnalysisRow } from '../services/analysis-settlement-recovery';
+import { analysisSessionMetrics } from '@/pages/bulk-trader/analysis-session-metrics';
 import { overallIdentity, readOverall, beginOverall, recordOverall, completeOverall, sameConfiguration } from '@/pages/bulk-trader/analysis-overall-ledger';
 import { getAdminAuthUser } from '@/services/admin-supabase-auth';
 import { placeNextDigitMatch, preflightNextDigitAccount, selectNextDigitBatchCandidate, prepareNextDigitBatchQuotes } from '../services/next-digit-order';
@@ -56,6 +58,7 @@ type ReportRow = {
     exitSpot: number | string | null;
     reason?: string;
     reconciled?: boolean;
+    overallRecovery?: {epoch:string;id:string;family:string;trackingId:string};
     batchId?:number;
     signalTickId?:string;
     dispatchTickId?:string;
@@ -264,7 +267,8 @@ const NextDigitTrader = ({
     const report = (id: string, entry: ReportRow, strict=false) => {
         if (!id) return;
         if (runRef.current?.id === id && (sessionRows.current.has(entry.localId) || entry.localId.startsWith('next-digit:'))) {
-            recordOverall(runRef.current.overallTracker, entry);
+            const provenance=recordOverall(runRef.current.overallTracker, entry);
+            if(provenance)entry={...entry,overallRecovery:provenance};
             if(readAccount().id===id&&symbolRef.current===runRef.current.symbol)sessionRows.current.set(entry.localId, { ...sessionRows.current.get(entry.localId), ...entry });
         }
         const rows = pruneReport(upsertBulkRecord(readReportRows(id), entry, Number.MAX_SAFE_INTEGER),2200) as ReportRow[];
@@ -343,6 +347,36 @@ const NextDigitTrader = ({
             socket.isAdminSimulation !== true && api_base.is_authorized;
     };
 
+    const publishRecovered = (id:string,result:any) => {
+        if(!result||!mountedRef.current||readAccount().id!==id)return;
+        setRecords(result.rows);
+        setBlocked(result.blocked ? (result.unknown ? 'An earlier purchase has no verified contract ID. Check the Deriv statement.' : result.marker || 'Reconciling previous broker contracts…') : '');
+        if(result.recovered){
+            for(const row of result.rows)if(sessionRows.current.has(row.localId))sessionRows.current.set(row.localId,row);
+            const m=analysisSessionMetrics([...sessionRows.current.values()]);
+            if(sessionRows.current.size){
+                setSummary({count:m.settled,profit:m.profit});
+                setExecutionSummary(prev=>prev?{...prev,count:m.settled,profit:m.profit,purchased:m.purchased,open:m.open,pending:m.pending,exposure:m.exposure}:prev);
+            }
+            log(id,'Verified '+result.recovered+' previous contract settlement(s) directly with Deriv.');
+            if(!armingRef.current&&!runRef.current)setStatus(result.blocked?'Reconciling previous broker contracts…':'Previous contracts reconciled. Press Run to start a new session.');
+        }
+    };
+    useEffect(()=>{
+        if(!account.verified||account.simulated)return;
+        let cancelled=false;
+        const sweep=async()=>{
+            if(cancelled||runRef.current||armingRef.current)return;
+            const api=api_base.api,socket=api?.connection;
+            if(!api)return;
+            const canObserve=()=>!cancelled&&mountedRef.current&&safeSocket(account.id,account.currency,api,false)&&api.connection===socket;
+            const result=await reconcileAnalysis(brokerRecoveryOptions({accountId:account.id,api,identity:overallIdentity(account),canObserve}));
+            if(canObserve()&&!runRef.current&&!armingRef.current)publishRecovered(account.id,result);
+        };
+        void sweep();const timer=setInterval(()=>void sweep(),1500);
+        return()=>{cancelled=true;clearInterval(timer);};
+    },[account.id,account.currency,account.verified,account.simulated,account.mode]);
+
     // The selected account can change without navigation (header switcher).
     useEffect(() => {
         const refresh = () => {
@@ -417,6 +451,7 @@ const NextDigitTrader = ({
 
     const stop = () => {
         armCancel.current=true;
+        if(armingRef.current)setStatus('Cancelling queued run. No new purchases will be sent.');
         const current = runRef.current;
         if (current) {
             log(current.id, 'STOP requested. No new purchases; already purchased contracts still need settlement.');
@@ -425,7 +460,7 @@ const NextDigitTrader = ({
     };
 
     const resetReports = () => {
-        if (locked || blocked || runRef.current) return;
+        if (locked || blocked || runRef.current || readReportRows(account.id).some(unresolvedAnalysisRow)) return;
         try {
             sessionStorage.removeItem(reportsKey(account.id));
             sessionStorage.removeItem(journalKey(account.id));
@@ -492,15 +527,6 @@ const NextDigitTrader = ({
             runError(current.reason);
             return;
         }
-        if (readReportRows(current.id).some(row => !row.reconciled && (['buying','open','unconfirmed'].includes(row.status))) &&
-            !sessionStorage.getItem(blockedKey(current.id))) {
-            try { sessionStorage.setItem(blockedKey(current.id), 'An earlier purchase may not have confirmed. Check the Deriv statement before trading again.'); } catch { /* keep blocked in UI */ }
-        }
-        if (sessionStorage.getItem(blockedKey(current.id))) {
-            runError('An unconfirmed purchase requires statement reconciliation first.');
-            setBlocked(sessionStorage.getItem(blockedKey(current.id)) || '');
-            return;
-        }
         const api = api_base.api;
         if (!api || !safeSocket(current.id, current.currency, api, current.simulated)) {
             runError('Selected Deriv account is not connected, or another bot is running.');
@@ -538,6 +564,19 @@ const NextDigitTrader = ({
             : 'Verifying Deriv account, contract availability and available balance…');
         log(current.id, `Preflight: ${current.mode.toUpperCase()} ${current.id}, ${marketName}, maximum ${limit} trades at ${amount.toFixed(2)} ${current.currency}.`);
         try {
+            const previousRows=readReportRows(current.id);
+            if(previousRows.some(unresolvedAnalysisRow)||sessionStorage.getItem(blockedKey(current.id))){
+                if(current.simulated)throw Error('Review the isolated simulated order records before restarting.');
+                const socket=api.connection;
+                const canObserve=()=>mountedRef.current&&safeSocket(current.id,current.currency,api,false)&&api.connection===socket;
+                const canContinue=()=>canObserve()&&!armCancel.current&&symbolRef.current===symbol;
+                setStatus('Reconciling previous broker contracts — new run queued for up to 30 seconds. Press Stop to cancel.');
+                const ready=await waitForAnalysisRecovery(brokerRecoveryOptions({accountId:current.id,api,identity:overallIdentity(current),canObserve}),canContinue,result=>{
+                    publishRecovered(current.id,result);
+                    if(canContinue())setStatus('Reconciling previous session · '+result.remaining+' outstanding. Press Stop to cancel.');
+                });
+                if(!ready||!canContinue())throw Error('New run not started. Previous contracts will continue to reconcile; orders without an ID require statement review.');
+            }
             if (current.simulated) {
                 // Admin Test Kit has a Supabase-authenticated local transport.
                 // It must never fetch/require a Deriv OAuth token.
@@ -559,13 +598,14 @@ const NextDigitTrader = ({
             const initialBalance = await preflightNextDigitAccount({
                 api, symbol, accountId: current.id, currency: current.currency,
                 stake: amount, maxTrades: limit, contractMode,
-                canSend: () => safeSocket(current.id, current.currency, api, current.simulated) &&
+                canSend: () => !armCancel.current && mountedRef.current && safeSocket(current.id, current.currency, api, current.simulated) &&
                     symbolRef.current === symbol,
             });
             const clock=await syncBrokerClock({api,canSend:()=>!armCancel.current&&mountedRef.current&&safeSocket(current.id,current.currency,api,current.simulated)&&symbolRef.current===symbol});
             if (armCancel.current || !mountedRef.current || !safeSocket(current.id, current.currency, api, current.simulated) || symbolRef.current !== symbol) {
                 throw new Error('Account or market changed during verification. No trading started.');
             }
+            if(readReportRows(current.id).some(unresolvedAnalysisRow)||sessionStorage.getItem(blockedKey(current.id)))throw Error('Previous purchases still require reconciliation.');
             if (!acquireBulkRun(current.id)) {
                 throw new Error('Bulk Trader or another trader is already active on this account.');
             }

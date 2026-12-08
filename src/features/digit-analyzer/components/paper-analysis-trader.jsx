@@ -4,6 +4,8 @@ import {acquireBulkRun,releaseBulkRun} from '@/pages/bulk-trader/bulk-request-sa
 import {makePendingBulkRecord,upsertBulkRecord} from '@/pages/bulk-trader/bulk-trade-records';
 import BulkReports from '@/pages/bulk-trader/bulk-reports';
 import QuantTradingActions from './quant-trading-actions';
+import { reconcileAnalysis, waitForAnalysisRecovery } from '../services/analysis-settlement-recovery';
+import { analysisSessionMetrics } from '@/pages/bulk-trader/analysis-session-metrics';
 import { overallIdentity, readOverall, beginOverall, recordOverall, completeOverall, sameConfiguration } from '@/pages/bulk-trader/analysis-overall-ledger';
 import {estimate,rank,CONTRACTS,MATCH_CONTRACTS,MODES,MODE_REASONS,ROI_FILTERS,validStake,validRoiFilter} from '../services/over-under-model';
 import {MAX_SESSION_TRADES,validConcurrency,validSessionLimits,pruneReport} from '../services/over-under-session';
@@ -46,9 +48,11 @@ export default function PaperAnalysisTrader({family,symbol,marketName,ticks,late
   if(mounted.current&&samePaperAccount(a,paperAccount()))setJournal(rows);
  }
  function save(a,row,required=false){
-  const previous=read(storage(a,'reports')),rows=pruneReport(upsertBulkRecord(previous,row,previous.length+1));
+  const previous=read(storage(a,'reports'));
+  if(runRef.current&&samePaperAccount(a,runRef.current.account)){const provenance=recordOverall(runRef.current.overallTracker,row);if(provenance)row={...row,overallRecovery:provenance};}
+  const rows=pruneReport(upsertBulkRecord(previous,row,previous.length+1));
   try{sessionStorage.setItem(storage(a,'reports'),JSON.stringify(rows));}catch(e){if(required)throw Error('Cannot persist simulated order safety record.');}
-  if(runRef.current&&samePaperAccount(a,runRef.current.account)){recordOverall(runRef.current.overallTracker,row);full.current.set(row.localId,{...full.current.get(row.localId),...row});}
+  if(runRef.current&&samePaperAccount(a,runRef.current.account)){full.current.set(row.localId,{...full.current.get(row.localId),...row});}
   if(mounted.current&&samePaperAccount(a,paperAccount()))setRecords(rows);
  }
  function drain(r){
@@ -83,22 +87,55 @@ export default function PaperAnalysisTrader({family,symbol,marketName,ticks,late
   };
   void cycle();return()=>{canceled=true;clearTimeout(timer);scanRef.current=false;};
  },[account?.key,account?.api,symbol,amount,mode,manual,side,contracts,refresh]);
+ function recoveryOptions(a,canObserve){
+  return {accountId:a.id,key:storage(a,'reports'),identity:overallIdentity(a,true,a.owner),canObserve,
+   requestStatus:(id,allowed)=>paperRequest(a,{proposal_open_contract:1,contract_id:Number(id)},allowed)};
+ }
+ function publishRecovered(a,result){
+  if(!result||!mounted.current||!samePaperAccount(a,paperAccount()))return;
+  setRecords(result.rows);setBlocked(result.blocked);
+  if(result.recovered){
+   for(const row of result.rows)if(full.current.has(row.localId))full.current.set(row.localId,row);
+   const m=analysisSessionMetrics([...full.current.values()]);
+   if(full.current.size)setSummary(prev=>prev?{...prev,settled:m.settled,profit:m.profit,purchased:m.purchased,wins:m.wins,losses:m.losses,open:m.open,pending:m.pending,exposure:m.exposure,balance:paperBalance(a)}:prev);
+   log(a,'Verified '+result.recovered+' previous simulated settlement(s) using the isolated simulator.');
+   if(!arming.current&&!runRef.current)setStatus(result.blocked?'Reconciling simulated contracts…':'Simulated contracts reconciled. Press Run to start a new session.');
+  }
+ }
+ useEffect(()=>{
+  if(!account)return;
+  let cancelled=false;
+  const canObserve=()=>!cancelled&&mounted.current&&samePaperAccount(account,paperAccount())&&!api_base.is_running;
+  const sweep=async()=>{
+   if(!canObserve()||runRef.current||arming.current)return;
+   const result=await reconcileAnalysis(recoveryOptions(account,canObserve));
+   if(canObserve()&&!runRef.current&&!arming.current)publishRecovered(account,result);
+  };
+  void sweep();const timer=setInterval(()=>void sweep(),1500);
+  return()=>{cancelled=true;clearInterval(timer);};
+ },[account?.key,account?.api,family]);
  async function start(){
   onRunMarketCheck?.();
   setReportsOpen(true);setExpandRequest(n=>n+1);
   if(!symbol)return setStatus('No market selected. Reconnecting market data automatically; choose a supported market before running.');
-  if(arming.current||runRef.current||!account||!samePaperAccount(account,paperAccount())||mode==='observe'||blocked)return;
+  if(arming.current||runRef.current||!account||!samePaperAccount(account,paperAccount())||mode==='observe')return;
   const n=Number(limit),l=Number(loss),t=Number(target),m=Number(min),c=execution==='sequential'?1:Number(cap),st=Number(streak);
   if(!validStake(amount)||!validSessionLimits(n,st)||!validConcurrency(c)||streak.trim()===''||!Number.isFinite(l)||l<amount||!Number.isFinite(t)||t<=0||!Number.isFinite(m)||m<0||m>100||!validRoiFilter(filter,Number(roi)/100)||(filter==='custom'&&roi.trim()===''))return setStatus('Check stake, session limit (1–20,000), simultaneous limit, stops and filters.');
-  if(read(storage(account,'reports')).some(unresolved)){setBlocked(true);return setStatus('Review unresolved simulated orders before restarting.');}
   arming.current=true;setLocked(true);setStatus('Verifying isolated simulated account…');setReportsOpen(true);
   try{
    const ok=()=>mounted.current&&arming.current&&samePaperAccount(account,paperAccount())&&current.current.symbol===symbol&&!api_base.is_running;
+   if(read(storage(account,'reports')).some(unresolved)){
+    const canObserve=()=>mounted.current&&samePaperAccount(account,paperAccount())&&!api_base.is_running;
+    setStatus('Reconciling previous simulated orders — press Stop to cancel queued run.');
+    const ready=await waitForAnalysisRecovery(recoveryOptions(account,canObserve),ok,result=>{publishRecovered(account,result);if(ok())setStatus('Reconciling simulated session · '+result.remaining+' outstanding.');});
+    if(!ready||!ok())throw Error('Simulated run not started. Outstanding orders remain under review.');
+   }
    const markets=await paperRequest(account,{active_symbols:'brief'},ok);
    if(!markets?.active_symbols?.some(x=>x.symbol===symbol))throw Error('This public market is not supported by the Admin Test Kit simulator. Choose a supported volatility market.');
    const available=await paperRequest(account,{contracts_for:symbol},ok);
    if(!available?.contracts_for?.available?.some(x=>contracts.some(c=>c.type===x.contract_type)))throw Error('Simulated contracts unavailable.');
    if(!ok()||paperBalance(account)<amount)throw Error('Insufficient simulated funds or account changed.');
+   if(read(storage(account,'reports')).some(unresolved))throw Error('Previous simulated orders still require reconciliation.');
    if(!acquireBulkRun(account.id))throw Error('Another trader is active on this simulated account.');
    full.current=new Map();
    monitorOwner.current={key:account.key,symbol};
@@ -148,7 +185,7 @@ export default function PaperAnalysisTrader({family,symbol,marketName,ticks,late
    }finally{release();drain(r);}
   })();
  },[beat,latestTick?.id,model,quotes,account?.key,symbol,tickStatus]);
- function reset(){if(locked||!account||blocked)return;sessionStorage.removeItem(storage(account,'reports'));sessionStorage.removeItem(storage(account,'journal'));setRecords([]);setJournal([]);full.current.clear();setSummary(null);}
+ function reset(){if(locked||!account||blocked||read(storage(account,'reports')).some(unresolved))return;sessionStorage.removeItem(storage(account,'reports'));sessionStorage.removeItem(storage(account,'journal'));setRecords([]);setJournal([]);full.current.clear();setSummary(null);}
  function acknowledge(){if(locked||!account||!window.confirm('Review the isolated simulator records before clearing this paper-only block. Continue?'))return;const rows=read(storage(account,'reports')).map(x=>unresolved(x)?{...x,reconciled:true,status:'unconfirmed',reason:'Simulated records manually reviewed; no settlement inferred.'}:x);try{sessionStorage.setItem(storage(account,'reports'),JSON.stringify(rows));setRecords(rows);setBlocked(false);}catch{}}
  function download(){const columns=['executionSource','number','timestamp','symbol','contractType','prediction','contractId','price','profit','payout','status'];const csv=x=>{const v=String(x??'');return '"'+(/^[=+@\-]/.test(v)?"'":'')+v.replace(/"/g,'""')+'"';};const rows=[...full.current.values()];const url=URL.createObjectURL(new Blob([[columns.join(','),...rows.map(x=>columns.map(k=>csv(x[k])).join(','))].join('\r\n')],{type:'text/csv'}));const a=document.createElement('a');a.href=url;a.download='SIMULATED-'+family+'-session.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
  const modes=matches?[['next-digit','Next-digit prediction'],...MODES]:MODES;
@@ -203,6 +240,6 @@ export default function PaperAnalysisTrader({family,symbol,marketName,ticks,late
  {records.length>0&&<div className='digit-analyzer__auto-history'><h4>Recent simulated {title} orders</h4><ul>{records.slice(0,8).map(r=><li key={r.localId}><span>{r.symbol} · {r.contractType} {r.prediction} · {r.contractId?'#'+r.contractId:'No confirmed ID'}</span><strong>{r.status.toUpperCase()} · {money(r.profit)}</strong></li>)}</ul></div>}
  <p className='digit-analyzer__auto-disclaimer'>SIMULATED: all trades and settlements are fictional. The Admin Test Kit win/loss slider controls results; these do not establish prediction accuracy. No genuine Deriv orders are submitted.</p>
 </div>
-<QuantTradingActions><button type='button' disabled={locked||!account||blocked||mode==='observe'} onClick={()=>void start()}>{arming.current?'Verifying simulated account…':'Run Auto Trader (simulated)'}</button><button className='digit-analyzer__auto-stop' type='button' disabled={!locked} onClick={()=>{arming.current=false;stop(runRef.current,'Stopped by user');}}>Stop</button></QuantTradingActions>
+<QuantTradingActions><button type='button' disabled={locked||!account||mode==='observe'} onClick={()=>void start()}>{arming.current?'Verifying simulated account…':'Run Auto Trader (simulated)'}</button><button className='digit-analyzer__auto-stop' type='button' disabled={!locked} onClick={()=>{arming.current=false;stop(runRef.current,'Stopped by user');}}>Stop</button></QuantTradingActions>
  </section>;
 }

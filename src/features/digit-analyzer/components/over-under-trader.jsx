@@ -7,6 +7,8 @@ import {acquireBulkRun,releaseBulkRun} from '@/pages/bulk-trader/bulk-request-sa
 import {makePendingBulkRecord,upsertBulkRecord} from '@/pages/bulk-trader/bulk-trade-records';
 import BulkReports from '@/pages/bulk-trader/bulk-reports';
 import QuantTradingActions from './quant-trading-actions';
+import { brokerRecoveryOptions, reconcileAnalysis, waitForAnalysisRecovery } from '../services/analysis-settlement-recovery';
+import { analysisSessionMetrics } from '@/pages/bulk-trader/analysis-session-metrics';
 import { overallIdentity, readOverall, beginOverall, recordOverall, completeOverall, sameConfiguration } from '@/pages/bulk-trader/analysis-overall-ledger';
 import {estimate,rank,CONTRACTS,MODES,validStake,ROI_FILTERS,MODE_REASONS,defaultRoiFilter,validRoiFilter,brokerTickAge,isFreshBrokerTick} from '../services/over-under-model';
 import {quote,preflight,execute,skip,syncBrokerClock,readBrokerBalance,prepareOverUnderBatch} from '../services/over-under-order';
@@ -84,9 +86,9 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
  function save(id,row,required=false){
   // Preserve unresolved purchases even if the rolling display reaches 500.
   const previous=read(key(id));
-  const rows=pruneReport(upsertBulkRecord(previous,row,previous.length+1));
   const session=runRef.current;
-  if(session?.account.id===id)recordOverall(session.overallTracker,row);
+  if(session?.account.id===id){const provenance=recordOverall(session.overallTracker,row);if(provenance)row={...row,overallRecovery:provenance};}
+  const rows=pruneReport(upsertBulkRecord(previous,row,previous.length+1));
   if(session?.account.id===id&&row.localId.startsWith('over-under:')){
    const old=archive.current.get(row.localId);
    if(old||['buying','open','won','lost','unconfirmed'].includes(row.status))archive.current.set(row.localId,{...old,...row});
@@ -166,6 +168,31 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
   };
   void cycle();return()=>{cancelled=true;clearTimeout(timer);scan.active=false;};
  },[account.id,account.currency,account.mode,account.verified,symbol,amount,refresh,readOnly,effectiveMode,manualKey]);
+ function publishRecovered(id,result){
+  if(!result||!mounted.current||accountNow().id!==id)return;
+  setRecords(result.rows.filter(own));
+  setBlocked(result.blocked?(result.unknown?'An earlier purchase has no verified contract ID. Check the Deriv statement.':result.marker||'Reconciling previous broker contracts…'):'');
+  if(result.recovered){
+   for(const row of result.rows)if(archive.current.has(row.localId))archive.current.set(row.localId,row);
+   const m=analysisSessionMetrics([...archive.current.values()]);
+   if(archive.current.size)setSummary(prev=>({...prev,count:m.settled,profit:m.profit,purchased:m.purchased,wins:m.wins,lost:m.losses,open:m.open,pending:m.pending,exposure:m.exposure}));
+   log(id,'Verified '+result.recovered+' previous contract settlement(s) directly with Deriv.');
+   if(!armRef.current&&!runRef.current)setStatus(result.blocked?'Reconciling previous broker contracts…':'Previous contracts reconciled. Press Run to start a new session.');
+  }
+ }
+ useEffect(()=>{
+  if(!account.verified||readOnly)return;
+  let cancelled=false;
+  const sweep=async()=>{
+   if(cancelled||runRef.current||armRef.current)return;
+   const api=api_base.api,connection=api?.connection;if(!api)return;
+   const canObserve=()=>!cancelled&&mounted.current&&socket(account,api)&&api.connection===connection;
+   const result=await reconcileAnalysis(brokerRecoveryOptions({accountId:account.id,api,identity:overallIdentity(account),canObserve}));
+   if(canObserve()&&!runRef.current&&!armRef.current)publishRecovered(account.id,result);
+  };
+  void sweep();const timer=setInterval(()=>void sweep(),1500);
+  return()=>{cancelled=true;clearInterval(timer);};
+ },[account.id,account.currency,account.mode,account.verified,readOnly]);
  async function start(){
   onRunMarketCheck?.();
   setExpandRequest(n=>n+1);
@@ -179,10 +206,20 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
   if(!validConcurrency(concurrentCap))return setStatus('Maximum simultaneous trades must be a whole number from 1 to 20,000.');
   if(!validRoiFilter(roiFilter,minRoi)||(roiFilter==='custom'&&customRoi.trim()===''))return setStatus('Enter a valid custom ROI between -100% and 1000%.');
   const a=accountNow(),api=api_base.api;if(!api||!same(a,account)||!socket(a,api))return setStatus('Account changed or another trader is running.');
-  try{if(sessionStorage.getItem(block(a.id))||read(key(a.id)).some(unresolved)){setBlocked('Check previous broker order before restarting.');return;}sessionStorage.setItem('over-under:check','1');sessionStorage.removeItem('over-under:check');}catch{return setStatus('Browser storage is required for safe execution.');}
+  try{sessionStorage.setItem('over-under:check','1');sessionStorage.removeItem('over-under:check');}catch{return setStatus('Browser storage is required for safe execution.');}
   if(!window.confirm('AUTHORIZE DERIV OVER & UNDER '+(bulk&&trigger==='manual'?'MANUAL BULK PURCHASE':'AUTO TRADING')+'\n'+a.mode.toUpperCase()+' account '+a.id+' · '+marketName+'\nMode '+effectiveMode+(effectiveMode==='manual'?' '+manualKey:'')+'\nROI filter: '+filterLabel+(roiFilter==='custom'?' '+signed(minRoi):'')+(roiFilter==='off'?' — negative estimated returns may be traded.':'')+'\nExecution: '+execution+' · maximum simultaneous trades '+concurrentCap+' (subject to balance and broker limits) · consecutive-loss limit '+(streak||'disabled')+(execution==='concurrent'||bulk?'\nStop loss and take profit stop new buys only. Open contracts may settle afterwards and losses may exceed the stop loss.':'')+(bulk?'\nBulk '+requested+' contracts · '+batchExecution+' · '+repeat+' · '+trigger+' trigger · requested batch stake '+(amount*requested).toFixed(2)+' '+a.currency+'\nActual dispatch depends on funds, broker capacity and fresh ticks. Same-tick settlement is not guaranteed.':'')+'\nStake '+amount+' '+a.currency+' · maximum '+count+' trades\nMaximum gross stake '+(amount*count).toFixed(2)+' · loss stop '+maxLoss+' · profit target '+tp+'\nUncalibrated estimates may be wrong. Actual purchases can lose the entire stake. Continue?'))return setStatus('Cancelled. No purchases sent.');
   const arm={account:a,symbol,cancelled:false};armRef.current=arm;setArming(true);setStatus('Verifying Deriv account and contract availability…');
   try{
+   if(sessionStorage.getItem(block(a.id))||read(key(a.id)).some(unresolved)){
+    const connection=api.connection;
+    const canObserve=()=>mounted.current&&socket(a,api)&&api.connection===connection;
+    const canContinue=()=>canObserve()&&!arm.cancelled&&market.current===symbol&&!feed.current.readOnly;
+    setStatus('Reconciling previous broker contracts — new run queued for up to 30 seconds. Press Stop to cancel.');
+    const ready=await waitForAnalysisRecovery(brokerRecoveryOptions({accountId:a.id,api,identity:overallIdentity(a),canObserve}),canContinue,result=>{
+     publishRecovered(a.id,result);if(canContinue())setStatus('Reconciling previous session · '+result.remaining+' outstanding. Press Stop to cancel.');
+    });
+    if(!ready||!canContinue())throw Error('New run not started. Previous contracts will continue to reconcile; orders without an ID require statement review.');
+   }
    const token=OAuthTokenExchangeService.getAccessToken();if(!token)throw Error('Sign in again with Deriv.');
    const verified=(await DerivWSAccountsService.fetchAccountsList(token)).find(x=>x.account_id===a.id);
    if(!verified||verified.account_type!==a.mode||verified.currency!==a.currency)throw Error('Selected account could not be verified.');
@@ -193,6 +230,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
    setStatus('Synchronizing with Deriv server time…');
    const clock=await syncBrokerClock({api,canSend});
    if(!canSend())throw Error('Account changed.');
+   if(sessionStorage.getItem(block(a.id))||read(key(a.id)).some(unresolved))throw Error('Previous purchases still require reconciliation.');
    if(!acquireBulkRun(a.id))throw Error('Another trader is active on this account.');
    archive.current=new Map();
    monitorOwner.current={id:a.id,currency:a.currency,symbol};
@@ -400,7 +438,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
   try{sessionStorage.setItem(key(account.id),JSON.stringify(rows));sessionStorage.removeItem(block(account.id));}catch{return setStatus('Could not persist reconciliation.');}
   setRecords(rows.filter(own));setBlocked('');setStatus('Acknowledged. Automatic trading is OFF.');
  }
- function reset(){if(locked||blocked)return;try{sessionStorage.setItem(key(account.id),JSON.stringify(read(key(account.id)).filter(x=>!own(x)||unresolved(x))));sessionStorage.setItem(jkey(account.id),JSON.stringify(read(jkey(account.id)).filter(x=>!ownLog(x))));}catch{return;}setRecords(read(key(account.id)).filter(own));setJournal([]);}
+ function reset(){if(locked||blocked||read(key(account.id)).some(unresolved))return;try{sessionStorage.setItem(key(account.id),JSON.stringify(read(key(account.id)).filter(x=>!own(x)||unresolved(x))));sessionStorage.setItem(jkey(account.id),JSON.stringify(read(jkey(account.id)).filter(x=>!ownLog(x))));}catch{return;}setRecords(read(key(account.id)).filter(own));setJournal([]);}
  const overallAccount=overallIdentity(account),overallFamily='over-under',previousExecution=readOverall(overallAccount)?.last[overallFamily];
  const canRerun=!!previousExecution?.ended&&!locked&&!blocked&&account.verified&&!readOnly&&!runRef.current&&!armRef.current;
  function rerun(){
@@ -452,6 +490,6 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
  {records.length>0&&<div className='digit-analyzer__auto-history'><h4>Recent Over &amp; Under orders</h4><ul>{records.slice(0,8).map(r=><li key={r.localId}><span>{r.symbol} · {r.contractType} {r.prediction} · {r.contractId?'#'+r.contractId:'No confirmed ID'}</span><strong>{r.status.toUpperCase()} · {money(r.profit,account.currency)}</strong></li>)}</ul></div>}
  <p className='digit-analyzer__auto-disclaimer'>Estimated probabilities and ROI are uncalibrated estimates, not verified future win rates. Historical random fluctuations may have no predictive value. All outcomes are broker-confirmed; independent settlement monitoring, concurrent bulk purchases subject to capacity, no retry of ambiguous buys. Consecutive losses count in settlement order. Stops new orders at session limits or when leaving this mode.</p>
 </div>
-<QuantTradingActions><button type='button' disabled={locked||mode==='observe'||readOnly||!account.verified||!!blocked||!marketAllowed||bulk&&trigger==='manual'&&!best} onClick={()=>void start()}>{arming?'Verifying Deriv…':bulk&&trigger==='manual'?'Buy '+batchSize+' contracts':bulk?'Run Bulk Trader':'Run Auto Trader'}</button><button className='digit-analyzer__auto-stop' type='button' disabled={!running&&!arming} onClick={stop}>Stop</button></QuantTradingActions>
+<QuantTradingActions><button type='button' disabled={locked||mode==='observe'||readOnly||!account.verified||!marketAllowed||bulk&&trigger==='manual'&&!best} onClick={()=>void start()}>{arming?'Verifying Deriv…':bulk&&trigger==='manual'?'Buy '+batchSize+' contracts':bulk?'Run Bulk Trader':'Run Auto Trader'}</button><button className='digit-analyzer__auto-stop' type='button' disabled={!running&&!arming} onClick={stop}>Stop</button></QuantTradingActions>
  </section>;
 }

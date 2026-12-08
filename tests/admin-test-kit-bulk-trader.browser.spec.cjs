@@ -267,10 +267,15 @@ test('mobile terminal keeps one execution dock accessible across phone sizes (no
             const dock=el.querySelector('.bulk-trader__execution-dock');
             const bounds=el.getBoundingClientRect(), db=dock.getBoundingClientRect();
             const buttons=[...dock.querySelectorAll('.bulk-trader__dispatch-button')].map(b=>b.getBoundingClientRect());
-            return {overflow:el.scrollWidth>el.clientWidth+1, dockInside:db.bottom<=bounds.bottom+1,
+            const tab=el.closest('.dc-tabs__content--main__tabs').getBoundingClientRect();
+            const shell=el.closest('.layout').getBoundingClientRect();
+            const footer=el.closest('.layout').querySelector(':scope > .app-footer');
+            const expectedBottom=footer ? footer.getBoundingClientRect().top : shell.bottom;
+            return {fillsTab:Math.abs(bounds.bottom-tab.bottom)<=2, fillsAvailableHeight:Math.abs(bounds.bottom-expectedBottom)<=2,
+                overflow:el.scrollWidth>el.clientWidth+1, dockInside:db.bottom<=bounds.bottom+1,
                 sixFit:buttons.length===6&&buttons.every(r=>r.top>=db.top-1&&r.bottom<=db.bottom+1&&r.left>=bounds.left-1&&r.right<=bounds.right+1)};
         });
-        expect(geometry).toMatchObject({overflow:false,dockInside:true,sixFit:true});
+        expect(geometry).toMatchObject({fillsTab:true,fillsAvailableHeight:true,overflow:false,dockInside:true,sixFit:true});
     }
     await root.locator('.bulk-trader__report-toggle').click();
     const activity=root.getByRole('complementary',{name:'Bulk Trader Reports'});

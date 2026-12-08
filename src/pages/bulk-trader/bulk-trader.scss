@@ -545,7 +545,7 @@
     @media(max-width:1023px) {
         &.bulk-trader--mobile-terminal {
             display:flex; flex-direction:column; gap:5px; padding:5px 6px max(5px,env(safe-area-inset-bottom));
-            height:calc(100vh - 16rem); height:calc(100dvh - 16rem); min-height:0; max-height:100%; overflow:hidden;
+            height:100%; min-height:0; max-height:none; flex:1 1 0; overflow:hidden;
         }
         .bulk-trader__report-toolbar { flex:0 0 auto; display:grid; grid-template-columns:minmax(0,1fr) auto auto;
             gap:4px; padding:5px 6px; min-height:36px; }
@@ -671,5 +671,65 @@
     .bulk-trader.bulk-trader--terminal .bulk-trader__execution-dock > .bulk-trader__stop { flex-shrink:0; }
     .bulk-trader.bulk-trader--terminal .bulk-reports__panel--terminal-mobile-expanded .bulk-reports__mobile-snapshot button {
         min-height:38px;
+    }
+}
+
+// The active mobile Bulk Trader inherits the actual available tab height.
+// Let the header and navigation consume their natural space once; do not
+// subtract an estimated header height again inside the terminal.
+@media (max-width: 1023px) {
+    .layout:has(.bulk-trader--mobile-terminal) {
+        height: 100vh;
+        height: 100dvh;
+        min-height: 0;
+        box-sizing: border-box;
+
+        > .deriv-header { flex-shrink: 0; }
+
+        > .main-body {
+            flex: 1 1 0;
+            min-height: 0;
+            height: 0;
+        }
+
+        // The desktop footer is fixed and takes no flex space. Reserve it
+        // only if the application actually renders one at this width.
+        &:has(> .app-footer) {
+            padding-bottom: 3.6rem;
+        }
+
+        .main-body :has(> .bot-dashboard):not(.main-body),
+        .bot-dashboard,
+        .main,
+        .main__container,
+        .main__tabs-navigation,
+        .dc-tabs--main__tabs {
+            height: 100%;
+            min-height: 0;
+            box-sizing: border-box;
+        }
+
+        .main { padding: 0; }
+        .dc-tabs--main__tabs {
+            display: grid;
+            grid-template-rows: auto minmax(0, 1fr);
+        }
+
+        .dc-tabs__content--main__tabs {
+            min-height: 0;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            background: #090b10;
+        }
+
+        .bulk-trader--mobile-terminal {
+            height: 100%;
+            flex: 1 1 0;
+            min-height: 0;
+            max-height: none;
+            padding-bottom: max(5px, env(safe-area-inset-bottom, 0px));
+        }
     }
 }

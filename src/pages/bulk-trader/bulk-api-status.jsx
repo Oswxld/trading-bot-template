@@ -20,7 +20,7 @@ export default function BulkApiStatus({ readBudget, isConnected, running, waitin
     return <div className={'bulk-trader__api-status ' + (state.ready && waiting !== 'open' ? 'is-ready' : 'is-waiting')}
         aria-label='Bulk Trader API status'>
         <div className='bulk-trader__api-status-heading'>
-            <strong role='status'>● {simulated ? 'SIMULATED · ' : ''}{title}</strong>
+            <strong role='status'>● {title}</strong>
             {sample.connected && !state.ready && state.waitMs > 0 &&
                 <span className='bulk-trader__cooldown-clock' aria-label='API cooldown countdown'>{state.countdown}</span>}
         </div>

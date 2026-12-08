@@ -1,5 +1,5 @@
 import { DEFAULT_BULK_CONFIG as defaults, sanitizeBulkConfig, validateBulkConfig,
-    validateBatchBalance, executionConfigBlock, makeBulkSessionConfig } from '../bulk-config';
+    validateBatchBalance, makeBulkSessionConfig } from '../bulk-config';
 
 describe('Bulk Trader configuration', () => {
     it('validates all new limits independently of the old execution engine', () => {
@@ -16,11 +16,12 @@ describe('Bulk Trader configuration', () => {
         expect(validateBulkConfig({...defaults,stopLossEnabled:true,stopLoss:'0'}).valid).toBe(false);
         expect(validateBulkConfig({...defaults,takeProfitEnabled:true,takeProfit:''}).valid).toBe(false);
     });
-    it('enables continuous and large batches while blocking unconnected risk settings', () => {
-        expect(executionConfigBlock(defaults)).toBe('');
-        expect(executionConfigBlock({...defaults,quantity:'2000'})).toBe('');
-        expect(executionConfigBlock({...defaults,batchMode:'continuous'})).toBe('');
-        expect(executionConfigBlock({...defaults,stopLossEnabled:true,stopLoss:'5'})).not.toBe('');
+    it('captures enabled risk limits in the immutable session configuration', () => {
+        const config={...defaults,stopLossEnabled:true,stopLoss:'5',takeProfitEnabled:true,takeProfit:'10',batchMode:'continuous'};
+        const session=makeBulkSessionConfig(config,{accountId:'VRTC1',currency:'USD',contractType:'DIGITOVER'});
+        expect(session).toMatchObject({stopLoss:5,takeProfit:10,batchMode:'continuous'});
+        expect(Object.isFrozen(session)).toBe(true);
+        expect(makeBulkSessionConfig(defaults,{accountId:'VRTC1',currency:'USD',contractType:'DIGITOVER'})).toMatchObject({stopLoss:null,takeProfit:null});
     });
     it('checks funds without rejecting a floating-point boundary', () => {
         expect(validateBatchBalance(.1,3,.3)).toBe(true);

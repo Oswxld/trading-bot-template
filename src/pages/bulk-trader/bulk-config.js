@@ -58,11 +58,6 @@ export function validateBatchBalance(stake,quantity,balance){
     return Number.isFinite(exposure)&&exposure<=Number(balance)+Math.min(1e-9,Number(balance)*Number.EPSILON*4);
 }
 
-export function executionConfigBlock(config){
-    if(config.stopLossEnabled||config.takeProfitEnabled)return 'Stop Loss / Take Profit are staged settings. Disable them until the risk controller is connected.';
-    return '';
-}
-
 export function makeBulkSessionConfig(config,identity){
     const result=validateBulkConfig(config);
     if(!result.valid)throw Error(result.errors.join(' '));

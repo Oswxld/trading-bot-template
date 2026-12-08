@@ -386,14 +386,39 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         expect(buys).toHaveLength(5);
         expect(new Set(buys.map(([{payload}])=>payload.buy)).size).toBe(5);
     });
-    it('blocks an enabled but not yet connected risk limit before a buy', async () => {
+    it('rejects an enabled risk limit without a positive amount before a buy', async () => {
         init({ id: 'VRTC7001' });
         render(<BulkTrader />);
         fireEvent.click(screen.getByLabelText('Stop Loss'));
-        fireEvent.change(screen.getByLabelText('Stop Loss amount'), {target:{value:'10'}});
         fireEvent.click(screen.getByRole('button',{name:'Over 4'}));
         expect(requestBulkApi.mock.calls.some(([{payload}])=>payload.buy)).toBe(false);
-        expect(screen.getAllByText(/staged settings/).length).toBeGreaterThan(0);
+        expect(screen.getAllByText(/Enter a positive Stop Loss/).length).toBeGreaterThan(0);
+    });
+
+    it.each([['Stop Loss','Stop Loss amount','0.5','lost',-0.5],['Take Profit','Take Profit amount','0.4','won',0.4]])
+    ('stops a continuous session on a verified %s settlement',async(label,input,limit,status,profit)=>{
+        init({id:'VRTC7001'});
+        const normal=requestBulkApi.getMockImplementation();
+        requestBulkApi.mockImplementation(async options=>{
+            const result=await normal(options);
+            if(options.payload.buy){
+                api_base.api.emit({msg_type:'proposal_open_contract',proposal_open_contract:{
+                    contract_id:result.buy.contract_id,status,is_sold:1,profit
+                }});
+            }
+            return result;
+        });
+        render(<BulkTrader/>);
+        fireEvent.change(screen.getByLabelText('Batch Mode'),{target:{value:'continuous'}});
+        fireEvent.change(screen.getByLabelText('Batch Size'),{target:{value:'1'}});
+        fireEvent.change(screen.getByLabelText('Maximum Trades'),{target:{value:'5'}});
+        fireEvent.change(screen.getByLabelText('Maximum Open Contracts'),{target:{value:'1'}});
+        fireEvent.click(screen.getByLabelText(label));
+        fireEvent.change(screen.getByLabelText(input),{target:{value:limit}});
+        fireEvent.click(screen.getByRole('button',{name:'Over 4'}));
+        await waitFor(()=>expect(screen.getByText(new RegExp('Stopped[.] 1/5 operations'))).toBeInTheDocument());
+        expect(requestBulkApi.mock.calls.filter(([{payload}])=>payload.buy)).toHaveLength(1);
+        expect(screen.getAllByText(new RegExp(label+' reached')).length).toBeGreaterThan(0);
     });
 
 });

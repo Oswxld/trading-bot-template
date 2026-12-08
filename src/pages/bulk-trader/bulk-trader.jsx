@@ -23,11 +23,13 @@ import { runCapacityBatches, sessionTarget, countOutstanding, entryTickStats } f
 import BulkReports from './bulk-reports';
 import { ANALYSIS_PRESETS, validSampleSize } from './bulk-digit-window';
 import { useBulkMarketAnalysis } from './use-bulk-market-analysis';
-import { LIMIT, validateBulkConfig, validateBatchBalance, executionConfigBlock, makeBulkSessionConfig } from './bulk-config';
+import { LIMIT, validateBulkConfig, validateBatchBalance, makeBulkSessionConfig } from './bulk-config';
 import { useBulkConfig } from './use-bulk-config';
 import { shortcuts, makeProposal } from './bulk-dispatch';
 import { useBulkPayoutQuotes } from './use-bulk-payout-quotes';
 import BulkApiStatus from './bulk-api-status';
+import BulkSessionStatus from './bulk-session-status';
+import { getSessionMetrics, createRiskLatch } from './bulk-session-risk';
 import './bulk-trader.scss';
 
 /**
@@ -120,6 +122,9 @@ const BulkTrader = observer(() => {
     const [inFlight, setInFlight] = useState(0);
     const [sessionProgress, setSessionProgress] = useState({ total: 0, batches: 0 });
     const [sessionId, setSessionId] = useState(null);
+    const [sessionDetails, setSessionDetails] = useState(null);
+    const [sessionReason, setSessionReason] = useState('');
+    const [notDispatched, setNotDispatched] = useState(0);
     const [capacityWait, setCapacityWait] = useState('');
 
     // The session contains bulk records per account, independent of configuration.
@@ -157,6 +162,7 @@ const BulkTrader = observer(() => {
     const runRef = useRef(false);
     const preflightRef = useRef(false);
     const stopRef = useRef(false);
+    const riskRef = useRef(null);
     const mountedRef = useRef(true);
     const settlementTimersRef = useRef(new Set());
     const earlySettlementsRef = useRef(null);
@@ -205,6 +211,10 @@ const BulkTrader = observer(() => {
         setRecords(recordsRef.current);
         setJournal(fromStorage(activeAccountId, 'journal'));
         setReportAccount(activeAccountId);
+        riskRef.current = null;
+        setSessionDetails(null);
+        setSessionReason('');
+        setNotDispatched(0);
         setSessionId(null);
         setSessionProgress({ total: 0, batches: 0 });
         setCapacityWait('');
@@ -227,6 +237,23 @@ const BulkTrader = observer(() => {
         if (!mountedRef.current) return;
         setJournal(previous => [{ id: ++nextRequestId, timestamp: Date.now(), message: text }, ...previous].slice(0, 300));
     };
+    // Evaluate a verified settlement synchronously, before any queued permit
+    // can send another purchase. A threshold is latched for this run, even
+    // when later settlements reverse the running profit/loss.
+    const checkActiveRisk = () => {
+        const risk = riskRef.current;
+        if (!risk || !runRef.current || stopRef.current || !mountedRef.current ||
+            risk.accountId !== activeAccountRef.current || risk.accountId !== localStorage.getItem('active_loginid')) return '';
+        const reason = risk.latch.check(getSessionMetrics(recordsRef.current, risk.id));
+        if (reason) {
+            stopRef.current = true;
+            setSessionReason(reason);
+            setCapacityWait('');
+            setMessage(reason + '. No further purchases will be submitted; existing contracts may still settle.');
+            log(reason + ' — further dispatch stopped.');
+        }
+        return reason;
+    };
     const applyContractUpdate = contract => {
         if (!contract?.contract_id || !mountedRef.current) return;
         const contractId = String(contract.contract_id);
@@ -247,6 +274,7 @@ const BulkTrader = observer(() => {
             item.contractId === contractId ? update : item
         );
         setRecords(recordsRef.current);
+        checkActiveRisk();
         if (update.status !== old.status && ['won', 'lost'].includes(update.status)) {
             log(`Contract ${contractId} settled ${update.status.toUpperCase()}: ${update.profit >= 0 ? '+' : ''}${update.profit.toFixed(2)} ${currency}.`);
         }
@@ -460,7 +488,8 @@ const BulkTrader = observer(() => {
     const chosenMarket = markets.find(item => item.value === market);
     const isRunning = status === 'running';
     const configLocked = isRunning || isPreflighting;
-    const executionBlock = valid ? executionConfigBlock(config) : '';
+    const sessionMetrics = getSessionMetrics(records, sessionId);
+    const sessionSettling = !!sessionId && !isRunning && (sessionMetrics.open > 0 || sessionMetrics.pending > 0);
     const entryStats = entryTickStats(records, sessionId);
     const instantShortcuts = shortcuts(prediction);
     const quoteApi = api_base.api;
@@ -486,6 +515,8 @@ const BulkTrader = observer(() => {
 
     const stop = () => {
         stopRef.current = true;
+        const reason = riskRef.current?.latch.stop('User stopped') || 'User stopped';
+        setSessionReason(reason);
         setCapacityWait('');
         setMessage('Stopping new operations. Already submitted buys may still confirm; check the Deriv statement if any confirmation is missing.');
     };
@@ -506,8 +537,10 @@ const BulkTrader = observer(() => {
             setMessage(validation.errors.join(' '));
             return;
         }
-        const blocked = executionConfigBlock(config);
-        if (blocked) { setMessage(blocked); return; }
+        if (sessionId && recordsRef.current.some(row => row.sessionId === sessionId && ['open','buying','quoting'].includes(row.status))) {
+            setMessage('The previous session is still settling. Wait for its outstanding contracts before starting a new session.');
+            return;
+        }
         // A simulated account is never allowed to borrow a real Deriv socket.
         if (isSimulated && !isAdminTestTransportReady(api_base)) {
             setMessage('Simulated account is not connected. Re-enter Admin Test Mode.');
@@ -623,7 +656,11 @@ const BulkTrader = observer(() => {
         setInFlight(0);
         const total = sessionTarget(sessionConfig);
         const runId = Date.now() + '-' + (++nextRequestId);
+        riskRef.current = { id: runId, accountId: activeAccountId, latch: createRiskLatch(sessionConfig) };
         setSessionId(runId);
+        setSessionDetails({ ...sessionConfig, total });
+        setSessionReason('');
+        setNotDispatched(0);
         setSessionProgress({ total, batches: 0 });
         setCapacityWait('');
         setMessage('Dispatching eligible purchases within account, open-contract and API capacity limits…');
@@ -635,7 +672,7 @@ const BulkTrader = observer(() => {
         let skipped = 0;
         let unconfirmed = 0;
         let firstFailureReason = '';
-        const isSafe = () => identitySafe() && !stopRef.current;
+        const isSafe = () => identitySafe() && !stopRef.current && !checkActiveRisk();
         const usedProposalIds = new Set();
         const confirmedContractIds = new Set(recordsRef.current.filter(row => row.contractId).map(row => String(row.contractId)));
 
@@ -677,6 +714,7 @@ const BulkTrader = observer(() => {
             if (sameAccount) {
                 recordsRef.current = next;
                 setRecords(next);
+                checkActiveRisk();
             }
             // Persist immediately so late confirmations survive navigation,
             // account switching, and component unmounting.
@@ -778,7 +816,12 @@ const BulkTrader = observer(() => {
                     // Ordinary live broker rejections fail only that operation.
                     // Always halt on an ambiguous buy or lost connection. Keep
                     // the local Admin Test Kit's existing two-error behavior.
-                    if (outcome.stop || (isSimulated && failures >= 2)) stopRef.current = true;
+                    if (outcome.stop || (isSimulated && failures >= 2)) {
+                        stopRef.current = true;
+                        const halt = riskRef.current?.id === runId ? riskRef.current.latch.stop(
+                            outcome.status === 'unconfirmed' ? 'Purchase reconciliation required' : 'Execution safety stop') : 'Execution safety stop';
+                        if (mountedRef.current && activeAccountRef.current === activeAccountId) setSessionReason(halt);
+                    }
                 } finally {
                     if (subscriptionId && api.connection === executionSocket && api.connection?.readyState === 1) {
                         try { api.send({ forget: subscriptionId }); } catch { /* websocket closed */ }
@@ -813,6 +856,8 @@ const BulkTrader = observer(() => {
                 },
             });
             const stopped = stopRef.current || !isSafe() || !!stats.reason || stats.completed < stats.total;
+            const finalReason = (riskRef.current?.id === runId && riskRef.current.latch.reason()) || stats.reason ||
+                (stopped ? 'Execution stopped or account connection changed' : sessionConfig.batchMode === 'single' ? 'Single batch dispatched' : 'Maximum operations reached');
             const elapsedSeconds = (stats.elapsedMs / 1000).toFixed(1);
             const rejected = failures - unconfirmed;
             const reconcileWarning = unconfirmed
@@ -821,15 +866,18 @@ const BulkTrader = observer(() => {
                 ' operations processed in ' + elapsedSeconds + 's; ' + successes + ' confirmed, ' + rejected +
                 ' failed, ' + unconfirmed + ' UNCONFIRMED, ' + (skipped + stats.notDispatched) + ' skipped. Completed batches: ' +
                 stats.batches + '. Peak concurrent operations: ' + stats.peakInFlight + '.' +
-                (stats.reason ? ' ' + stats.reason : '') + (firstFailureReason ? ' First failure: ' + firstFailureReason + '.' : '') + reconcileWarning;
+                (finalReason ? ' ' + finalReason + '.' : '') + (firstFailureReason ? ' First failure: ' + firstFailureReason + '.' : '') + reconcileWarning;
             if (mountedRef.current && activeAccountRef.current === activeAccountId) {
+                setSessionReason(finalReason);
+                setNotDispatched(stats.notDispatched);
                 setStatus(stopped ? 'stopped' : 'finished');
-                setMessage(completion);
+                setMessage(completion + (getSessionMetrics(recordsRef.current, runId).open > 0 ? ' Dispatch complete; awaiting final settlements.' : ''));
             }
             logRun(completion);
         } catch (error) {
             stopRef.current = true;
             if (mountedRef.current && activeAccountRef.current === activeAccountId) {
+                setSessionReason(riskRef.current?.id === runId ? riskRef.current.latch.stop('Execution error') : 'Execution error');
                 setStatus('stopped');
                 setMessage(`Bulk execution stopped unexpectedly: ${messageFor(error)}. Check the Deriv account statement for outstanding purchases.`);
             }
@@ -857,7 +905,11 @@ const BulkTrader = observer(() => {
         setJournal([]);
         setProgress(0);
         setInFlight(0);
+        riskRef.current = null;
         setSessionId(null);
+        setSessionDetails(null);
+        setSessionReason('');
+        setNotDispatched(0);
         setSessionProgress({ total: 0, batches: 0 });
         setCapacityWait('');
         setMessage('');
@@ -1006,8 +1058,7 @@ const BulkTrader = observer(() => {
                     </div>
                 </div>
                 <p className='bulk-trader__notice'>Up to 2,000 operations per session. Purchases target closely timed entry,
-                    but actual entry ticks depend on Deriv. Stop Loss and Take Profit remain staged until risk management is connected.</p>
-                {executionBlock && <p role='status' className='bulk-trader__notice'>{executionBlock}</p>}
+                    but actual entry ticks depend on Deriv. Stop Loss and Take Profit stop new purchases when settled session profit/loss reaches the configured amount. Submitted orders may settle afterward and exceed the threshold.</p>
                 <div className='bulk-trader__total'>
                     <span>TOTAL STAKE</span>
                     <strong>{valid ? exposure.toFixed(2) : '—'} {currency}</strong>
@@ -1074,6 +1125,10 @@ const BulkTrader = observer(() => {
                 {isRunning && <button className='bulk-trader__stop' type='button' onClick={stop}>
                     Stop bulk orders ({progress}/{sessionProgress.total} processed; {inFlight} in flight)
                 </button>}
+                <BulkSessionStatus metrics={sessionMetrics} session={sessionDetails}
+                    progress={{ ...sessionProgress, completed: progress, notDispatched }} inFlight={inFlight}
+                    status={status} waiting={capacityWait} reason={sessionReason} preflight={isPreflighting}
+                    currency={sessionDetails?.currency || currency} balance={client?.balance} simulated={isSimulated} />
                 {sessionId && <p className='bulk-trader__frequency-note'>Batches completed: {sessionProgress.batches} · Known entry ticks: {entryStats.known} · Largest same-entry-time group: {entryStats.largest}</p>}
                 {isReal && !isSimulated && <p className='bulk-trader__notice' role='alert'>
                     REAL MONEY: orders debit the selected account. Up to {REAL_LIMITS.trades} trades per batch.
@@ -1096,7 +1151,7 @@ const BulkTrader = observer(() => {
             </div>
 
             <BulkReports records={records} journal={journal} accountId={activeAccountId}
-                currency={currency} balance={client?.balance} isRunning={isRunning}
+                currency={currency} balance={client?.balance} isRunning={isRunning || isPreflighting || sessionSettling}
                 onReset={resetReport} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} simulated={isSimulated} />
         </section>
     );

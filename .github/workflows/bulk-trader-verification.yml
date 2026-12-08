@@ -87,6 +87,7 @@ jobs:
             src/pages/bulk-trader/__tests__/bulk-dispatch.test.js \
             src/pages/bulk-trader/__tests__/bulk-capacity-execution.test.js \
             src/pages/bulk-trader/__tests__/bulk-cooldown.test.js \
+            src/pages/bulk-trader/__tests__/bulk-session-risk.test.js \
             src/services/__tests__/admin-test-kit.test.js \
             src/services/__tests__/admin-test-market-feed.test.js \
             src/services/__tests__/admin-test-demonstration.test.js \

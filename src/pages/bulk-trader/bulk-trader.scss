@@ -325,3 +325,19 @@
     &__api-status-metrics b { font-family: 'IBM Plex Mono', monospace; color: #f0f2f5; }
     &__api-status small { color: #a9b0bd; line-height: 1.35; display: block; }
 }
+
+.bulk-trader {
+    &__session-status { background:#11151c; border:1px solid #242a35; color:#d2d5df;
+        border-radius:8px; padding:10px; margin:8px 0; font-size:11px; }
+    &__session-status header { display:flex; justify-content:space-between; gap:8px; align-items:center; font-size:12px; }
+    &__session-status header strong { color:#f0f2f5; }
+    &__session-status header span { color:#f5b942; }
+    &__session-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin:8px 0; }
+    &__session-grid > div { background:#171c25; padding:6px; border:1px solid #242a35; border-radius:4px; min-width:0; }
+    &__session-grid small { display:block; color:#a9b0bd; font-size:10px; }
+    &__session-grid b { display:block; margin-top:3px; font:600 12px 'IBM Plex Mono',monospace; overflow-wrap:anywhere; color:#f0f2f5; }
+    &__session-grid b.is-positive { color:#00d897; } &__session-grid b.is-negative { color:#f6465d; }
+    &__session-reason, &__session-limits { margin:6px 0; }
+    &__session-status > small { color:#a9b0bd; line-height:1.35; }
+    @media(max-width:380px) { &__session-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+}

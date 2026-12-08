@@ -139,12 +139,12 @@ const storeHistory = (id: string, record: TradeRecord) => {
     } catch { /* Disabled browser storage must never change broker outcomes. */ }
 };
 
-/** Broker-backed accounts and explicitly authenticated local sessions are separate. */
+/** Broker-backed accounts and explicitly authenticated local simulations are separate. */
 const readAccount = (): Account => {
     if (typeof window === 'undefined') return emptyAccount;
     const id = localStorage.getItem('active_loginid') || '';
     if (isAdminTestActive()) {
-        // These are the ONLY two test IDs. Never decide session type from
+        // These are the ONLY two simulated IDs. Never decide simulation from
         // a CR/VRT prefix, a cached balance, or an unverified browser flag.
         const allowed = id === TEST_DEMO_ID || id === TEST_REAL_ID;
         const mock = api_base.api as (typeof api_base.api & {
@@ -165,18 +165,18 @@ const readAccount = (): Account => {
             verified,
             simulated: true,
             reason: verified
-                ? 'Connected to the selected Deriv Options account.'
-                : 'Waiting for the selected Deriv Options account to authenticate.',
+                ? 'Admin Test Kit simulated account connected. Orders and balances are simulated; analysis uses real public Deriv ticks.'
+                : 'Connecting to the authenticated Admin Test Kit simulator. No broker orders will be sent.',
         };
     }
-    // When an Admin Test Kit login has been requested but not verified, NEVER fall
+    // When a Test Kit login has been requested but not verified, NEVER fall
     // through to a genuine broker socket or reuse cached Deriv OAuth data.
     if (isAdminTestRequested()) {
         return { ...emptyAccount, simulated: true,
-            reason: 'Account session is not authenticated or balance sync is not ready. No trading allowed.' };
+            reason: 'Admin Test Kit session is not authenticated or balance sync is not ready. No trading allowed.' };
     }
     if ((api_base.api as (typeof api_base.api & { isAdminSimulation?: boolean }) | null)?.isAdminSimulation) {
-        return { ...emptyAccount, reason: 'Account connection is resetting. Reconnect to Deriv OAuth.' };
+        return { ...emptyAccount, reason: 'Simulated socket is still active. Reconnect to Deriv OAuth.' };
     }
     const connected = Boolean(id && api_base.is_authorized &&
         api_base.account_id === id &&
@@ -464,21 +464,23 @@ const NextDigitTrader = ({
         if(!marketAllowed){runError(SAME_TICK_MARKET_NOTICE);return;}
         // Run can arm while the read-only history and tick stream are loading.
         // Purchases remain disabled until a NEW verified live tick and prediction arrive.
+        // A simulated account may need to recreate its local-only mock socket
+        // after a reload. Never use OAuth or a genuine socket for this recovery.
         if (isAdminTestRequested()) {
             if (!isAdminTestActive()) {
-                runError('Account authentication or balance synchronization is not ready.');
+                runError('Admin Test Kit authentication or balance synchronization is not ready.');
                 return;
             }
             if (!isAdminTestSessionReady(api_base)) {
                 setArming(true);
-                setStatus('Initializing the selected Deriv account…');
+                setStatus('Initializing the Admin Test Kit simulated account…');
                 try {
                     if (!await api_base.ensureAdminTestSession()) {
-                        runError('Selected account could not connect. Reconnect and retry.');
+                        runError('Simulated account could not connect. Re-enter Admin Test Kit and retry.');
                         return;
                     }
                 } catch (error) {
-                    runError('Account initialization failed: ' + messageOf(error));
+                    runError('Admin Test Kit initialization failed: ' + messageOf(error));
                     return;
                 } finally {
                     if (mountedRef.current) setArming(false);
@@ -526,17 +528,23 @@ const NextDigitTrader = ({
             log(current.id, 'User declined automatic trading authorization.');
             return;
         }
-        log(current.id, 'User confirmed automatic trading for the selected broker account.');
+        log(current.id, current.simulated
+            ? 'Admin Test Kit paper trading requested. No real broker purchases will be placed.'
+            : 'User confirmed automatic trading for the selected broker account.');
         armingRef.current = true;
         setArming(true);
-        setStatus('Verifying Deriv account, contract availability and available balance…');
+        setStatus(current.simulated
+            ? 'Verifying Admin Test Kit mock contracts and simulated account balance…'
+            : 'Verifying Deriv account, contract availability and available balance…');
         log(current.id, `Preflight: ${current.mode.toUpperCase()} ${current.id}, ${marketName}, maximum ${limit} trades at ${amount.toFixed(2)} ${current.currency}.`);
         try {
             if (current.simulated) {
+                // Admin Test Kit has a Supabase-authenticated local transport.
+                // It must never fetch/require a Deriv OAuth token.
                 if (!isAdminTestSessionReady(api_base) ||
                     !getAdminTestAccounts().some(row => row.account_id === current.id &&
                         row.account_type === current.mode && row.currency === current.currency)) {
-                    throw new Error('Selected account type/currency could not be verified with Deriv.');
+                    throw new Error('Admin Test Kit account or simulated socket was not verified.');
                 }
             } else {
                 const token = OAuthTokenExchangeService.getAccessToken();
@@ -577,4 +585,378 @@ const NextDigitTrader = ({
             runRef.current = run;
             setRunning(true);
             publish(run);
-            const accountLabel = current.mode.toUpperCase();
+            const accountLabel = current.simulated ? `SIMULATED ${current.mode.toUpperCase()}`
+                : current.mode.toUpperCase();
+            setStatus(`RUNNING on ${accountLabel} ${current.id}. Waiting for a fresh LIVE Deriv tick prediction.`);
+            log(current.id, `AUTO TRADE RUNNING. ${current.simulated
+                ? 'Real Deriv public ticks drive predictions; paper orders use Admin Test Kit balances and adjustable win probability. No live broker purchases.'
+                : 'Predictions and purchases use genuine Deriv data and an authenticated broker account.'} Max ${limit} trades.`);
+        } catch (error) {
+            setStatus(messageOf(error));
+            log(current.id, `Run could not start: ${messageOf(error)}`);
+        } finally {
+            armingRef.current = false;
+            if (mountedRef.current) setArming(false);
+        }
+    };
+
+    // One scheduler owns all reservations and purchase slots. Settlement workers
+    // may outlive Stop, but cannot authorize a new order.
+    useEffect(()=>{
+        const run=runRef.current;
+        if(!run?.running||run.busy)return;
+        const why=stopReason(run);
+        if(why){finish(run,why);return;}
+        const observe=()=>safeSocket(run.id,run.currency,run.api,run.simulated);
+        if(!observe()||symbolRef.current!==run.symbol||!mountedRef.current){finish(run,'Account, market or connection changed.');return;}
+        if(!allowsNextDigitMarket(run.symbol,run.bulk,run.batchExecution)){finish(run,SAME_TICK_MARKET_NOTICE);return;}
+        const live=()=>feedRef.current.tickStatus==='streaming'&&!feedRef.current.marketRecovering&&
+            latestRef.current?.id.startsWith(run.symbol+':')===true&&isFreshBrokerTick(run.clock,latestRef.current,performance.now());
+        const closeBatch=(batch:Batch,reason:string)=>{
+            if(batch.closed)return;
+            batch.closed=true;
+            log(run.id,'Batch '+batch.id+' dispatch closed: '+reason+' · '+batch.confirmed+'/'+batch.requested+' confirmed so far.');
+            publish(run);
+        };
+        if(run.bulk&&run.batch&&!run.batch.closed){
+            if(run.batchExecution==='same-tick'&&run.batch.dispatchTick&&(!live()||latestRef.current?.id!==run.batch.dispatchTick.id))closeBatch(run.batch,'Dispatch tick changed; unsent purchases skipped');
+            else if(run.batchExecution==='same-tick'&&!run.batch.dispatchTick&&!isFreshBrokerTick(run.clock,run.batch.signal,performance.now()))closeBatch(run.batch,'Preparation signal expired before dispatch; no buy sent');
+            else if(!run.pending&&run.batch.attempted>=run.batch.requested)closeBatch(run.batch,'Requested order attempts reached');
+        }
+        if(run.bulk&&run.repetition==='single'&&run.batch?.closed){
+            const outcome=singleBatchOutcome(run);
+            if(outcome==='waiting')return;
+            if(outcome==='complete'){finish(run,'Single batch dispatch complete');return;}
+            setStatus('Previous opportunity ended without a confirmed purchase. Preparing the next eligible batch.');
+        }
+        if(run.pending)return;
+        const delay=overUnderWaitMs('purchase',3);
+        if(delay>0){setStatus('Trading temporarily paused — API cooldown · estimated next window '+Math.ceil(delay/1000)+'s');return;}
+        if(!live()||!latestTick||latestTick.id!==latestRef.current?.id)return;
+        if(slots(run)<1){
+            if(!run.open.size&&funds(run)+1e-9<run.stake){finish(run,'Insufficient available session funds');}
+            return;
+        }
+        const signal=latestTick;
+        const makeCandidates=():Candidate[]=>{
+            if(run.manualDigit!==null)return [{contractType:run.contractMode==='differs'?'DIGITDIFF':'DIGITMATCH',digit:run.manualDigit}];
+            if(!prediction||prediction.status!=='ready'||prediction.entryDigit!==signal.digit)return [];
+            return nextDigitCandidates(prediction,run.contractMode);
+        };
+        let batch=run.bulk?run.batch:null;
+        let candidates:Candidate[];
+        if(run.bulk&&(!batch||batch.closed)){
+            if(!canStartBatch(run)||signal.id===run.lastTickId)return;
+            candidates=makeCandidates();if(!candidates.length)return;
+            run.lastTickId=signal.id;
+            batch={id:++run.batchCount,signal,dispatchTick:null,requested:batchTarget(run),attempted:0,confirmed:0,settled:0,closed:false,
+                choice:candidates.length===1?candidates[0]:null,candidates,exitKnown:0,exitGroups:new Map()};
+            run.batch=batch;
+            log(run.id,'Batch '+batch.id+' authorized · '+batch.requested+' requested · '+run.batchExecution+' · '+signal.id);
+            publish(run);
+        }else if(!run.bulk){
+            if(signal.id===run.lastTickId)return;
+            candidates=makeCandidates();if(!candidates.length)return;
+            run.lastTickId=signal.id;
+        }else candidates=batch!.choice?[batch!.choice]:batch!.candidates;
+        const ownedBatch=batch;
+        const sameTick=!!ownedBatch&&run.batchExecution==='same-tick';
+        // Freeze the analysed contract, not the purchase window. Balance and
+        // quote preparation may take place across ticks. Once a fresh dispatch
+        // tick is selected, all unsent buys are cancelled on a tick change.
+        const recent=()=>live()&&(sameTick?(ownedBatch!.dispatchTick?latestRef.current?.id===ownedBatch!.dispatchTick.id:isFreshBrokerTick(run.clock,ownedBatch!.signal,performance.now())):run.bulk||isFreshBrokerTick(run.clock,signal,performance.now()));
+        const base=()=>run.running&&!ownedBatch?.closed&&mountedRef.current&&observe()&&symbolRef.current===run.symbol&&allowsNextDigitMarket(run.symbol,run.bulk,run.batchExecution)&&recent()&&!stopReason(run);
+        run.busy=true;
+        // Refresh the authoritative balance once per wave, with no pending buys.
+        // The local ledger is conservative between broker reads.
+        void(async()=>{
+            try{
+                if(sameTick&&mountedRef.current)setStatus('Preparing batch · checking broker balance…');
+                const broker=await readBrokerBalance({api:run.api,accountId:run.id,currency:run.currency,canSend:base});
+                run.brokerBalance=broker;
+                if(!base())return;
+                // Auto selects the shared contract without purchasing a first
+                // order. Then reserve and launch all eligible batch workers.
+                if(ownedBatch&&!ownedBatch.choice){
+                    const selected=await selectNextDigitBatchCandidate({
+                        api:run.api,symbol:run.symbol,currency:run.currency,stake:run.stake,
+                        candidates:ownedBatch.candidates,canBuy:base,request:overUnderRequest,
+                    });
+                    if(!base())return;
+                    ownedBatch.choice={contractType:selected.contractType,digit:selected.digit};
+                    log(run.id,'Batch '+ownedBatch.id+' selected '+nextDigitLabel(selected.contractType)+' '+selected.digit+' before dispatch.');
+                }
+                const eligible=waveSize({...run,busy:false},ownedBatch);
+                if(eligible<1){if(!run.open.size&&funds(run)+1e-9<run.stake)finish(run,'Insufficient available broker balance');return;}
+                // Each fresh proposal consumes a request; leave enough room for its buy.
+                let size=ownedBatch?pairedPurchaseCapacity(eligible,(n:number)=>overUnderWaitMs('purchase',n)):eligible;
+                if(size<1){setStatus('Trading temporarily paused — API cooldown · estimated next window '+Math.ceil(overUnderWaitMs('purchase',2)/1000)+'s');return;}
+                if(ownedBatch&&size<eligible)log(run.id,'Current API capacity permits '+size+' of '+eligible+' eligible proposal/buy pairs; no fixed purchase-pipeline cap.');
+                let prepared:Awaited<ReturnType<typeof prepareNextDigitBatchQuotes>>=[];
+                if(sameTick){
+                    if(mountedRef.current)setStatus('Preparing '+size+' individual proposals for '+nextDigitLabel(ownedBatch!.choice!.contractType)+' '+ownedBatch!.choice!.digit+'…');
+                    prepared=await prepareNextDigitBatchQuotes({
+                        api:run.api,symbol:run.symbol,currency:run.currency,stake:run.stake,
+                        candidate:ownedBatch!.choice,count:size,canBuy:base,request:overUnderRequest,
+                    });
+                    if(!base())return;
+                    if(prepared.length<size)log(run.id,'Prepared '+prepared.length+'/'+size+' distinct usable proposals; skipped duplicates or cancelled quotes.');
+                    if(!prepared.length){closeBatch(ownedBatch!,'No distinct usable proposals returned; no buy sent');return;}
+                    if(mountedRef.current)setStatus(prepared.length+' proposals ready · waiting for a fresh dispatch tick…');
+                    const target=await waitForBatchDispatchTick({
+                        readTick:()=>latestRef.current,canWait:base,
+                        isFresh:(tick:AnalyzerTick)=>tick.id.startsWith(run.symbol+':')&&isFreshBrokerTick(run.clock,tick,performance.now()),
+                        quotes:prepared,
+                    });
+                    if(!target||!base()){
+                        closeBatch(ownedBatch!,'Prepared quotes or analysis expired before fresh dispatch tick; no buy sent');return;
+                    }
+                    ownedBatch!.dispatchTick=target;
+                    run.lastTickId=target.id;
+                    size=Math.min(prepared.length,waveSize({...run,busy:false},ownedBatch));
+                    if(!base()||size<1)return;
+                    log(run.id,'Dispatch tick '+target.id+' · '+size+' prepared purchases · frozen analysis '+ownedBatch!.signal.id);
+                    if(mountedRef.current)setStatus('Dispatching '+size+' prepared purchases on one fresh tick…');
+                }
+                const jobs:{row:ReportRow;choices:Candidate[];preparedQuote?:typeof prepared[number]}[]=[];
+                for(let i=0;i<size;i++){
+                    const chosen=ownedBatch?.choice?[ownedBatch.choice]:candidates;
+                    const row={...makePendingBulkRecord({
+                        localId:'next-digit:'+run.id+':'+run.startedAt+':'+(++run.attempted),
+                        number:run.attempted,symbol:run.symbol,symbolName:marketName,
+                        contractType:chosen.length===1?nextDigitLabel(chosen[0].contractType):'Selecting contract',
+                        prediction:chosen.length===1?String(chosen[0].digit):null
+                    }),batchId:ownedBatch?.id,signalTickId:ownedBatch?.signal.id??signal.id,dispatchTickId:ownedBatch?.dispatchTick?.id} as ReportRow;
+                    jobs.push({row,choices:chosen,preparedQuote:prepared[i]});
+                }
+                // Reserve every slot and the full stake before launching workers.
+                run.pending+=jobs.length;run.inFlight+=jobs.length;
+                if(ownedBatch)ownedBatch.attempted+=jobs.length;
+                publish(run);
+                for(const job of jobs)void(async()=>{
+                    let row=job.row,confirmed=false,released=false;
+                    const release=()=>{if(!released){released=true;run.pending--;publish(run);}};
+                    const canBuy=()=>base()&&run.pending>0&&run.open.size+run.pending<=run.cap&&run.purchased+run.pending<=run.limit&&
+                        Math.min(run.balance,run.brokerBalance)+1e-9>=run.pending*run.stake;
+                    try{
+                        report(run.id,row);
+                        const result=await placeNextDigitMatch({
+                            api:run.api,symbol:run.symbol,accountId:run.id,currency:run.currency,
+                            digit:job.choices[0].digit,stake:run.stake,contractType:job.choices[0].contractType,
+                            candidates:job.choices.length===2?job.choices:null,request:overUnderRequest,preparedQuote:job.preparedQuote??null,
+                            canBuy,canObserve:observe,
+                            onSelected:(selected:Candidate)=>{
+                                if(ownedBatch&&!ownedBatch.choice)ownedBatch.choice={contractType:selected.contractType,digit:selected.digit};
+                                row={...row,contractType:nextDigitLabel(selected.contractType),prediction:String(selected.digit)};
+                            },
+                            beforeBuy:({price}:{price:number})=>{
+                                row={...row,status:'buying',price};report(run.id,row,true);
+                            },
+                            onBought:({contractId,price}:{contractId:string;price:number})=>{
+                                confirmed=true;run.purchased++;run.balance-=price;run.brokerBalance-=price;
+                                run.open.set(row.localId,{contractId,price});
+                                if(ownedBatch)ownedBatch.confirmed++;
+                                row={...row,status:'open',contractId,price};
+                                try{report(run.id,row,true);}catch(e){blockRun(run,messageOf(e));}
+                                release();log(run.id,(run.simulated?'SIMULATED':'BROKER')+' buy confirmed #'+contractId+(ownedBatch?' · batch '+ownedBatch.id:''));
+                                if(stopReason(run))finish(run,stopReason(run));
+                            },
+                        });
+                        row={...row,...result,payout:Math.max(0,result.price+result.profit)};
+                        report(run.id,row);
+                        run.open.delete(row.localId);run.count++;run.profit+=result.profit;
+                        run.balance+=row.payout!;run.brokerBalance+=row.payout!;
+                        run.losses=result.profit<0?run.losses+1:0;
+                        if(ownedBatch){
+                            ownedBatch.settled++;
+                            if(!run.simulated&&Number.isSafeInteger(result.exitTickTime)&&result.exitTickTime>0){
+                                const key=String(result.exitTickTime);ownedBatch.exitKnown++;
+                                ownedBatch.exitGroups.set(key,(ownedBatch.exitGroups.get(key)||0)+1);
+                            }
+                        }
+                        storeHistory(run.id,{...result,contractType:row.contractType,at:Date.now()});
+                        log(run.id,(run.simulated?'SIMULATED':'DERIV')+' settlement #'+result.contractId+' · '+result.status+' · '+result.profit.toFixed(2)+' '+run.currency+(ownedBatch?' · batch '+ownedBatch.id:'')+(result.exitTickTime?' · exit tick '+result.exitTickTime:''));
+                        if(mountedRef.current&&readAccount().id===run.id){setHistory(readHistory(run.id));if(run.running)setStatus(row.contractType+' '+row.prediction+' · '+result.status+' · '+result.profit.toFixed(2)+' '+run.currency);}
+                        if(stopReason(run))finish(run,stopReason(run));
+                    }catch(e){
+                        const unknown=confirmed||!!(e as {unconfirmed?:boolean})?.unconfirmed;
+                        const skipped=!unknown&&((e as {staleSignal?:boolean})?.staleSignal||safeToPause(e));
+                        row={...row,status:unknown?'unconfirmed':skipped?'skipped':'failed',reason:messageOf(e)};
+                        report(run.id,row);run.open.delete(row.localId);
+                        log(run.id,(unknown?'UNCONFIRMED: ':skipped?'Skipped: ':'Order failed: ')+messageOf(e));
+                        if(unknown)blockRun(run,messageOf(e));
+                        else if(!skipped)finish(run,'Stopped: '+messageOf(e));
+                        else if(run.running&&mountedRef.current)setStatus(messageOf(e));
+                    }finally{
+                        release();run.inFlight--;publish(run);drain(run);
+                    }
+                })();
+            }catch(e){
+                if(run.running){
+                    if(safeToPause(e)||(e as {staleSignal?:boolean})?.staleSignal){
+                        log(run.id,'Batch preparation skipped: '+messageOf(e));
+                        if(sameTick&&ownedBatch&&!ownedBatch.dispatchTick)closeBatch(ownedBatch,messageOf(e));
+                        if(mountedRef.current)setStatus(messageOf(e));
+                    }else finish(run,messageOf(e));
+                }
+            }
+            finally{run.busy=false;publish(run);drain(run);}
+        })();
+    },[latestTick?.id,prediction,tickStatus,account.id,account.verified,symbol,heartbeat,running,marketRecovering]);
+
+    const acknowledge = () => {
+        if (locked || runRef.current || !account.id || !window.confirm(
+            'Only clear this block AFTER checking your Deriv account statement and reconciling any pending order. Continue?'
+        )) return;
+        // Acknowledgement must persist on the unsettled rows as well: otherwise
+        // the next Run would immediately recreate the lock from old 'buying' rows.
+        const rows = readReportRows(account.id).map(row =>
+            (['buying','open','unconfirmed'].includes(row.status))
+                ? { ...row, status: 'unconfirmed', reconciled: true, reason: row.reason || 'Statement manually reconciled by user; no settlement inferred.' }
+                : row
+        );
+        try { sessionStorage.setItem(reportsKey(account.id), JSON.stringify(rows)); sessionStorage.removeItem(blockedKey(account.id)); } catch { setStatus('Could not persist statement reconciliation. The order block remains active.');return; }
+        setRecords(rows);
+        setBlocked('');
+        setStatus('Statement reconciliation acknowledged. Trading remains OFF until you press Start.');
+        log(account.id, 'User acknowledged Deriv account statement reconciliation. Unconfirmed order block cleared.');
+    };
+
+    const overallAccount=overallIdentity(account,account.simulated,account.simulated?getAdminAuthUser()?.id:'');
+    const previousExecution=readOverall(overallAccount)?.last.matches;
+    const canRerun=!!previousExecution?.ended&&!locked&&!blocked&&account.verified&&!runRef.current&&!armingRef.current;
+    const rerun=()=>{
+        if(!canRerun)return;
+        if(previousExecution.symbol!==symbol){setStatus('Select the previous market '+previousExecution.symbol+' before rerunning.');return;}
+        const c=previousExecution.settings;
+        const previousMode:ContractMode=c.contractMode==='auto'||c.contractMode==='differs'?c.contractMode:'matches';
+        const previous={stake:c.stake,maxTrades:c.maxTrades,stopLoss:c.stopLoss,contractMode:previousMode,takeProfit:c.takeProfit??'',lossLimit:c.lossLimit??'3',execution:c.execution??'sequential',maxConcurrent:c.maxConcurrent??'5',bulk:c.bulk??false,batchSize:c.batchSize??'60',batchExecution:c.batchExecution??'same-tick',repetition:c.repetition??'single',manualDigit:c.manualDigit??''};
+        if(!sameConfiguration(previous,{stake,maxTrades,stopLoss,contractMode,takeProfit,lossLimit,execution,maxConcurrent,bulk,batchSize,batchExecution,repetition,manualDigit})){
+            setStake(previous.stake);setMaxTrades(previous.maxTrades);setStopLoss(previous.stopLoss);setContractMode(previous.contractMode);
+            setTakeProfit(previous.takeProfit);setLossLimit(previous.lossLimit);setExecution(previous.execution);setMaxConcurrent(previous.maxConcurrent);
+            setBulk(previous.bulk);setBatchSize(previous.batchSize);setBatchExecution(previous.batchExecution);setRepetition(previous.repetition);setManualDigit(previous.manualDigit);
+            setStatus('Previous configuration restored. Press Rerun again to authorize it.');return;
+        }
+        void start();
+    };
+
+    return (
+        <section className='digit-analyzer__next-trader quant-trader' aria-label='Automated next-digit trading'>
+<div className='quant-performance'>
+<h3 className='quant-panel-title'>Session performance</h3>
+<div className='digit-analyzer__auto-summary'>
+                <strong className='quant-metric'><span className='quant-metric-label'>Confirmed settlements: </span><span className='quant-metric-value'>{summary.count}</span></strong>
+                <strong className='quant-metric'><span className='quant-metric-label'>Net P/L: </span><span className='quant-metric-value'>{summary.profit.toFixed(2)} {account.currency}</span></strong>
+            </div>
+</div>
+<div className='quant-execution'>
+<div className='digit-analyzer__next-trader-header'>
+                <div>
+                    <h3>Auto trade · Next digit</h3>
+                    <p>Predictions use genuine public Deriv ticks. Orders use either your authenticated broker account or the Admin Test Kit's isolated paper account.</p>
+                </div>
+                <span className={running ? 'digit-analyzer__auto-badge digit-analyzer__auto-badge--on' : 'digit-analyzer__auto-badge'}>
+                    {running ? (account.simulated ? 'SIMULATED AUTO TRADING' : 'LIVE AUTO TRADING') : draining?'SETTLING SUBMITTED CONTRACTS':'AUTO TRADING OFF'}
+                </span>
+            </div>
+            <p className='digit-analyzer__auto-account'>
+                Selected account: <strong>{account.verified
+                    ? `${account.id} · ${account.simulated ? 'SIMULATED ' : ''}${account.mode.toUpperCase()} · ${account.currency}`
+                    : account.reason}</strong>
+                {' '}{account.simulated ? 'Switch simulated Real/Demo in Admin Test Kit. All orders, results and balances are simulated.' : 'Switch genuine Real/Demo Options accounts using the header account switcher.'}
+            </p>
+            <div className='quant-settings'>
+              <details className='quant-settings-group' open><summary>Strategy</summary><div className='digit-analyzer__auto-form'>
+                <label>Contract selection<select aria-label='Next-digit contract selection' value={contractMode} disabled={locked} onChange={e=>{setContractMode(e.target.value as ContractMode);setManualDigit('');}}><option value='matches'>Matches only</option><option value='differs'>Differs only</option><option value='auto'>Auto · Matches &amp; Differs</option></select></label>
+                {contractMode!=='auto'&&<label>Barrier selection<select value={manualDigit} disabled={locked} onChange={e=>setManualDigit(e.target.value)}><option value=''>Next-digit analysis</option>{Array.from({length:10},(_,i)=><option key={i} value={i}>Manual · {i}</option>)}</select></label>}
+                <p className='quant-static-setting'>{manualDigit!==''?'Fixed manual barrier':contractMode==='matches'?'Most frequent observed successor':contractMode==='differs'?'Least frequent observed successor':'Compare estimated ROI of fresh Matches and Differs quotes; no positive return guaranteed.'}</p>
+              </div></details>
+              <details className='quant-settings-group' open><summary>Execution</summary><div className='digit-analyzer__auto-form'>
+                <label>Stake per contract <input aria-label='Auto-trade stake' type='number' min='0.01' max='1000' step='0.01' value={stake} disabled={locked} onChange={e=>setStake(e.target.value)}/></label>
+                <label>Maximum trades <input aria-label='Maximum auto trades' type='number' min='1' max={MAX_NEXT_DIGIT_TRADES} step='1' value={maxTrades} disabled={locked} onChange={e=>setMaxTrades(e.target.value)}/></label>
+                <label>Execution mode<select value={execution} disabled={locked} onChange={e=>setExecution(e.target.value as typeof execution)}><option value='sequential'>Sequential{bulk?' · finish each batch first':''}</option><option value='concurrent'>Concurrent (balance-based)</option></select></label>
+                {(execution==='concurrent'||bulk)&&<label>Maximum open + pending contracts<input type='number' min='1' max={MAX_NEXT_DIGIT_TRADES} step='1' value={maxConcurrent} disabled={locked} onChange={e=>setMaxConcurrent(e.target.value)}/><small>Bulk mode attempts all eligible contracts together, subject to available funds and API capacity.</small></label>}
+              </div></details>
+              <details className='quant-settings-group' open><summary>Bulk trading</summary><div className='digit-analyzer__auto-form'>
+                <label>Bulk trading<select value={bulk?'enabled':'disabled'} disabled={locked} onChange={e=>setBulk(e.target.value==='enabled')}><option value='disabled'>Disabled</option><option value='enabled'>Enabled</option></select></label>
+                {bulk&&<>
+                <label>Contracts per batch<input type='number' min='1' max={MAX_NEXT_DIGIT_TRADES} step='1' value={batchSize} disabled={locked} onChange={e=>setBatchSize(e.target.value)}/></label>
+                <p className='quant-static-setting'>Requested batch stake: {Number.isFinite(Number(stake)*Number(batchSize))?(Number(stake)*Number(batchSize)).toFixed(2):'—'} {account.currency}</p>
+                <label>Batch execution<select value={batchExecution} disabled={locked} onChange={e=>setBatchExecution(e.target.value as typeof batchExecution)}><option value='same-tick'>Same-tick targeting (2s markets)</option><option value='continuous'>Continuous batch</option></select></label>
+                {sameTickRestricted&&<p className='quant-static-setting' role={!marketAllowed?'alert':undefined}>{marketAllowed?'Same-tick bulk: standard two-second Volatility markets only.':SAME_TICK_MARKET_NOTICE}</p>}
+                <label>Batch repetition<select value={repetition} disabled={locked} onChange={e=>setRepetition(e.target.value as typeof repetition)}><option value='single'>Single batch</option><option value='repeat'>Repeat batches</option></select></label>
+                <p className='quant-static-setting'>The selected barrier is frozen per batch. Same-tick targeting prepares quotes first, then attempts purchases on a fresh dispatch tick. Unsent buys stop when that tick changes; actual broker settlement may span ticks. Continuous batches can span ticks. Each contract counts toward the session maximum.</p>
+                </>}
+              </div></details>
+              <details className='quant-settings-group' open><summary>Risk management</summary><div className='digit-analyzer__auto-form'>
+                <label>Stop when net loss reaches<input aria-label='Auto-trade loss stop' type='number' min='0.01' step='0.01' value={stopLoss} disabled={locked} onChange={e=>setStopLoss(e.target.value)}/></label>
+                <label>Take profit (optional)<input type='number' min='0.01' step='0.01' value={takeProfit} disabled={locked} onChange={e=>setTakeProfit(e.target.value)}/></label>
+                <label>Consecutive-loss limit (0 = disabled)<input type='number' min='0' max={MAX_NEXT_DIGIT_TRADES} step='1' value={lossLimit} disabled={locked} onChange={e=>setLossLimit(e.target.value)}/></label>
+              </div></details>
+            </div>
+            {executionSummary?.bulk&&<div className='digit-analyzer__auto-summary' aria-label='Batch progress'>
+                <strong className='quant-metric'>Batch {executionSummary.batchCount} · {executionSummary.batchConfirmed}/{executionSummary.batchRequested} confirmed</strong>
+                <strong className='quant-metric'>Attempted {executionSummary.batchAttempted} · Settled {executionSummary.batchSettled}</strong>
+                <strong className='quant-metric'>Largest shared broker exit-time group: {executionSummary.batchExitKnown?executionSummary.batchLargestGroup+' / '+executionSummary.batchExitKnown+' known':'Unavailable'}</strong>
+            </div>}
+            <div className='digit-analyzer__auto-actions quant-secondary-actions'>
+                <button type='button' className='digit-analyzer__auto-show-reports'
+                    onClick={() => setReportsOpen(previous => !previous)}>
+                    {reportsOpen ? 'Hide reports' : 'Show Summary / Transactions / Journal'}
+                </button>
+            </div><p aria-live='polite' className='digit-analyzer__auto-status'>{status}</p>
+            {blocked && <div className='digit-analyzer__auto-warning'>
+                <strong>Trading locked: unconfirmed purchase.</strong><p>{blocked}</p>
+                <button type='button' onClick={acknowledge}>I checked my Deriv statement — clear block</button>
+            </div>}
+            <p className='digit-analyzer__auto-disclaimer'>
+                {account.simulated
+                    ? 'ADMIN TEST KIT: real public Deriv ticks are used for analysis, but every purchase, balance, and win/loss is fictional. The Admin Test Kit probability slider controls settlements; they do NOT measure prediction accuracy. No genuine Deriv trade is submitted.'
+                    : 'LIVE DERIV: purchases, balances and settlements are broker-backed, not simulated. Past digit transitions do not establish a profitable predictive edge.'}
+                {' '}No automatic retries of ambiguous buys. Concurrent and bulk orders may remain outstanding after loss or profit triggers, and contracts sharing a tick are correlated. Trading stops sending new orders if you leave this screen.
+            </p>
+</div>
+<div className='quant-reporting'>
+<div className='digit-analyzer__auto-click-feedback' aria-live='polite'>
+                {reportsOpen ? 'REPORTS OPEN · Select Summary, Transactions or Journal below.' : 'Run opens your trade reports immediately, even before a Deriv signal arrives.'}
+            </div>
+            <div ref={reportsRef} className='digit-analyzer__auto-reports'>
+                <BulkReports
+                    records={records}
+                    journal={journal}
+                    accountId={account.id}
+                    currency={account.currency || 'USD'}
+                    balance={account.simulated && account.verified ? getAdminTestBalances()[account.id] : null}
+                    isRunning={locked}
+                    onReset={resetReports}
+                    reportsOpen={reportsOpen}
+                    onReportsToggle={setReportsOpen}
+                    inline={true}
+                    simulated={account.simulated}
+                    expandRequest={expandRequest}
+                    analysisSession={{ marketRecovering, identity:overallAccount,family:'matches',hasCurrent:sessionLimit!==null,wallet:account.simulated&&account.verified?getAdminTestBalances()[account.id]:null,canRerun,onRerun:rerun,rows: Array.from(sessionRows.current.values()), summary: executionSummary??{limit:sessionLimit??Number(maxTrades),cap:execution==='sequential'&&!bulk?1:Number(maxConcurrent),execution}, status, running, locked, canStop: running||arming, onStop: stop }}
+                    reportTitle='Next Digit Auto Trader Reports'
+                    emptyMessage={status}
+                    resetMessage={"Clear this auto trader account's local report? Deriv contracts and statements will not be changed."}
+                />
+            </div>
+            {history.length > 0 && !reportsOpen && <div className='digit-analyzer__auto-history'>
+                <h4>Recent Deriv-confirmed trades · {account.id}</h4>
+                <ul>{history.slice(0, 8).map(row =>
+                    <li key={row.contractId}>
+                        <span>{row.symbol} · {row.contractType || 'Matches'} {row.digit} · #{row.contractId}</span>
+                        <strong>{row.status.toUpperCase()} · {row.profit >= 0 ? '+' : ''}{row.profit.toFixed(2)} {account.currency}</strong>
+                    </li>
+                )}</ul>
+            </div>}
+</div>
+<QuantTradingActions>
+                <button type='button' onClick={() => void start()} disabled={locked||!marketAllowed} aria-label='Run Auto Trader'>
+                    {arming ? 'Verifying Deriv…' : 'Run Auto Trader'}
+                </button>
+                <button type='button' className='digit-analyzer__auto-stop' onClick={stop} disabled={!running&&!arming}>Stop</button></QuantTradingActions>
+        </section>
+    );
+};
+
+export default NextDigitTrader;

@@ -7,7 +7,7 @@ export default function BulkSessionStatus({ metrics, session, progress, inFlight
     const total = session?.total || 0;
     const signedProfit = (metrics.netProfit > 0 ? '+' : '') + fmt(metrics.netProfit,currency);
     return <section className='bulk-trader__session-status' aria-label='Current bulk trading session'>
-        <header><strong>{simulated ? 'SIMULATED · ' : ''}Current session</strong>
+        <header><strong>Current session</strong>
             <span role='status'>{lifecycle}</span></header>
         {reason && <p className='bulk-trader__session-reason'>{reason}</p>}
         <div className='bulk-trader__session-grid'>

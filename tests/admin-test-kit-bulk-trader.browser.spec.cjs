@@ -44,6 +44,7 @@ async function enterAdminBulk(page, probability) {
         sessionStorage.setItem('yolo:local-admin-win-probability', String(value));
     }, probability);
     await page.goto('/#bulk_trader', { waitUntil: 'domcontentloaded' });
+    await page.locator('.bulk-trader__other-contracts').evaluate(el => { el.open = true; });
     await expect(page.locator('.bulk-trader__buttons')).toBeVisible({ timeout: 35000 });
     await dismissWelcomeTour(page);
     await expect(page.getByRole('region', { name: 'Bulk Trader' })).toBeVisible();
@@ -52,7 +53,7 @@ async function enterAdminBulk(page, probability) {
 
 async function enterBatchParameters(page, { quantity, duration = 1, stake = 0.5 } = {}) {
     const labels = page.locator('.bulk-trader__trade-grid label');
-    await labels.filter({ hasText: 'NO OF TRADES' }).locator('input').fill(String(quantity));
+    await labels.filter({ hasText: 'Batch Size' }).locator('input').fill(String(quantity));
     await labels.filter({ hasText: 'TICKS' }).locator('input').fill(String(duration));
     await labels.filter({ hasText: 'STAKE' }).locator('input').fill(String(stake));
     await expect(page.locator('.bulk-trader__total strong'))
@@ -190,6 +191,7 @@ test('6D: report survives Bulk Trader navigation and explicit Reset does not cha
     const settledBalance = await readBalance(page);
     await page.goto('/#bot_builder', { waitUntil: 'domcontentloaded' });
     await page.goto('/#bulk_trader', { waitUntil: 'domcontentloaded' });
+    await page.locator('.bulk-trader__other-contracts').evaluate(el => { el.open = true; });
     await expect(page.locator('.bulk-trader__buttons')).toBeVisible({ timeout: 20000 });
     const report = page.getByRole('complementary', { name: 'Bulk Trader reports' });
     await report.getByRole('button', { name: 'Transactions' }).click();
@@ -211,7 +213,7 @@ test('presentation: Bulk Trader reports chosen market and Put/Digit Differs with
     await enterAdminBulk(page, 100);
     await page.locator('.bulk-trader__form-grid label').filter({ hasText: 'MARKET' })
         .locator('select').selectOption('R_75');
-    await page.locator('.bulk-trader__form-grid label').filter({ hasText: 'TRADE TYPE' })
+    await page.locator('.bulk-trader__other-contracts .bulk-trader__form-grid label').filter({ hasText: 'TRADE TYPE' })
         .locator('select').selectOption('RISE_FALL');
     await enterBatchParameters(page, { quantity: 2, stake: 1 });
     await expect(page.locator('.bulk-trader__buy-a')).toBeEnabled({ timeout: 15000 });
@@ -227,9 +229,9 @@ test('presentation: Bulk Trader reports chosen market and Put/Digit Differs with
     await page.evaluate(() => sessionStorage.setItem('yolo:local-admin-win-probability', '0'));
     await page.locator('.bulk-trader__form-grid label').filter({ hasText: 'MARKET' })
         .locator('select').selectOption('1HZ25V');
-    await page.locator('.bulk-trader__form-grid label').filter({ hasText: 'TRADE TYPE' })
+    await page.locator('.bulk-trader__other-contracts .bulk-trader__form-grid label').filter({ hasText: 'TRADE TYPE' })
         .locator('select').selectOption('MATCH_DIFF');
-    await page.locator('.bulk-trader__form-grid label').filter({ hasText: 'PREDICTION' })
+    await page.locator('.bulk-trader__form-grid label').filter({ hasText: 'Digit' })
         .locator('select').selectOption('3');
     await expect(page.locator('.bulk-trader__buy-a')).toBeEnabled({ timeout: 15000 });
     await page.locator('.bulk-trader__buy-a').click(); // Differs = DIGITDIFF

@@ -37,7 +37,7 @@ const BULK_TRADE_TYPE_CODES = {
 };
 const resolveTradeTypeCode = value => {
     const label = String(value || '');
-    return BULK_TRADE_TYPE_CODES[label] || Object.values(BULK_TRADE_TYPE_CODES)
+    return BULK_TRADE_TYPE_CODES[label] || BULK_TRADE_TYPE_CODES[label.replace(/^(Over|Under) [0-9]$/, '$1')] || Object.values(BULK_TRADE_TYPE_CODES)
         .find(code => code === label.toUpperCase()) || null;
 };
 

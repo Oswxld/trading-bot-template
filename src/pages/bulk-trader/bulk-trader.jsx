@@ -25,6 +25,8 @@ import { ANALYSIS_PRESETS, validSampleSize } from './bulk-digit-window';
 import { useBulkMarketAnalysis } from './use-bulk-market-analysis';
 import { LIMIT, LEGACY_BATCH_LIMIT, validateBulkConfig, validateBatchBalance, legacyConfigBlock, makeBulkSessionConfig } from './bulk-config';
 import { useBulkConfig } from './use-bulk-config';
+import { shortcuts, makeProposal } from './bulk-dispatch';
+import { useBulkPayoutQuotes } from './use-bulk-payout-quotes';
 import './bulk-trader.scss';
 
 /**
@@ -456,6 +458,27 @@ const BulkTrader = observer(() => {
     const configLocked = isRunning || isPreflighting;
     const trackedOpenCount = records.filter(item => ['open', 'buying'].includes(item.status)).length;
     const executionBlock = valid ? legacyConfigBlock(config, trackedOpenCount, maxOrders) : '';
+    const instantShortcuts = shortcuts(prediction);
+    const quoteApi = api_base.api;
+    const quoteSocket = quoteApi?.connection;
+    const quoteKey = JSON.stringify([configScope, market, stakeValue, durationTicks, prediction, currency,
+        availableContracts ? [...availableContracts].sort() : null]);
+    const quoteItems = instantShortcuts.filter(item => !availableContracts || availableContracts.has(item.type));
+    const payoutQuotes = useBulkPayoutQuotes({
+        key: quoteKey, api: quoteApi,
+        enabled: !!socketMatches && accountMode !== 'unavailable' && !configLocked &&
+            !api_base.is_running && chosenMarket?.isOpen !== false && Number.isFinite(stakeValue) &&
+            stakeValue > 0 && Number.isInteger(durationTicks) && durationTicks >= 1 && durationTicks <= 10 &&
+            (!isSimulated || (isAdminTestTransportReady(api_base) && isAdminTestSessionReady(api_base))),
+        items: quoteItems, market, stake: stakeValue, durationTicks, currency, request,
+        budgetSnapshot: tradingBudgetSnapshot,
+        canQuote: () => mountedRef.current && !runRef.current && !preflightRef.current &&
+            activeAccountRef.current === activeAccountId && localStorage.getItem('active_loginid') === activeAccountId &&
+            api_base.api === quoteApi && api_base.api?.connection === quoteSocket &&
+            api_base.account_id === activeAccountId && api_base.is_authorized && quoteSocket?.readyState === 1 &&
+            !api_base.is_running && isAdminTestActive() === isSimulated &&
+            (!isSimulated || (isAdminTestTransportReady(api_base) && isAdminTestSessionReady(api_base))),
+    });
     // The 2,000-trade configuration is staged. Existing execution remains
     // bounded until the new dispatcher and risk controller are connected.
 
@@ -464,7 +487,7 @@ const BulkTrader = observer(() => {
         setMessage('Stopping new operations. Already submitted buys may still confirm; check the Deriv statement if any confirmation is missing.');
     };
 
-    const begin = async (contractType, buttonLabel) => {
+    const begin = async (contractType, buttonLabel, dispatchDigit = Number(prediction)) => {
         if (runRef.current) {
             // Keep the action interactive so a second tap explains why the
             // previous batch has not finished, instead of silently doing nothing.
@@ -508,7 +531,14 @@ const BulkTrader = observer(() => {
             setMessage('The chosen market is closed or suspended.');
             return;
         }
-        const sessionConfig = makeBulkSessionConfig(config, {
+        if (NEEDS_DIGIT.has(contractType) && (!Number.isInteger(dispatchDigit) ||
+            dispatchDigit < 0 || dispatchDigit > 9 ||
+            (contractType === 'DIGITOVER' && dispatchDigit === 9) ||
+            (contractType === 'DIGITUNDER' && dispatchDigit === 0))) {
+            setMessage('This contract is not available for the selected digit.');
+            return;
+        }
+        const sessionConfig = makeBulkSessionConfig({ ...config, prediction: String(dispatchDigit) }, {
             accountId: activeAccountId, currency, contractType, buttonLabel,
         });
         const api = api_base.api;
@@ -575,14 +605,8 @@ const BulkTrader = observer(() => {
                 setMessage('Account or connection changed during verification. No batch started.');
                 return;
             }
-            if (!window.confirm(
-                `Purchase ${numberTrades} separate ${buttonLabel} contracts using your ${accountLabel.toLowerCase()}?\n` +
-                `Market: ${chosenMarket?.label || market}\n` +
-                `Stake each: ${stakeValue.toFixed(2)} ${currency}\n` +
-                `Entered total stake: ${exposure.toFixed(2)} ${currency} (broker quotes may differ)\n\n` +
-                `Up to ${Math.min(isReal ? REAL_LIMITS.concurrent : MAX_IN_FLIGHT_PURCHASES, numberTrades)} purchase operations may overlap.\n` +
-                (isSimulated ? 'No real purchases are made. Proceed?' : 'Submitted orders cannot be undone. Proceed?')
-            )) return;
+            // The labeled trade button is the explicit submission action.
+            // No second popup; account/balance validation still runs before any buy.
         } finally {
             preflightRef.current = false;
             if (mountedRef.current) setIsPreflighting(false);
@@ -605,7 +629,7 @@ const BulkTrader = observer(() => {
         stopRef.current = false;
         // Reveal the existing Summary / Transactions / Journal panel as soon
         // as a confirmed, validated batch starts (including on mobile).
-        // Do not open it when preflight fails or the user cancels.
+        // Do not open it when preflight or configuration validation fails.
         setReportsOpen(true);
         setStatus('running');
         setProgress(0);
@@ -693,18 +717,7 @@ const BulkTrader = observer(() => {
                 let subscriptionId = null;
                 let phase = 'proposal';
                 try {
-                    const proposalRequest = {
-                        proposal: 1,
-                        amount: sessionConfig.stake,
-                        basis: 'stake',
-                        contract_type: contractType,
-                        currency,
-                        duration: sessionConfig.durationTicks,
-                        duration_unit: 't',
-                        underlying_symbol: market,
-                        subscribe: 1,
-                    };
-                    if (NEEDS_DIGIT.has(contractType)) proposalRequest.barrier = String(sessionConfig.digit);
+                    const proposalRequest = makeProposal(sessionConfig, true);
 
                     const quote = await request(api, proposalRequest, 15000, isSafe, onThrottle);
                     const proposal = quote?.proposal;
@@ -719,8 +732,8 @@ const BulkTrader = observer(() => {
                         return;
                     }
                     const price = Number(proposal.ask_price);
-                    if (!Number.isFinite(price) || price <= 0) {
-                        throw new Error('Deriv returned an invalid quoted purchase price.');
+                    if (!Number.isFinite(price) || price <= 0 || price > sessionConfig.stake + Math.max(1e-8, sessionConfig.stake * 1e-9)) {
+                        throw new Error('Deriv returned an invalid purchase price or a price above the configured stake.');
                     }
                     phase = 'buy';
                     upsertRunRecord({ ...pendingRecord, status: 'buying' });
@@ -866,11 +879,7 @@ const BulkTrader = observer(() => {
                                 disabled={item.isOpen === false}>{item.label}{item.isOpen === false ? ' (closed)' : ''}</option>)}
                         </select>
                     </label>
-                    <label>TRADE TYPE
-                        <select value={tradeType} disabled={configLocked} onChange={e => setTradeType(e.target.value)}>
-                            {TRADE_TYPES.map(item => <option value={item.value} key={item.value}>{item.label}</option>)}
-                        </select>
-                    </label>
+
                     <label>ANALYSIS TICKS
                         <select value={customAnalysis ? 'custom' : sampleSize} onChange={e => {
                             const value = e.target.value;
@@ -889,7 +898,7 @@ const BulkTrader = observer(() => {
                         </span>}
                     </label>
                     <label>Digit
-                        <select value={prediction} disabled={configLocked || tradeType === 'EVEN_ODD' || tradeType === 'RISE_FALL'}
+                        <select value={prediction} disabled={configLocked}
                             onChange={e => setPrediction(e.target.value)}>
                             {Array.from({ length: 10 }, (_, index) => <option key={index} value={index}>{index}</option>)}
                         </select>
@@ -992,6 +1001,42 @@ const BulkTrader = observer(() => {
                     <strong>{valid ? exposure.toFixed(2) : '—'} {currency}</strong>
                     <small>Entered stake total for {valid ? numberTrades : '—'} orders; actual quotes may differ</small>
                 </div>
+                <section className='bulk-trader__instant-dispatch' aria-label='1-Click Instant Dispatch'>
+                    <h2>1-Click Instant Dispatch</h2>
+                    <p className='bulk-trader__dispatch-exposure'>
+                        {accountLabel} · {valid ? numberTrades : '—'} trades × {valid ? stakeValue.toFixed(2) : '—'} {currency}
+                        {' · Total '}{valid ? exposure.toFixed(2) : '—'} {currency}
+                    </p>
+                    {isReal && !isSimulated && <p className='bulk-trader__real-dispatch-warning' role='note'>
+                        Real money — tapping a trade button submits orders without another confirmation.
+                    </p>}
+                    <div className='bulk-trader__dispatch-grid'>
+                        {instantShortcuts.map(item => {
+                            const offered = !availableContracts || availableContracts.has(item.type);
+                            const quote = payoutQuotes[item.key];
+                            return <button key={item.id} type='button' aria-label={item.label}
+                                className={'bulk-trader__dispatch-button ' + (item.type === 'DIGITOVER' ? 'dispatch-over' : 'dispatch-under')}
+                                disabled={isPreflighting || !item.valid || !offered}
+                                title={!item.valid || !offered ? 'Contract unavailable' : 'Submit this batch; execution uses a fresh broker proposal'}
+                                onClick={() => begin(item.type, item.label, item.digit)}>
+                                <span>{item.label}</span>
+                                <small>{!item.valid || !offered ? 'Unavailable' : quote ? quote.multiplier.toFixed(2) + '×' : '—'}</small>
+                            </button>;
+                        })}
+                    </div>
+                    <p className='bulk-trader__frequency-note'>{isSimulated ? 'SIMULATED quotes · ' : ''}
+                        Quoted gross payout ÷ stake, not guaranteed profit. Quotes refresh when idle; execution uses a fresh proposal.
+                    </p>
+                </section>
+                <details className='bulk-trader__other-contracts'>
+                    <summary>Other contracts</summary>
+                    <div className='bulk-trader__form-grid'>
+                    <label>TRADE TYPE
+                        <select value={tradeType} disabled={configLocked} onChange={e => setTradeType(e.target.value)}>
+                            {TRADE_TYPES.map(item => <option value={item.value} key={item.value}>{item.label}</option>)}
+                        </select>
+                    </label>
+                    </div>
                 <p className='bulk-trader__trade-label'>Run bulk trades — these buttons only submit the selected Bulk Trader orders.</p>
                 <div className='bulk-trader__buttons'>
                     {currentSelection.actions.map(([type, label], index) => (
@@ -1003,12 +1048,13 @@ const BulkTrader = observer(() => {
                         </button>
                     ))}
                 </div>
+                </details>
                 {isRunning && <button className='bulk-trader__stop' type='button' onClick={stop}>
                     Stop bulk orders ({progress}/{quantity} processed; {inFlight} in flight)
                 </button>}
                 {isReal && !isSimulated && <p className='bulk-trader__notice' role='alert'>
                     REAL MONEY: orders debit the selected account. Up to {REAL_LIMITS.trades} trades per batch.
-                    There is no app-imposed stake or exposure cap. Deriv can reject purchases for insufficient
+                    Requested batch stake is checked against the selected account balance. Deriv can reject purchases for insufficient
                     funds or market rules. Orders already submitted cannot be recalled.
                 </p>}
                 {accountMode === 'unavailable' && <p className='bulk-trader__notice' role='status'>
@@ -1028,7 +1074,7 @@ const BulkTrader = observer(() => {
 
             <BulkReports records={records} journal={journal} accountId={activeAccountId}
                 currency={currency} balance={client?.balance} isRunning={isRunning}
-                onReset={resetReport} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} />
+                onReset={resetReport} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} simulated={isSimulated} />
         </section>
     );
 });

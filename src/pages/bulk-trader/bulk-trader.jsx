@@ -410,7 +410,7 @@ const BulkTrader = observer(() => {
         };
         run();
         return () => { cancelled = true; };
-    }, []);
+    }, [configScope]);
 
     // Contract availability varies by market: e.g. Step indices may not offer
     // Digit Matches/Differs. Disable unsupported actions instead of pretending

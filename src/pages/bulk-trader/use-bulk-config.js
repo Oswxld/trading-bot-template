@@ -24,10 +24,11 @@ export function useBulkConfig(scope) {
         catch { /* storage unavailable: configuration still works for this page */ }
     }, [scope, config]);
     const update = (field, next) => setState(previous => {
-        const old = previous.scope === scope ? previous.config : read(scope);
+        // Ignore delayed catalog callbacks belonging to a previous account.
+        if (previous.scope !== scope) return previous;
+        const old = previous.config;
         const value = typeof next === 'function' ? next(old[field]) : next;
-        return Object.is(old[field], value) && previous.scope === scope
-            ? previous : { scope, config: { ...old, [field]: value } };
+        return Object.is(old[field], value) ? previous : { scope, config: { ...old, [field]: value } };
     });
     return { config, update };
 }

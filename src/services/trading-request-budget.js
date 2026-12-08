@@ -17,6 +17,9 @@ export const TRADING_SOFT_LIMITS = Object.freeze({
     hour: 4800,
 });
 
+// Keep part of the shared quota available for already purchased contracts.
+export const SETTLEMENT_RESERVE = 8;
+export const PURCHASE_LIMITS = Object.freeze({minute:TRADING_SOFT_LIMITS.minute-SETTLEMENT_RESERVE,hour:TRADING_SOFT_LIMITS.hour-SETTLEMENT_RESERVE});
 const MINUTE_MS = 60_000;
 const HOUR_MS = 3_600_000;
 // Remember the exact wrapper so a later overwrite cannot silently bypass
@@ -29,6 +32,7 @@ const meter = {
     minute: [],
     hour: [],
     gate: Promise.resolve(),
+    waitingSettlements: 0,
     backoffUntil: 0,
     consecutiveRateLimits: 0,
     lastRateLimitAt: 0,
@@ -103,56 +107,36 @@ export const trackTradingSocket = socket => {
     trackedSockets.set(socket, wrapped);
 };
 
-const waitNeeded = now => {
-    prune(now);
-    const minuteWait = meter.minute.length >= TRADING_SOFT_LIMITS.minute
-        ? meter.minute[meter.minute.length - TRADING_SOFT_LIMITS.minute] + MINUTE_MS - now + 20
-        : 0;
-    const hourWait = meter.hour.length >= TRADING_SOFT_LIMITS.hour
-        ? meter.hour[meter.hour.length - TRADING_SOFT_LIMITS.hour] + HOUR_MS - now + 20
-        : 0;
-    return Math.max(0, minuteWait, hourWait, meter.backoffUntil - now);
-};
+const waitNeeded = (now, settlement=false) =>
+    tradingCapacityWaitMs(settlement?TRADING_SOFT_LIMITS.minute:PURCHASE_LIMITS.minute,1,now,settlement?TRADING_SOFT_LIMITS.hour:PURCHASE_LIMITS.hour);
 
-/**
- * Serialize the permit check and synchronous send, NOT the API response.
- * Eligible Bulk Trader purchases can overlap while their individual
- * proposal/buy confirmations arrive. Queued calls are cancellable.
+/** Serialize only the actual permit check and synchronous send.
+ * Release the gate before waiting, so a blocked purchase cannot strand
+ * settlement reads behind it. All calls still honor the shared broker backoff.
  */
-export const sendTradingRequestWithinBudget = async (api, send, canSend, onThrottle) => {
+export const sendTradingRequestWithinBudget = async (api, send, canSend, onThrottle, {settlement=false}={}) => {
     trackTradingSocket(api?.connection);
-
-    let release;
-    const predecessor = meter.gate;
-    meter.gate = new Promise(resolve => { release = resolve; });
-    await predecessor;
-
+    if(settlement)meter.waitingSettlements++;
+    let notified=false;
     try {
-        let notified = false;
-        while (true) {
-            if (!canSend()) throw new Error('Bulk trading stopped before sending this request.');
-            const remaining = waitNeeded(Date.now());
-            if (remaining <= 0) break;
-            if (!notified) {
-                onThrottle?.(remaining);
-                notified = true;
-            }
-            // Check Stop/account switch frequently instead of sleeping for an
-            // entire minute (or hour) while holding a purchase request.
-            await new Promise(resolve => setTimeout(resolve, Math.min(200, remaining)));
+        while(true){
+            if(!canSend())throw new Error('Bulk trading stopped before sending this request.');
+            let release;
+            const predecessor=meter.gate;
+            meter.gate=new Promise(resolve=>{release=resolve;});
+            await predecessor;
+            let remaining;
+            try{
+                if(!canSend())throw new Error('Bulk trading stopped before sending this request.');
+                remaining=waitNeeded(Date.now(),settlement);
+                // Give queued status reads first access to any free allowance.
+                if(!settlement&&meter.waitingSettlements>0)remaining=Math.max(remaining,50);
+                if(remaining<=0){send();return;}
+            }finally{release();}
+            if(!notified){onThrottle?.(remaining);notified=true;}
+            await new Promise(resolve=>setTimeout(resolve,Math.min(200,remaining)));
         }
-
-        if (!canSend()) throw new Error('Bulk trading stopped before sending this request.');
-        // The tracking socket counts the frame only if it really gets sent.
-        // IMPORTANT: do NOT return the api.send() promise from this async
-        // function: that would keep the mutex locked until its response
-        // resolves and silently serialize the five concurrent workers.
-        // request() separately awaits the matching req_id via onMessage and
-        // attaches a rejection handler to api.send().
-        send();
-    } finally {
-        release();
-    }
+    }finally{if(settlement)meter.waitingSettlements--;}
 };
 
 // Optional hints are NOT documented as guaranteed WebSocket fields.
@@ -193,7 +177,8 @@ export const noteTradingRateLimit = (api,error,reply,context={}) => {
         meter.incidentStartedAt=now;
         meter.hintUntil=0;
         const fallback=Math.min(30000,1000*2**Math.min(5,meter.consecutiveRateLimits-1));
-        const estimated=tradingCapacityWaitMs(TRADING_SOFT_LIMITS.minute,2,now);
+        // Estimate capacity for a single status read, not a two-request purchase.
+        const estimated=tradingCapacityWaitMs(TRADING_SOFT_LIMITS.minute,1,now);
         meter.backoffUntil=Math.max(meter.backoffUntil,now+fallback,now+estimated);
     }
     if(retryMs!==null){
@@ -226,19 +211,23 @@ export const tradingBudgetSnapshot = () => {
         brokerRetryRemainingMs: Math.max(0,meter.hintUntil-now),
         lastRateLimit: meter.lastDiagnostic ? {...meter.lastDiagnostic} : null,
         nextRequestWaitMs: waitNeeded(now),
-        nextOperationWaitMs: tradingCapacityWaitMs(TRADING_SOFT_LIMITS.minute, 2, now),
+        purchaseMinuteLimit:PURCHASE_LIMITS.minute,
+        purchaseHourLimit:PURCHASE_LIMITS.hour,
+        settlementReserve:SETTLEMENT_RESERVE,
+        settlementWaitMs:waitNeeded(now,true),
+        nextOperationWaitMs: tradingCapacityWaitMs(PURCHASE_LIMITS.minute,2,now,PURCHASE_LIMITS.hour),
     };
 };
 
 // Read-only stricter rolling-window policy for individual consumers.
 // Count actual outgoing trading frames, including traffic from other modules.
-export const tradingCapacityWaitMs = (minuteLimit, slots = 1, now = Date.now()) => {
+export const tradingCapacityWaitMs = (minuteLimit, slots = 1, now = Date.now(), hourLimit = TRADING_SOFT_LIMITS.hour) => {
     if (!Number.isInteger(minuteLimit) || minuteLimit < 1 || minuteLimit > TRADING_SOFT_LIMITS.minute ||
-        !Number.isInteger(slots) || slots < 1 || slots > minuteLimit) throw new Error('Invalid request budget');
+        !Number.isInteger(slots) || slots < 1 || slots > minuteLimit || !Number.isInteger(hourLimit) || hourLimit<slots || hourLimit>TRADING_SOFT_LIMITS.hour) throw new Error('Invalid request budget');
     prune(now);
     const index = meter.minute.length - minuteLimit + slots - 1;
     const minuteWait = index >= 0 ? meter.minute[index] + MINUTE_MS - now + 20 : 0;
-    const hourlyIndex = meter.hour.length - TRADING_SOFT_LIMITS.hour + slots - 1;
+    const hourlyIndex = meter.hour.length - hourLimit + slots - 1;
     const hourWait = hourlyIndex >= 0 ? meter.hour[hourlyIndex] + HOUR_MS - now + 20 : 0;
     return Math.max(0, minuteWait, hourWait, meter.backoffUntil - now);
 };

@@ -133,10 +133,10 @@ describe('Deriv shared trading WebSocket request budget', () => {
         expect(limiter.tradingBudgetSnapshot().minuteUsed).toBe(5);
     });
 
-    it('serializes simultaneous quota checks at the 80/min boundary', async () => {
+    it('serializes simultaneous quota checks at the protected purchase boundary', async () => {
         const { socket } = createSocket();
         limiter.trackTradingSocket(socket);
-        for (let i = 0; i < 79; i++) sendTrade(socket);
+        for (let i = 0; i < limiter.PURCHASE_LIMITS.minute-1; i++) sendTrade(socket);
 
         const send = jest.fn(() => sendTrade(socket, { buy: 'proposal_id', price: 1 }));
         const pending = Array.from({ length: 5 }, () =>
@@ -146,7 +146,7 @@ describe('Deriv shared trading WebSocket request budget', () => {
         await Promise.resolve();
         await Promise.resolve();
         expect(send).toHaveBeenCalledTimes(1);
-        expect(limiter.tradingBudgetSnapshot().minuteUsed).toBe(80);
+        expect(limiter.tradingBudgetSnapshot().minuteUsed).toBe(72);
 
         await jest.advanceTimersByTimeAsync(61_000);
         await Promise.all(pending);
@@ -233,12 +233,42 @@ describe('Deriv shared trading WebSocket request budget', () => {
     it('reports exact rolling capacity for one request versus a fresh two-request operation', () => {
         const {socket}=createSocket();
         limiter.trackTradingSocket(socket);
-        for(let i=0;i<79;i++) sendTrade(socket);
+        for(let i=0;i<71;i++) sendTrade(socket);
         expect(limiter.tradingBudgetSnapshot()).toMatchObject({nextRequestWaitMs:0,nextOperationWaitMs:60020});
         jest.advanceTimersByTime(58000);
         expect(limiter.tradingBudgetSnapshot().nextOperationWaitMs).toBe(2020);
         jest.advanceTimersByTime(2020);
         expect(limiter.tradingBudgetSnapshot().nextOperationWaitMs).toBe(0);
+    });
+    it('allows status checks during a purchase-only cooldown without exceeding the shared quota',async()=>{
+        const {socket}=createSocket(),api={connection:socket};
+        limiter.trackTradingSocket(socket);
+        for(let i=0;i<72;i++)sendTrade(socket);
+        let active=true;
+        const buy=jest.fn(()=>sendTrade(socket,{buy:'new'}));
+        const queued=limiter.sendTradingRequestWithinBudget(api,buy,()=>active);
+        const rejected=expect(queued).rejects.toThrow(/stopped/i);
+        await Promise.resolve();
+        expect(limiter.tradingBudgetSnapshot()).toMatchObject({purchaseMinuteLimit:72,minuteLimit:80,settlementWaitMs:0});
+        const status=jest.fn(()=>sendTrade(socket,{proposal_open_contract:1,contract_id:123}));
+        await limiter.sendTradingRequestWithinBudget(api,status,()=>true,undefined,{settlement:true});
+        expect(status).toHaveBeenCalledTimes(1);
+        expect(buy).not.toHaveBeenCalled();
+        expect(limiter.tradingBudgetSnapshot().minuteUsed).toBe(73);
+        active=false;
+        await jest.advanceTimersByTimeAsync(200);
+        await rejected;
+    });
+    it('never sends settlement reads through an active broker retry delay',async()=>{
+        const {socket}=createSocket(),api={connection:socket};
+        limiter.noteTradingRateLimit(api,{code:'RateLimit',retry_after_ms:3000});
+        const status=jest.fn(()=>sendTrade(socket,{proposal_open_contract:1,contract_id:123}));
+        const pending=limiter.sendTradingRequestWithinBudget(api,status,()=>true,undefined,{settlement:true});
+        await jest.advanceTimersByTimeAsync(2999);
+        expect(status).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(201);
+        await pending;
+        expect(status).toHaveBeenCalledTimes(1);
     });
     it('keeps backoff and rolling capacity across socket replacements', () => {
         const first=createSocket(), second=createSocket();

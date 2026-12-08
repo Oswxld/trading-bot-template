@@ -14,6 +14,7 @@ export default function BulkApiStatus({ readBudget, isConnected, running, waitin
     const state = describeCapacity(sample.budget, sample.connected);
     const { title, detail: next } = capacityStatus(state, running, waiting, simulated);
     const diagnostic = state.lastRateLimit;
+    const settlementText = open>0 ? (state.settlementWaitMs>0 ? ' Live settlement updates remain active; direct status checks resume when shared API capacity returns.' : ' Existing contracts: settlement checks have priority and can continue within the shared allowance.') : '';
     const diagnosticText = diagnostic && ['broker','both'].includes(state.reason) ? ' · Last rate-limit code: '+diagnostic.code+' · Request: '+diagnostic.requestType+' · '+(diagnostic.source==='broker-response'?'Broker response':'API/SDK error') : '';
     return <div className={'bulk-trader__api-status ' + (state.ready && waiting !== 'open' ? 'is-ready' : 'is-waiting')}
         aria-label='Bulk Trader API status'>
@@ -28,7 +29,7 @@ export default function BulkApiStatus({ readBudget, isConnected, running, waitin
                 <span>Requests/min: <b>{sample.budget.minuteUsed}/{sample.budget.minuteLimit}</b></span>
                 <span>Requests/hour (local): <b>{sample.budget.hourUsed}/{sample.budget.hourLimit}</b></span>
             </div>
-            <small>{next}{diagnosticText} {!state.ready && sample.connected && 'Countdown estimates capacity for a new proposal + buy; broker limits may change.'}</small>
+            <small>{next}{settlementText}{diagnosticText} {!state.ready && sample.connected && 'Countdown estimates capacity for a new proposal + buy; broker limits may change.'}</small>
         </details> : <>
         <div className='bulk-trader__api-status-metrics'>
             <span>Open: <b>{open}/{maxOpen}</b></span>
@@ -36,8 +37,8 @@ export default function BulkApiStatus({ readBudget, isConnected, running, waitin
             <span>Requests/min: <b>{sample.budget.minuteUsed}/{sample.budget.minuteLimit}</b></span>
             <span>Requests/hour (local): <b>{sample.budget.hourUsed}/{sample.budget.hourLimit}</b></span>
         </div>
-        <small>{next}{diagnosticText} {!state.ready && sample.connected && 'Countdown estimates capacity for a new proposal + buy; broker limits may change.'}</small>
+        <small>{next}{settlementText}{diagnosticText} {!state.ready && sample.connected && 'Countdown estimates capacity for a new proposal + buy; broker limits may change.'}</small>
         </>}
-        {compact && !state.ready && <small>{next}</small>}
+        {compact && !state.ready && <small>{next}{settlementText}</small>}
     </div>;
 }

@@ -316,7 +316,7 @@ const BulkTrader = observer(() => {
             if (!api || !canObserve()) return Promise.resolve();
             const budget = tradingBudgetSnapshot();
             const slots = Math.min(4, budget.minuteLimit - budget.minuteUsed, budget.hourLimit - budget.hourUsed);
-            if (budget.backoffRemainingMs > 0 || slots < 1) return Promise.resolve();
+            if ((budget.settlementWaitMs ?? budget.backoffRemainingMs) > 0 || slots < 1) return Promise.resolve();
             const now = Date.now();
             const open = recordsRef.current.filter(item => item.contractId && item.status === 'open');
             const ids = new Set(open.map(item => String(item.contractId)));

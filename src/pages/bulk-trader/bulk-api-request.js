@@ -108,7 +108,7 @@ export const requestBulkApi = ({
             .some(key => Object.prototype.hasOwnProperty.call(payload, key));
 
         if (tradingRequest) {
-            sendTradingRequestWithinBudget(api, send, eligible, onThrottle).catch(error => {
+            sendTradingRequestWithinBudget(api, send, eligible, onThrottle, {settlement:payload.proposal_open_contract===1 && !payload.buy && !payload.proposal && !payload.sell}).catch(error => {
                 const cancelled = !dispatched &&
                     String(error?.message || '').includes('Bulk trading stopped before sending this request.');
                 done(failure(cancelled ? 'cancelled' : 'dispatch_error', messageFor(error)));

@@ -2,7 +2,7 @@
 export function operationCapacity(budget,openCount,maxOpen,remaining){
     if(!Number.isSafeInteger(openCount)||openCount<0||!Number.isSafeInteger(maxOpen)||maxOpen<1||!Number.isSafeInteger(remaining)||remaining<1)return 0;
     if(!budget||budget.backoffRemainingMs>0)return 0;
-    const minute=budget.minuteLimit-budget.minuteUsed,hour=budget.hourLimit-budget.hourUsed;
+    const minute=(budget.purchaseMinuteLimit??budget.minuteLimit)-budget.minuteUsed,hour=(budget.purchaseHourLimit??budget.hourLimit)-budget.hourUsed;
     if(!Number.isFinite(minute)||!Number.isFinite(hour))return 0;
     // A proposal and a buy each consume budget. The shared request gate remains authoritative.
     return Math.max(0,Math.min(remaining,maxOpen-openCount,Math.floor(Math.min(minute,hour)/2)));

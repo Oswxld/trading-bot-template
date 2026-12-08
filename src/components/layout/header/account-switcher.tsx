@@ -143,7 +143,7 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                             <Text as='p' size='xs' className='acc-info__account-type'>
                                 {isSimulation ? (
                                     <span title='Simulated funds and results — no live trading'>
-                                        {isVirtual ? 'Simulated Demo' : 'Simulated Real'}
+                                        {isVirtual ? 'Demo' : 'Real'}
                                     </span>
                                 ) : isVirtual ? (
                                     <Localize i18n_default_text='Demo account' />
@@ -215,7 +215,7 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                                 })}
                             >
                                 {(isSimulation || account.loginid === TEST_REAL_ID || account.loginid === TEST_DEMO_ID) ? (
-                                    account.isVirtual ? 'Simulated Demo' : 'Simulated Real'
+                                    account.isVirtual ? 'Demo account' : 'Real account'
                                 ) : account.isVirtual ? (
                                     <Localize i18n_default_text='Demo account' />
                                 ) : (

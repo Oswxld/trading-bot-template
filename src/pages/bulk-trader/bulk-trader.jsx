@@ -990,7 +990,7 @@ const BulkTrader = observer(() => {
                         aria-expanded={reportsOpen}
                     >
                         <span aria-hidden='true'>▤</span>
-                        {reportsOpen ? 'Hide reports' : 'View Summary / Transactions / Journal'}
+                        {reportsOpen ? 'Hide reports' : mobileLayout ? 'Reports' : 'View Summary / Transactions / Journal'}
                         <span aria-hidden='true'>{reportsOpen ? '›' : '‹'}</span>
                     </button>
                     {mobileLayout&&isPreflighting&&!isRunning&&<button className='bulk-trader__toolbar-stop' type='button' onClick={stop}>Cancel queued trade</button>}
@@ -1125,6 +1125,7 @@ const BulkTrader = observer(() => {
                 currency={currency} balance={walletBalance} isRunning={isRunning || isPreflighting || sessionSettling}
                 onReset={resetReport} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} simulated={isSimulated}
                 terminalSessionPanel={sessionPanel} terminalLayout terminalMobile={mobileLayout} simpleLayout
+                onStop={stop} stopLabel={isPreflighting&&!isRunning?'Cancel queued trade':isRunning?'Stop · '+progress+'/'+sessionProgress.total:''}
                 terminalSessionKey={sessionId} terminalMobileSummary={{profit:sessionMetrics.netProfit,
                     confirmed:sessionMetrics.confirmed, settled:sessionMetrics.settled, open:sessionMetrics.open,
                     total:sessionProgress.total, completed:progress, running:isRunning, reason:sessionReason}} />

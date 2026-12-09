@@ -49,7 +49,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
  const [filterChoice,setFilterChoice]=useState(null),[customRoi,setCustomRoi]=useState('0');
  const roiFilter=filterChoice?.accountId===account.id?filterChoice.value:defaultRoiFilter(account.mode,effectiveMode),minRoi=Number(customRoi)/100;
  const filterLabel=ROI_FILTERS.find(([v])=>v===roiFilter)?.[1]||roiFilter;
- const [quotes,setQuotes]=useState({}),[quoteStatus,setQuoteStatus]=useState('Connect a genuine account for broker payout quotes.'),[refresh,setRefresh]=useState(0);
+ const [quotes,setQuotes]=useState({}),[quoteStatus,setQuoteStatus]=useState('Connect a Deriv account for broker payout quotes.'),[refresh,setRefresh]=useState(0);
  const [expandRequest,setExpandRequest]=useState(0);
  const monitorOwner=useRef(null);
  const [status,setStatus]=useState('Automatic trading is OFF.'),[running,setRunning]=useState(false),[arming,setArming]=useState(false),[busy,setBusy]=useState(false),[reportsOpen,setReportsOpen]=useState(true),[blocked,setBlocked]=useState('');
@@ -144,7 +144,7 @@ export default function OverUnderTrader({symbol,marketName,ticks,latestTick,tick
  useEffect(()=>{
   let cancelled=false,timer,index=0;const api=api_base.api,scan={active:false,error:'',attempted:0};scanRef.current=scan;
   qr.current={};setQuotes({});
-  if(!symbol||!account.verified||!api||!validStake(amount)||readOnly){setQuoteStatus('Live payouts unavailable until a genuine account and valid stake are selected.');return;}
+  if(!symbol||!account.verified||!api||!validStake(amount)||readOnly){setQuoteStatus('Live payouts unavailable until a Deriv account and valid stake are selected.');return;}
   const canSend=()=>!cancelled&&socket(account,api)&&market.current===symbol&&!runRef.current?.busy;
   const cycle=async()=>{
    if(cancelled)return;
@@ -199,7 +199,7 @@ if(result.recovered||changedSession){
   setExpandRequest(n=>n+1);
   showReports();
   if(!symbol)return setStatus('No market selected. Reconnecting market data automatically; select a market before authorizing a run.');
-  if(readOnly||mode==='observe'||runRef.current||armRef.current||!account.verified)return setStatus('Select a trading mode and connect a genuine account.');
+  if(readOnly||mode==='observe'||runRef.current||armRef.current||!account.verified)return setStatus('Select a trading mode and connect a Deriv account.');
   const count=Number(limit),maxLoss=Number(loss),tp=Number(target),min=Number(minimum)/100,streak=Number(lossLimit),concurrentCap=execution==='sequential'&&!bulk?1:Number(maxConcurrent),requested=Number(batchSize),repeat=trigger==='manual'?'single':repetition;
   if(!marketAllowed)return setStatus(SAME_TICK_MARKET_NOTICE);
   if(bulk&&(!Number.isInteger(requested)||requested<1||requested>2000||!['same-tick','continuous'].includes(batchExecution)||!['single','repeat'].includes(repeat)||!['automatic','manual'].includes(trigger)))return setStatus('Enter a batch size of 1–2,000 and valid batch settings.');
@@ -434,7 +434,7 @@ if(result.recovered||changedSession){
   })();
  },[latestTick?.id,model,quotes,tickStatus,symbol,account.id,account.verified,running,busy,heartbeat,readOnly]);
  function acknowledge(){
-  if(locked||!account.id||!window.confirm('Only clear this block after verifying every unresolved purchase against your genuine Deriv account statement. Continue?'))return;
+  if(locked||!account.id||!window.confirm('Only clear this block after verifying every unresolved purchase against your Deriv account statement. Continue?'))return;
   const rows=read(key(account.id)).map(x=>unresolved(x)?{...x,status:'unconfirmed',reconciled:true,reason:'Statement manually checked; no settlement inferred.'}:x);
   try{sessionStorage.setItem(key(account.id),JSON.stringify(rows));sessionStorage.removeItem(block(account.id));}catch{return setStatus('Could not persist reconciliation.');}
   setRecords(rows.filter(own));setBlocked('');setStatus('Acknowledged. Automatic trading is OFF.');
@@ -468,7 +468,7 @@ if(result.recovered||changedSession){
 </div>
 <div className='quant-execution'>
 <div className='digit-analyzer__next-trader-header'><div><span className='digit-analyzer__next-kicker'>OVER &amp; UNDER · 1 TICK</span><h3>Over &amp; Under Analysis</h3><p>Compare all 18 strict digit barriers using live market observations and broker payouts.</p></div><span className={'digit-analyzer__auto-badge'+(running?' digit-analyzer__auto-badge--on':'')}>{running?'AUTO TRADING ON':'AUTO TRADING OFF'}</span></div>
- <p className='digit-analyzer__auto-account'>Account: <strong>{account.verified?account.id+' · '+account.mode.toUpperCase()+' · '+account.currency:'Connect a genuine Deriv Options account.'}</strong></p>
+ <p className='digit-analyzer__auto-account'>Account: <strong>{account.verified?account.id+' · '+account.mode.toUpperCase()+' · '+account.currency:'Connect a Deriv Options account.'}</strong></p>
  <div className='quant-settings'><details className='quant-settings-group' open><summary>Strategy</summary><div className='digit-analyzer__auto-form'><label>Trading mode<select value={mode} disabled={locked} onChange={e=>setMode(e.target.value)}>{MODES.map(([v,n])=><option key={v} value={v}>{n}</option>)}</select></label>
  {effectiveMode==='manual'&&<label>Contract<select value={manualKey} disabled={locked} onChange={e=>setManualKey(e.target.value)}>{CONTRACTS.map(c=><option key={c.key} value={c.key}>{c.side} {c.barrier}</option>)}</select></label>}</div></details><details className='quant-settings-group' open><summary>Execution</summary><div className='digit-analyzer__auto-form'><label>Stake ({account.currency||'account currency'})<input type='number' min='.01' max='1000' step='.01' value={stake} disabled={locked} onChange={e=>setStake(e.target.value)}/></label>
  <label>Execution mode<select value={execution} disabled={locked} onChange={e=>setExecution(e.target.value)}><option value='sequential'>Sequential {bulk?'(one batch at a time)':'(one open contract)'}</option><option value='concurrent'>Concurrent (balance-based)</option></select></label>
@@ -491,6 +491,6 @@ if(result.recovered||changedSession){
  {records.length>0&&<div className='digit-analyzer__auto-history'><h4>Recent Over &amp; Under orders</h4><ul>{records.slice(0,8).map(r=><li key={r.localId}><span>{r.symbol} · {r.contractType} {r.prediction} · {r.contractId?'#'+r.contractId:'No confirmed ID'}</span><strong>{r.status.toUpperCase()} · {money(r.profit,account.currency)}</strong></li>)}</ul></div>}
  <p className='digit-analyzer__auto-disclaimer'>Estimated probabilities and ROI are uncalibrated estimates, not verified future win rates. Historical random fluctuations may have no predictive value. All outcomes are broker-confirmed; independent settlement monitoring, concurrent bulk purchases subject to capacity, no retry of ambiguous buys. Consecutive losses count in settlement order. Stops new orders at session limits or when leaving this mode.</p>
 </div>
-<QuantTradingActions><button type='button' disabled={locked||mode==='observe'||readOnly||!account.verified||!marketAllowed||bulk&&trigger==='manual'&&!best} onClick={()=>void start()}>{arming?'Verifying Deriv…':bulk&&trigger==='manual'?'Buy '+batchSize+' contracts':bulk?'Run Bulk Trader':'Run Auto Trader'}</button><button className='digit-analyzer__auto-stop' type='button' disabled={!running&&!arming} onClick={stop}>Stop</button></QuantTradingActions>
+<QuantTradingActions><button type='button' disabled={locked||mode==='observe'||readOnly||!account.verified||!marketAllowed||bulk&&trigger==='manual'&&!best} onClick={()=>void start()}>{arming?'Verifying Deriv…':bulk&&trigger==='manual'?'Buy '+batchSize+' contracts':bulk?'Run Bulk Trader':'Run Auto Trader'}</button><button type='button' className='digit-analyzer__auto-stop' type='button' disabled={!running&&!arming} onClick={stop}>Stop</button></QuantTradingActions>
  </section>;
 }

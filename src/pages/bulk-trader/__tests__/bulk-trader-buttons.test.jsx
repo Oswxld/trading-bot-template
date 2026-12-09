@@ -341,6 +341,7 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         await waitFor(()=>expect(screen.getByText(/Completed[.] 1[/]1 operations/)).toBeInTheDocument());
         fireEvent.click(button);
         await waitFor(()=>expect(requestBulkApi.mock.calls.filter(([{payload}])=>payload.buy)).toHaveLength(2));
+        await waitFor(()=>expect(screen.getByText(/Completed[.] 1[/]1 operations/)).toBeInTheDocument());
         const rows=JSON.parse(sessionStorage.getItem('bulk-trader:records:VRTC7001'));
         expect(rows.find(row=>row.contractId==='873352')).toMatchObject({status:'open'});
     });
@@ -353,7 +354,10 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         const stop=await screen.findByRole('button',{name:/^Stop ·/});
         expect(requestBulkApi.mock.calls.filter(([{payload}])=>payload.buy)).toHaveLength(0);
         fireEvent.click(stop);
-        await waitFor(()=>expect(screen.getByRole('button',{name:'Execute ×1'})).toBeEnabled());
+        // Execute intentionally remains interactive while running. Wait for the
+        // async scheduler to finish and release the account lock before cleanup.
+        await waitFor(()=>expect(screen.getByText(/Stopped[.] 0[/]1 operations/)).toBeInTheDocument());
+        expect(screen.queryByRole('button',{name:/^Stop ·/})).not.toBeInTheDocument();
         expect(requestBulkApi.mock.calls.filter(([{payload}])=>payload.buy)).toHaveLength(0);
     });
     it('rejects over 50 executions even when the input is set programmatically',()=>{

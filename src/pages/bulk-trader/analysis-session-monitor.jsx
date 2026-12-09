@@ -39,15 +39,15 @@ export default function AnalysisSessionMonitor({ session, currency, simulated, o
     const rate = (won,settled)=>settled>0?(100*won/settled).toFixed(2)+'%':'—';
     const plTone = n=>n>0?'positive':n<0?'negative':'neutral';
     const metric = (label, value, color) => <div className='quant-session-metric' key={label}><span>{label}</span><strong data-tone={color}>{value}</strong></div>;
-    return <section className='quant-session-monitor' aria-label={simulated?'Simulated session performance':'Live session performance'}>
+    return <section className='quant-session-monitor' aria-label='Session performance'>
         <div className='quant-session-status' data-tone={tone} role='status'>
-            <span>{simulated?'SIMULATED · ':''}{cooling?'API cooldown':session.running?'Session active':session.locked?'Session busy':'Session status'}</span>
+            <span>{cooling?'API cooldown':session.running?'Session active':session.locked?'Session busy':'Session status'}</span>
             {timer && <strong aria-label='Estimated cooldown remaining'>{timer}</strong>}
             <p>{status}</p>
         </div>
         {session.marketRecovering&&<div className='quant-session-status' data-tone='warning' role='status'><span>Market data · reconnecting automatically</span><p>Waiting for fresh public ticks. No new purchase uses a disconnected feed. Existing settlements and API cooldown safeguards remain in effect.</p></div>}
         <div className='quant-session-scroll'>
-        <h4 className='quant-session-heading'>Overall performance <small>{simulated?'Simulated · ':''}Since login / last reset</small></h4>
+        <h4 className='quant-session-heading'>Overall performance <small>Since login / last reset</small></h4>
         <div className='quant-session-grid quant-overall-grid'>
             {metric('Overall net P/L',money(all?.profit,currency),plTone(all?.profit))}
             {metric('Total runs',count(all?.purchased))}
@@ -101,7 +101,7 @@ export default function AnalysisSessionMonitor({ session, currency, simulated, o
                     {metric(hypothetical?'Could have earned':'Estimated commission',money(overall?realizedMarkupEstimate(all,session.identity):undefined,currency))}
                     {hypothetical&&metric('Actual earned commission','0.00 '+currency)}
                 </div>
-                <p className='quant-overall-note'>{hypothetical?'Hypothetical estimate = 3% × overall realised payout. These '+(simulated?'simulated':'Demo')+' trades earned no actual commission. Real trading results and actual Deriv markup may differ; this is not a revenue forecast.':'Estimate = 3% × overall realised payout. Actual Deriv markup may differ because its basis is potential payout. Not verified earnings; no additional charge is deducted.'}</p>
+                <p className='quant-overall-note'>{hypothetical?'Hypothetical estimate = 3% × overall realised payout. These trades earned no actual commission. Real trading results and actual Deriv markup may differ; this is not a revenue forecast.':'Estimate = 3% × overall realised payout. Actual Deriv markup may differ because its basis is potential payout. Not verified earnings; no additional charge is deducted.'}</p>
             </details>
         </div>}
         </div>

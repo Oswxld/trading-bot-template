@@ -29,11 +29,14 @@ export const makePendingBulkRecord = ({
     exitSpot: null,
 });
 
-export const upsertBulkRecord = (records, item, limit = 300) => {
+export const retainBulkRecords = (records, limit = 4000) => records.filter((row, index) =>
+    index < limit || ['quoting', 'buying', 'open', 'unconfirmed'].includes(row.status));
+
+export const upsertBulkRecord = (records, item, limit = 4000) => {
     const id = item?.localId;
     if (!id) throw new Error('Bulk trade row requires a stable localId.');
     const existingIndex = records.findIndex(record => record.localId === id);
-    if (existingIndex === -1) return [item, ...records].slice(0, limit);
+    if (existingIndex === -1) return retainBulkRecords([item, ...records], limit);
     return records.map((record, index) => index === existingIndex ? { ...record, ...item } : record);
 };
 

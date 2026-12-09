@@ -1,15 +1,15 @@
 {
     "brand_name": "SheedyTraders",
-    "brand_domain": "yourbrand.com",
+    "brand_domain": "sheedytrades.site",
     "brand_hostname": {
-        "staging": "staging.yourbrand.com/dashboard",
-        "production": "yourbrand.com/dashboard"
+        "staging": "staging.sheedytrades.site/dashboard",
+        "production": "sheedytrades.site/dashboard"
     },
     "domain_name": "SheedyTraders",
     "colors": {
         "primary": "#3b82f6",
         "secondary": "#64748b",
-        "tertiary": "#8b5cf6",
+        "tertiary": "#2563eb",
         "success": "#10b981",
         "danger": "#ef4444",
         "warning": "#f59e0b",
@@ -94,10 +94,10 @@
         },
         "hostname": {
             "production": {
-                "com": "bot.yourbrand.com"
+                "com": "sheedytrades.site"
             },
             "staging": {
-                "com": "staging-bot.yourbrand.com"
+                "com": "staging.sheedytrades.site"
             }
         },
         "auth2_url": {

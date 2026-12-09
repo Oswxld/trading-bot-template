@@ -18,7 +18,7 @@ export default function BulkApiStatus({ readBudget, isConnected, running, waitin
     const diagnosticText = diagnostic && ['broker','both'].includes(state.reason) ? ' · Last rate-limit code: '+diagnostic.code+' · Request: '+diagnostic.requestType+' · '+(diagnostic.source==='broker-response'?'Broker response':'API/SDK error') : '';
     if(simple)return <div className='bulk-trader__simple-api' aria-label='Bulk Trader API status'>
         <span>Open: <b>{open}/{maxOpen}</b></span>
-        <details><summary>{simulated?'SIMULATED · ':''}{!state.ready?title+' '+(state.waitMs>0?state.countdown:''):'API details'}</summary>
+        <details><summary>{!state.ready?title+' '+(state.waitMs>0?state.countdown:''):'API details'}</summary>
             <small>{state.ready?next:'New purchases require a fresh click when capacity returns. No remaining orders are queued.'}{settlementText}{diagnosticText}</small>
             <small>Requests/min: {sample.budget.minuteUsed}/{sample.budget.minuteLimit} · Unresolved: {reserved}</small>
             <small>Requests/hour: {sample.budget.hourUsed}/{sample.budget.hourLimit}</small>
@@ -28,7 +28,7 @@ export default function BulkApiStatus({ readBudget, isConnected, running, waitin
     return <div className={'bulk-trader__api-status ' + (state.ready && waiting !== 'open' ? 'is-ready' : 'is-waiting')}
         aria-label='Bulk Trader API status'>
         <div className='bulk-trader__api-status-heading'>
-            <strong role='status'>● {simulated ? 'SIMULATED · ' : ''}{title}</strong>
+            <strong role='status'>● {title}</strong>
             {sample.connected && !state.ready && state.waitMs > 0 &&
                 <span className='bulk-trader__cooldown-clock' aria-label='API cooldown countdown'>{state.countdown}</span>}
         </div>
@@ -38,7 +38,7 @@ export default function BulkApiStatus({ readBudget, isConnected, running, waitin
                 <span>Requests/min: <b>{sample.budget.minuteUsed}/{sample.budget.minuteLimit}</b></span>
                 <span>Requests/hour (local): <b>{sample.budget.hourUsed}/{sample.budget.hourLimit}</b></span>
             </div>
-            <small>{next}{settlementText}{diagnosticText} {!state.ready && sample.connected && (simulated?'Countdown estimates capacity for a new proposal + buy.':'Countdown estimates capacity for a direct buy; broker limits may change.')}</small>
+            <small>{next}{settlementText}{diagnosticText} {!state.ready && sample.connected && 'Countdown estimates capacity for a direct buy; broker limits may change.'}</small>
         </details> : <>
         <div className='bulk-trader__api-status-metrics'>
             <span>Open: <b>{open}/{maxOpen}</b></span>
@@ -46,7 +46,7 @@ export default function BulkApiStatus({ readBudget, isConnected, running, waitin
             <span>Requests/min: <b>{sample.budget.minuteUsed}/{sample.budget.minuteLimit}</b></span>
             <span>Requests/hour (local): <b>{sample.budget.hourUsed}/{sample.budget.hourLimit}</b></span>
         </div>
-        <small>{next}{settlementText}{diagnosticText} {!state.ready && sample.connected && (simulated?'Countdown estimates capacity for a new proposal + buy.':'Countdown estimates capacity for a direct buy; broker limits may change.')}</small>
+        <small>{next}{settlementText}{diagnosticText} {!state.ready && sample.connected && 'Countdown estimates capacity for a direct buy; broker limits may change.'}</small>
         </>}
         {compact && !state.ready && <small>{next}{settlementText}</small>}
     </div>;

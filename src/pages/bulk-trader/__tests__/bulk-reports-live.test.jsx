@@ -118,3 +118,35 @@ describe('Bulk Trader native Deriv-style transactions display', () => {
     });
 
 });
+
+describe('Standalone compact report summary',()=>{
+    const setup=records=>render(<BulkReports records={records} journal={[]} currency='USD'
+        accountId='VRTC7001' reportsOpen onReportsToggle={jest.fn()} onReset={jest.fn()}
+        terminalLayout simpleLayout reportTitle='Trading reports' />);
+    it('opens Summary first, without duplicate header controls, and counts verified results only',()=>{
+        setup([record({localId:'win',contractId:'1',status:'won',profit:.4}),
+            record({localId:'loss',contractId:'2',status:'lost',profit:-.5}),
+            record({localId:'open',contractId:'3',status:'open',profit:null}),
+            record({localId:'uncertain',contractId:null,status:'unconfirmed',price:null}),
+            record({localId:'missing',contractId:'4',status:'won',profit:null})]);
+        expect(screen.getByRole('button',{name:'Summary'})).toHaveAttribute('aria-current','page');
+        expect(screen.queryByRole('button',{name:'Hide Bulk Trader reports'})).not.toBeInTheDocument();
+        expect(screen.queryByText('Bulk Trader Reports')).not.toBeInTheDocument();
+        const panel=screen.getByRole('region',{name:'Overall recorded results'});
+        expect(within(panel).getByText('-0.10 USD')).toHaveClass('bulk-reports__loss');
+        expect(within(panel).getByText('50.0%')).toBeInTheDocument();
+        expect(within(panel).getByRole('alert')).toHaveTextContent('2 order(s) require verification');
+        fireEvent.click(screen.getByRole('button',{name:'Transactions'}));
+        expect(screen.getByRole('table')).toBeInTheDocument();
+        expect(screen.queryByRole('region',{name:'Overall recorded results'})).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button',{name:'Journal'}));
+        expect(screen.getByText('There are no messages to display.')).toBeInTheDocument();
+    });
+    it('shows a no-trades state without inventing win rate',()=>{
+        setup([]);
+        const panel=screen.getByRole('region',{name:'Overall recorded results'});
+        expect(within(panel).getByText('0.00 USD',{selector:'strong'})).toBeInTheDocument();
+        expect(within(panel).getByText('—')).toBeInTheDocument();
+        expect(within(panel).getByText('No trades recorded yet.')).toBeInTheDocument();
+    });
+});

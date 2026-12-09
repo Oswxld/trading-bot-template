@@ -24,7 +24,7 @@ jest.mock('@/services/trading-request-budget', () => ({
 }));
 jest.mock('../bulk-api-request', () => ({ requestBulkApi: jest.fn() }));
 jest.mock('../bulk-reports', () => ({
-    __esModule: true, default: () => null,
+    __esModule: true, default: jest.fn(() => null),
 }));
 
 import { api_base } from '@/external/bot-skeleton';
@@ -33,6 +33,7 @@ import { DerivWSAccountsService } from '@/services/derivws-accounts.service';
 import { OAuthTokenExchangeService } from '@/services/oauth-token-exchange.service';
 import { requestBulkApi } from '../bulk-api-request';
 import BulkTrader from '../bulk-trader';
+import BulkReports from '../bulk-reports';
 
 const renderLegacy = () => {
     const result = render(<BulkTrader />);
@@ -316,7 +317,8 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         fireEvent.click(screen.getByRole('button',{name:'Execute ×1'}));
         await waitFor(()=>expect(screen.getByText(/Completed[.] 1[/]1 operations/)).toBeInTheDocument());
         act(()=>api_base.api.emit({msg_type:'balance',balance:{loginid:'VRTC7001',currency:'USD',balance:100.4}}));
-        expect(screen.getByLabelText('Selected account wallet balance')).toHaveTextContent('100.40 USD');
+        expect(screen.queryByLabelText('Selected account wallet balance')).not.toBeInTheDocument();
+        expect(BulkReports.mock.calls[BulkReports.mock.calls.length-1][0].balance).toBe(100.4);
         act(()=>api_base.api.emit({msg_type:'transaction',transaction:{action:'sell',contract_id:873352}}));
         await waitFor(()=>expect(JSON.parse(sessionStorage.getItem('bulk-trader:records:VRTC7001'))[0]).toMatchObject({status:'won',profit:.4}),{timeout:3500});
         expect(requestBulkApi.mock.calls.filter(([{payload}])=>payload.buy)).toHaveLength(1);

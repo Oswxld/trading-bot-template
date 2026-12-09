@@ -501,6 +501,11 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
             expect(root).toContainElement(dock);
             expect(root.querySelectorAll('.bulk-trader__execution-dock')).toHaveLength(1);
             expect(root.querySelectorAll('.bulk-trader__market-control')).toHaveLength(1);
+            const mobileTop=screen.getByLabelText('Mobile market and contract controls');
+            expect(mobileTop).toContainElement(screen.getByLabelText('Trade type'));
+            expect(mobileTop).toContainElement(screen.getByLabelText('Analysis ticks'));
+            expect(mobileTop).toContainElement(screen.getByLabelText('Duration (ticks)'));
+            expect(root.querySelectorAll('.bulk-trader__mobile-arc-track')).toHaveLength(10);
             expect(dock.querySelectorAll('.bulk-trader__dispatch-button')).toHaveLength(6);
             expect(screen.queryByLabelText('Batch Mode')).not.toBeInTheDocument();
             fireEvent.change(screen.getByLabelText('Number of runs at once'),{target:{value:'1'}});

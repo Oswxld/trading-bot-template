@@ -944,6 +944,117 @@ const BulkTrader = observer(() => {
         setPrediction(String(n));
         void begin(tradeType,selectedLabel,n);
     };
+    const typeControl = (<label>Trade type
+                        <select aria-label='Trade type' value={tradeType} disabled={configLocked} onChange={e=>setTradeType(e.target.value)}>
+                            {BULK_CONTRACTS.map(([type,label])=><option key={type} value={type} disabled={availableContracts&&!availableContracts.has(type)}>{label}</option>)}
+                        </select>
+                    </label>);
+    const digitControl = (requiresDigit&&<label>Digit
+                        <select aria-label='Digit' value={prediction} disabled={configLocked} onChange={e=>setPrediction(e.target.value)}>
+                            {Array.from({length:10},(_,n)=><option key={n} value={n} disabled={!validBulkDigit(tradeType,n)}>{n}</option>)}
+                        </select>
+                    </label>);
+    const stakeControl = (<label>Stake per execution
+                        <input aria-label='Stake per execution' type='number' min='0.01' step='0.01' value={stake} disabled={configLocked} onChange={e=>setStake(e.target.value)}/>
+                    </label>);
+    const quantityControl = (<label>Number of runs at once
+                        <input aria-label='Number of runs at once' type='number' min='1' max={SINGLE_BATCH_LIMIT} step='1' value={quantity} disabled={configLocked} onChange={e=>setQuantity(e.target.value)}/>
+                    </label>);
+    const durationControl = (<details className='bulk-trader__duration-option'><summary>Duration · {duration} {Number(duration)===1?'tick':'ticks'}</summary>
+                        <label>Duration (ticks)<input type='number' min='1' max='10' step='1' disabled={configLocked} value={duration} onChange={e=>setDuration(e.target.value)}/></label>
+                    </details>);
+    const totalControl = (<div className='bulk-trader__simple-total'><span>Total stake</span><strong>{valid?exposure.toFixed(2):'—'} {currency}</strong></div>);
+    const realNotice = (isReal&&!isSimulated&&<p className='bulk-trader__real-dispatch-warning' role='note'>Real money — Execute and quick buttons place orders immediately.</p>);
+    const simulationNotice = (isSimulated&&<p className='bulk-trader__simulation-notice' role='note'>SIMULATED — NO REAL FUNDS</p>);
+    const executeControl = (<button className='bulk-trader__execute' type='button' disabled={!canExecute||isPreflighting} onClick={()=>begin(tradeType,selectedLabel)}>
+                        Execute ×{valid?numberTrades:'—'}
+                    </button>);
+    const quickDigits = (requiresDigit&&<>
+                        <span className='bulk-trader__quick-label'>Quick digit · select &amp; execute</span>
+                        <div className='bulk-trader__digit-choices' aria-label='Quick digit execution'>
+                            {Array.from({length:10},(_,n)=><button key={n} type='button' aria-label={'Execute '+selectedLabel+' '+n}
+                                aria-pressed={Number(prediction)===n} disabled={configLocked||!valid||!validBulkDigit(tradeType,n)||availableContracts&&!availableContracts.has(tradeType)}
+                                onClick={()=>dispatchDigitNow(n)}>{n}</button>)}
+                        </div>
+                    </>);
+    const validationNotice = (!valid&&<p className='bulk-trader__notice' role='status'>{validation.errors.join(' ')}</p>);
+    const liveControl = (<div className='bulk-trader__live'>
+                    <h2>Digit circles</h2><span className='bulk-trader__market-name'>{chosenMarket?.label || market}</span>
+                    <strong>{currentPrice}</strong>
+                    <span role='status' className='bulk-trader__analysis-status'>
+                        {sampleCount}/{sampleSize} ticks · {analysis.status}
+                    </span>
+                    {analysis.error && <span>{analysis.error}</span>}
+                </div>);
+    const sampleControl = (<div className='bulk-trader__analysis-control'>
+                    <label>Analysis ticks
+                        <select value={customAnalysis ? 'custom' : sampleSize} onChange={e => {
+                            const value = e.target.value;
+                            setCustomAnalysis(value === 'custom');
+                            if (value !== 'custom') setSampleSize(value);
+                            else setCustomDraft(sampleSize);
+                        }}>
+                            {ANALYSIS_PRESETS.map(n => <option key={n} value={n}>{n.toLocaleString('en-US')}</option>)}
+                            <option value='custom'>Custom</option>
+                        </select>
+                        {customAnalysis && <span className='bulk-trader__custom-analysis'>
+                            <input aria-label='Custom analysis ticks' type='number' min='10' max='5000' step='1'
+                                value={customDraft} onChange={e => setCustomDraft(e.target.value)} />
+                            <button type='button' disabled={!validSampleSize(customDraft)}
+                                onClick={() => setSampleSize(String(Number(customDraft)))}>Apply</button>
+                        </span>}
+                    </label>
+
+                        </div>);
+    const analysisBody = (<div className='bulk-trader__analysis-body'>
+                <div className='bulk-trader__digits'>
+                    {counts.map((count, digit) => {
+                        const rank = topThree[0] === digit ? 'top' : topThree[1] === digit ? 'second' :
+                            topThree[2] === digit ? 'third' : lowest === digit ? 'least' : '';
+                        const latest = digit === lastDigit;
+                        const rankLabel = {top:'1st',second:'2nd',third:'3rd',least:'Least frequent'}[rank];
+                        return <div key={digit} className='bulk-trader__digit-cell'>
+                            <span className='bulk-trader__tick-indicator' aria-hidden='true'>
+                                {latest && <svg viewBox='0 0 28 20' focusable='false'><path d='M1 1H27L14 19Z' fill='currentColor'/></svg>}
+                            </span>
+                            <div className={`bulk-trader__digit${rank ? ' bulk-trader__digit--'+rank : ''}`}
+                                role='img' aria-label={`Digit ${digit}: ${percentage(count)}${rankLabel?', '+rankLabel:''}${latest?', latest tick':''}`}
+                                title={count+' of '+sampleCount+' ticks'+(rankLabel?' · '+rankLabel:'')+(latest?' · Latest tick':'')}>
+                                <svg className='bulk-trader__digit-ring' viewBox='0 0 100 100' aria-hidden='true' focusable='false'>
+                                    <circle className='bulk-trader__ring-track' cx='50' cy='50' r='44' fill='none' strokeWidth='5'/>
+                                    <path className='bulk-trader__mobile-arc-track' d='M 6 50 A 44 44 0 0 1 94 50' fill='none' strokeWidth='5' strokeLinecap='round'/>
+                                    {rank && <path className='bulk-trader__ring-arc' d='M 6 50 A 44 44 0 0 1 94 50'
+                                        fill='none' strokeWidth='5' strokeLinecap='round'/>}
+                                </svg>
+                                <b>{digit}</b>
+                                <small>{percentage(count)}</small>
+                            </div>
+                        </div>;
+                    })}
+                </div>
+                <div className='bulk-trader__rank-legend' aria-label='Historical frequency rankings'>
+                    <span className='rank-first'>● 1st</span><span className='rank-second'>● 2nd</span>
+                    <span className='rank-third'>● 3rd</span><span className='rank-least'>● Least</span>
+                </div>
+
+                <div className='bulk-trader__recent' aria-label='Recent market digits'>
+                    {recent.map((digit, index) => (
+                        <span key={index} className={index === recent.length - 1 ? 'bulk-trader__recent-latest' : ''}
+                            aria-label={index === recent.length - 1 ? 'Latest digit ' + digit : 'Digit ' + digit}>
+                            {digit}
+                        </span>
+                    ))}
+                </div>
+                <div className='bulk-trader__analysis-stats'>
+                    <span>Even <b>{percentage(analysis.even)}</b></span>
+                    <span>Odd <b>{percentage(analysis.odd)}</b></span>
+                    <span>0–4 <b>{percentage(analysis.low)}</b></span>
+                    <span>5–9 <b>{percentage(analysis.high)}</b></span>
+                </div>
+                <span className='bulk-trader__frequency-note'>Past ticks · not a prediction</span>
+
+                    </div>);
+    const mobileDurationControl = <label>Duration (ticks)<input aria-label='Duration (ticks)' type='number' min='1' max='10' step='1' disabled={configLocked} value={duration} onChange={e=>setDuration(e.target.value)}/></label>;
     const executionDock=(
         <div className='bulk-trader__execution-dock' aria-label='Trading execution controls'>
             <BulkApiStatus readBudget={tradingBudgetSnapshot}
@@ -993,129 +1104,51 @@ const BulkTrader = observer(() => {
                     {mobileLayout&&isRunning&&<button className='bulk-trader__toolbar-stop' type='button' onClick={stop}>Stop · {progress}/{sessionProgress.total}</button>}
                 </div>
 
-            <div className='bulk-trader__workspace'>
+            {mobileLayout ? <div className='bulk-trader__workspace bulk-trader__mobile-workspace'>
+                <section className='bulk-trader__mobile-top' aria-label='Mobile market and contract controls'>
+                    <div className='bulk-trader__mobile-market-row'>{marketControl}{sampleControl}</div>
+                    <div className='bulk-trader__mobile-contract-row'>{typeControl}{mobileDurationControl}</div>
+                    {marketError&&<p className='bulk-trader__market-error' role='status'>{marketError}</p>}
+                </section>
+                <section className='bulk-trader__market-panel' aria-label='Live digit analysis and execution'>
+                    {liveControl}
+                    {analysisBody}
+                </section>
+                <section className='bulk-trader__configuration' aria-label='Trading configuration'>
+                    <div className='bulk-trader__mobile-config-grid'>{digitControl}{stakeControl}{quantityControl}{totalControl}</div>
+                    {realNotice}{simulationNotice}
+                    {quickDigits}
+                    {validationNotice}
+                    {executionDock}
+                    {executeControl}
+                </section>
+            </div> : <div className='bulk-trader__workspace'>
                 <section className='bulk-trader__configuration' aria-label='Trading configuration'>
                     <header className='bulk-trader__panel-heading'><h2>Bulk Trader</h2></header>
                     {marketControl}
                     {marketError&&<p className='bulk-trader__market-error' role='status'>{marketError}</p>}
-                    <label>Trade type
-                        <select aria-label='Trade type' value={tradeType} disabled={configLocked} onChange={e=>setTradeType(e.target.value)}>
-                            {BULK_CONTRACTS.map(([type,label])=><option key={type} value={type} disabled={availableContracts&&!availableContracts.has(type)}>{label}</option>)}
-                        </select>
-                    </label>
-                    {requiresDigit&&<label>Digit
-                        <select aria-label='Digit' value={prediction} disabled={configLocked} onChange={e=>setPrediction(e.target.value)}>
-                            {Array.from({length:10},(_,n)=><option key={n} value={n} disabled={!validBulkDigit(tradeType,n)}>{n}</option>)}
-                        </select>
-                    </label>}
-                    <label>Stake per execution
-                        <input aria-label='Stake per execution' type='number' min='0.01' step='0.01' value={stake} disabled={configLocked} onChange={e=>setStake(e.target.value)}/>
-                    </label>
-                    <label>Number of runs at once
-                        <input aria-label='Number of runs at once' type='number' min='1' max={SINGLE_BATCH_LIMIT} step='1' value={quantity} disabled={configLocked} onChange={e=>setQuantity(e.target.value)}/>
-                    </label>
-                    <details className='bulk-trader__duration-option'><summary>Duration · {duration} {Number(duration)===1?'tick':'ticks'}</summary>
-                        <label>Duration (ticks)<input type='number' min='1' max='10' step='1' disabled={configLocked} value={duration} onChange={e=>setDuration(e.target.value)}/></label>
-                    </details>
-                    <div className='bulk-trader__simple-total'><span>Total stake</span><strong>{valid?exposure.toFixed(2):'—'} {currency}</strong></div>
-                    {isReal&&!isSimulated&&<p className='bulk-trader__real-dispatch-warning' role='note'>Real money — Execute and quick buttons place orders immediately.</p>}
-                    {isSimulated&&<p className='bulk-trader__simulation-notice' role='note'>SIMULATED — NO REAL FUNDS</p>}
-                    <button className='bulk-trader__execute' type='button' disabled={!canExecute||isPreflighting} onClick={()=>begin(tradeType,selectedLabel)}>
-                        Execute ×{valid?numberTrades:'—'}
-                    </button>
-                    {requiresDigit&&<>
-                        <span className='bulk-trader__quick-label'>Quick digit · select &amp; execute</span>
-                        <div className='bulk-trader__digit-choices' aria-label='Quick digit execution'>
-                            {Array.from({length:10},(_,n)=><button key={n} type='button' aria-label={'Execute '+selectedLabel+' '+n}
-                                aria-pressed={Number(prediction)===n} disabled={configLocked||!valid||!validBulkDigit(tradeType,n)||availableContracts&&!availableContracts.has(tradeType)}
-                                onClick={()=>dispatchDigitNow(n)}>{n}</button>)}
-                        </div>
-                    </>}
-                    {!valid&&<p className='bulk-trader__notice' role='status'>{validation.errors.join(' ')}</p>}
+                    {typeControl}
+                    {digitControl}
+                    {stakeControl}
+                    {quantityControl}
+                    {durationControl}
+                    {totalControl}
+                    {realNotice}
+                    {simulationNotice}
+                    {executeControl}
+                    {quickDigits}
+                    {validationNotice}
                     {!reportsOpen&&!mobileLayout&&sessionId&&sessionPanel}
                 </section>
                 <section className='bulk-trader__market-panel' aria-label='Live digit analysis and execution'>
                     <div className='bulk-trader__analysis-header'>
-                <div className='bulk-trader__live'>
-                    <h2>Digit circles</h2><span className='bulk-trader__market-name'>{chosenMarket?.label || market}</span>
-                    <strong>{currentPrice}</strong>
-                    <span role='status' className='bulk-trader__analysis-status'>
-                        {sampleCount}/{sampleSize} ticks · {analysis.status}
-                    </span>
-                    {analysis.error && <span>{analysis.error}</span>}
-                </div>
-
-                        <div className='bulk-trader__analysis-control'>
-                    <label>Analysis ticks
-                        <select value={customAnalysis ? 'custom' : sampleSize} onChange={e => {
-                            const value = e.target.value;
-                            setCustomAnalysis(value === 'custom');
-                            if (value !== 'custom') setSampleSize(value);
-                            else setCustomDraft(sampleSize);
-                        }}>
-                            {ANALYSIS_PRESETS.map(n => <option key={n} value={n}>{n.toLocaleString('en-US')}</option>)}
-                            <option value='custom'>Custom</option>
-                        </select>
-                        {customAnalysis && <span className='bulk-trader__custom-analysis'>
-                            <input aria-label='Custom analysis ticks' type='number' min='10' max='5000' step='1'
-                                value={customDraft} onChange={e => setCustomDraft(e.target.value)} />
-                            <button type='button' disabled={!validSampleSize(customDraft)}
-                                onClick={() => setSampleSize(String(Number(customDraft)))}>Apply</button>
-                        </span>}
-                    </label>
-
-                        </div>
+                {liveControl}
+                    {sampleControl}
                     </div>
-                    <div className='bulk-trader__analysis-body'>
-                <div className='bulk-trader__digits'>
-                    {counts.map((count, digit) => {
-                        const rank = topThree[0] === digit ? 'top' : topThree[1] === digit ? 'second' :
-                            topThree[2] === digit ? 'third' : lowest === digit ? 'least' : '';
-                        const latest = digit === lastDigit;
-                        const rankLabel = {top:'1st',second:'2nd',third:'3rd',least:'Least frequent'}[rank];
-                        return <div key={digit} className='bulk-trader__digit-cell'>
-                            <span className='bulk-trader__tick-indicator' aria-hidden='true'>
-                                {latest && <svg viewBox='0 0 28 20' focusable='false'><path d='M1 1H27L14 19Z' fill='currentColor'/></svg>}
-                            </span>
-                            <div className={`bulk-trader__digit${rank ? ' bulk-trader__digit--'+rank : ''}`}
-                                role='img' aria-label={`Digit ${digit}: ${percentage(count)}${rankLabel?', '+rankLabel:''}${latest?', latest tick':''}`}
-                                title={count+' of '+sampleCount+' ticks'+(rankLabel?' · '+rankLabel:'')+(latest?' · Latest tick':'')}>
-                                <svg className='bulk-trader__digit-ring' viewBox='0 0 100 100' aria-hidden='true' focusable='false'>
-                                    <circle className='bulk-trader__ring-track' cx='50' cy='50' r='44' fill='none' strokeWidth='5'/>
-                                    {rank && <path className='bulk-trader__ring-arc' d='M 6 50 A 44 44 0 0 1 94 50'
-                                        fill='none' strokeWidth='5' strokeLinecap='round'/>}
-                                </svg>
-                                <b>{digit}</b>
-                                <small>{percentage(count)}</small>
-                            </div>
-                        </div>;
-                    })}
-                </div>
-                <div className='bulk-trader__rank-legend' aria-label='Historical frequency rankings'>
-                    <span className='rank-first'>● 1st</span><span className='rank-second'>● 2nd</span>
-                    <span className='rank-third'>● 3rd</span><span className='rank-least'>● Least</span>
-                </div>
-
-                <div className='bulk-trader__recent' aria-label='Recent market digits'>
-                    {recent.map((digit, index) => (
-                        <span key={index} className={index === recent.length - 1 ? 'bulk-trader__recent-latest' : ''}
-                            aria-label={index === recent.length - 1 ? 'Latest digit ' + digit : 'Digit ' + digit}>
-                            {digit}
-                        </span>
-                    ))}
-                </div>
-                <div className='bulk-trader__analysis-stats'>
-                    <span>Even <b>{percentage(analysis.even)}</b></span>
-                    <span>Odd <b>{percentage(analysis.odd)}</b></span>
-                    <span>0–4 <b>{percentage(analysis.low)}</b></span>
-                    <span>5–9 <b>{percentage(analysis.high)}</b></span>
-                </div>
-                <span className='bulk-trader__frequency-note'>Past ticks · not a prediction</span>
-
-                    </div>
+                    {analysisBody}
                     {executionDock}
                 </section>
-            </div>
+            </div>}
             <BulkReports reportTitle='Trading reports' records={records} journal={journal} accountId={activeAccountId}
                 currency={currency} balance={walletBalance} isRunning={isRunning || isPreflighting || sessionSettling}
                 onReset={resetReport} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} simulated={isSimulated}

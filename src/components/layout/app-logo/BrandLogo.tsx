@@ -1,7 +1,4 @@
-/**
- * Precious Traders emblem supplied by the client (cropped from the provided logo).
- * Render the brand name as text next to it so it remains legible in the header.
- */
+/** Precious Traders brand artwork, with accessible text alongside it. */
 type TBrandLogoProps = {
     width?: number;
     height?: number;
@@ -14,15 +11,15 @@ export const BrandLogo = ({
     height = 36,
     className = '',
 }: TBrandLogoProps) => (
-    <span className={`precious-brand-logo ${className}`} style={{ width, height }} aria-label='Precious Traders'>
+    <span className={`apex-brand-logo ${className}`} style={{ width, height }} aria-label='Precious Traders'>
         <img
-            className='precious-brand-logo__mark'
+            className='apex-brand-logo__mark'
             src='/precious-traders-mark.webp'
             alt=''
-            width={height}
+            width={height * 1.5}
             height={height}
             decoding='async'
         />
-        <span className='precious-brand-logo__text'>Precious Traders</span>
+        <span className='apex-brand-logo__text'>Precious Traders</span>
     </span>
 );

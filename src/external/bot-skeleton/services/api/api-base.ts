@@ -471,6 +471,19 @@ class APIBase {
                 localStorage.setItem('active_loginid', authorizedLoginId);
             }
 
+            // Log the signed-in user's broker accounts after successful authorization,
+            // including real/demo switches. Never log credentials, tokens or balances.
+            // Keep simulated accounts out of these genuine broker diagnostics.
+            if (liveAccount && authorizedLoginId) {
+                console.info('[Deriv] Trading accounts:', accountList.map(account => ({
+                    account_id: account.loginid,
+                    account_type: account.is_virtual ? 'demo' : 'real',
+                    currency: account.currency,
+                    active: account.loginid === authorizedLoginId,
+                })));
+                console.info('[Deriv] Active trading account:', authorizedLoginId);
+            }
+
             if (this.has_active_symbols) {
                 this.toggleRunButton(false);
             } else {

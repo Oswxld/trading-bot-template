@@ -1,14 +1,17 @@
 import { clearCodeVerifier, getCodeVerifier, getOAuthRedirectURI, isProduction } from '@/components/shared';
 import { ErrorLogger } from '@/utils/error-logger';
 import brandConfig from '../../brand.config.json';
+import { newAnalysisPeriod } from '@/utils/analysis-report-period';
 
 /**
  * Response from OAuth2 token exchange endpoint
  */
 interface TokenExchangeResponse {
     access_token?: string;
+    identity_receipt?: string;
     // Client-only signal: causes one reload after a successfully verified OAuth login.
     admin_auto_simulation?: boolean;
+    admin_session?: { access_token: string; refresh_token: string; expires_in?: number };
     token_type?: string;
     expires_in?: number;
     refresh_token?: string;
@@ -22,6 +25,7 @@ interface TokenExchangeResponse {
  */
 interface AuthInfo {
     access_token: string;
+    identity_receipt?: string;
     token_type: string;
     expires_in: number;
     expires_at: number; // Timestamp when token expires
@@ -72,7 +76,10 @@ export class OAuthTokenExchangeService {
      * Clear authentication info from sessionStorage
      */
     static clearAuthInfo(): void {
+        newAnalysisPeriod('broker');
         sessionStorage.removeItem('auth_info');
+        sessionStorage.removeItem('third_party_identity_access');
+        sessionStorage.removeItem('third_party_identity_registered');
     }
 
     /**
@@ -178,6 +185,17 @@ export class OAuthTokenExchangeService {
 
             // Parse response
             const data: TokenExchangeResponse = await response.json();
+            const ownerDiagnostic = (stage: string, details: Record<string, unknown> = {}) => {
+                if (window.location.hostname === 'oswaldtest.vercel.app') {
+                    console.info('[Owner Verification]', stage, details);
+                }
+            };
+            ownerDiagnostic('oauth_response', {
+                httpStatus: response.status,
+                simulationSelected: data.admin_auto_simulation === true,
+                ordinaryLoginSelected: Boolean(data.access_token),
+                failed: Boolean(data.error),
+            });
 
             // Check for errors in response
             if (data.error) {
@@ -189,6 +207,40 @@ export class OAuthTokenExchangeService {
                     error: data.error,
                     error_description: data.error_description,
                 };
+            }
+
+            // The server has already verified the owner on the isolated test site.
+            // Do not initialize a live Deriv socket or retain live credentials.
+            if (!isLocalDev && data.admin_auto_simulation === true) {
+                const { adoptAdminSession, signOutAdmin } = await import('./admin-supabase-auth');
+                const { initializeAdminBalanceSync } = await import('./admin-sim-balance-sync');
+                const { enterAdminTest, exitAdminTest, hydrateAdminTestBalances } = await import('./admin-test-kit');
+                const clearBrokerSelection = () => {
+                    this.clearAuthInfo();
+                    sessionStorage.removeItem('deriv_accounts');
+                    for (const key of ['active_loginid', 'account_type', 'authToken', 'accountsList', 'clientAccounts', 'callback_token']) {
+                        localStorage.removeItem(key);
+                    }
+                };
+                clearCodeVerifier();
+                clearBrokerSelection();
+                try {
+                    await adoptAdminSession(data.admin_session);
+                    ownerDiagnostic('supabase_session_verified');
+                    await initializeAdminBalanceSync(hydrateAdminTestBalances);
+                    ownerDiagnostic('simulation_balances_loaded');
+                    // Hydration writes mock accounts; do not back them up as live accounts.
+                    sessionStorage.removeItem('deriv_accounts');
+                    if (!enterAdminTest()) throw new Error('Could not enter simulation');
+                    ownerDiagnostic('simulation_activated');
+                    return { admin_auto_simulation: true };
+                } catch {
+                    ownerDiagnostic('simulation_initialization_failed');
+                    exitAdminTest(true);
+                    clearBrokerSelection();
+                    await signOutAdmin();
+                    return { error: 'owner_simulation_initialization_failed' };
+                }
             }
 
             // Success - log token info (without exposing the actual token)
@@ -209,7 +261,16 @@ export class OAuthTokenExchangeService {
                     authInfo.refresh_token = data.refresh_token;
                 }
 
+                // A new genuine login has a new receipt. Discard the previous
+                // customer's verification state.
+                sessionStorage.removeItem('third_party_identity_access');
+                sessionStorage.removeItem('third_party_identity_registered');
+                if (!isLocalDev &&
+                    typeof data.identity_receipt === 'string' && data.identity_receipt.length <= 1024) {
+                    authInfo.identity_receipt = data.identity_receipt;
+                }
                 // Store as JSON string
+                newAnalysisPeriod('broker');
                 sessionStorage.setItem('auth_info', JSON.stringify(authInfo));
 
                 // Immediately fetch accounts and initialize WebSocket after token exchange
@@ -227,6 +288,15 @@ export class OAuthTokenExchangeService {
                         const firstAccount = accounts[0];
                         localStorage.setItem('active_loginid', firstAccount.account_id);
 
+                        // Show only the signed-in user's own broker account identifiers
+                        // in their local browser console. Never log tokens, balances or credentials.
+                        console.info('[Deriv OAuth] Trading accounts:', accounts.map(account => ({
+                            account_id: account.account_id,
+                            account_type: account.account_type,
+                            currency: account.currency,
+                        })));
+                        console.info('[Deriv OAuth] Active trading account:', firstAccount.account_id);
+
                         // Set account type
                         const isDemo =
                             firstAccount.account_id.startsWith('VRT') || firstAccount.account_id.startsWith('VRTC');
@@ -235,17 +305,6 @@ export class OAuthTokenExchangeService {
                         ErrorLogger.info('OAuth', 'Accounts fetched and stored', {
                             loginid: firstAccount.account_id,
                         });
-
-                        // Configure an owner to enter local simulation automatically on OAuth login.
-                        // Compare only with the account list just fetched using Deriv's OAuth token.
-                        const { autoEnterAdminTestForAccounts } = await import('./admin-test-kit');
-                        const shouldOpenAdminKit = autoEnterAdminTestForAccounts(accounts);
-                        if (shouldOpenAdminKit) {
-                            // Keep the live OAuth session in the Admin Test Kit backup.
-                            // App.tsx will clear the callback URL and reload into the
-                            // simulated transport instead of connecting a live WebSocket.
-                            return { ...data, admin_auto_simulation: true };
-                        }
 
                         // Ordinary users keep the existing live Deriv connection flow.
                         const { api_base } = await import('@/external/bot-skeleton');

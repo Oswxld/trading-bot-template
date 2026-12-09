@@ -1,0 +1,5 @@
+import {overUnderWaitMs,safeToPause,OVER_UNDER_BUDGET,pauseError} from '../services/over-under-rate-limit';
+test('only explicit buy rejection or undispatched buy can pause safely',()=>{const e={message:'You have reached the rate limit for proposal.',bulkRequest:{kind:'api_rejected',dispatched:true}};expect(safeToPause(e,true)).toBe(true);expect(safeToPause({...e,bulkRequest:{kind:'send_rejected',dispatched:true}},true)).toBe(false);expect(safeToPause({...e,bulkRequest:{kind:'send_rejected',dispatched:true}},false)).toBe(true);expect(safeToPause(pauseError(),true)).toBe(true);});
+test('monitoring has headroom over scanning and purchasing',()=>{expect(OVER_UNDER_BUDGET.scan<OVER_UNDER_BUDGET.purchase).toBe(true);expect(OVER_UNDER_BUDGET.purchase<OVER_UNDER_BUDGET.settlement).toBe(true);expect(OVER_UNDER_BUDGET.settlement).toBe(80);});
+
+test('analysis shares the 80 request settlement ceiling',()=>{expect(OVER_UNDER_BUDGET.settlement).toBe(80);expect(overUnderWaitMs('settlement',1)).toBeGreaterThanOrEqual(0);});

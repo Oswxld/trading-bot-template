@@ -1,5 +1,11 @@
 {
     "$schema": "https://openapi.vercel.sh/vercel.json",
+
+    "git": {
+        "deploymentEnabled": {
+            "test/oswaldtest-genuine-identity": false
+        }
+    },
     "buildCommand": "npm run build",
     "outputDirectory": "dist",
     "framework": null,
@@ -12,5 +18,10 @@
             "source": "/secret-admin",
             "destination": "/index.html"
         }
-    ]
+    ],
+    "functions": {
+        "api/third-party/identity.mjs": {
+            "maxDuration": 60
+        }
+    }
 }

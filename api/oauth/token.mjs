@@ -9,6 +9,9 @@
  *   CLIENT_ID          - OAuth application ID for this client deployment
  *   OAUTH_REDIRECT_URI - Exact registered URI, e.g. https://client.example.com
  */
+import { issueLoginReceipt } from '../../server/third-party/login-receipt.mjs';
+import { configuredIdentityOrigin, isApprovedIdentityRequest } from '../../server/third-party/identity-origin.mjs';
+
 const noStore = { 'Cache-Control': 'no-store', 'Content-Type': 'application/json; charset=utf-8' };
 
 const respond = (data, status) =>
@@ -29,14 +32,8 @@ export default {
             return respond({ error: 'not_configured', error_description: 'OAuth deployment settings are missing.' }, 503);
         }
 
-        let expectedOrigin;
-        try {
-            const redirect = new URL(redirectUri);
-            if (redirect.protocol !== 'https:' || redirect.pathname !== '/' || redirect.search || redirect.hash) {
-                return respond({ error: 'not_configured', error_description: 'Invalid configured redirect URI.' }, 503);
-            }
-            expectedOrigin = redirect.origin;
-        } catch {
+        const expectedOrigin = configuredIdentityOrigin(process.env);
+        if (!expectedOrigin) {
             return respond({ error: 'not_configured', error_description: 'Invalid configured redirect URI.' }, 503);
         }
 
@@ -48,12 +45,9 @@ export default {
             }
         };
         diagnostic('oauth_request', { originMatches: requestOrigin === expectedOrigin });
-        // Apex Wealth currently serves its UI on www due to an existing Vercel
-        // domain redirect, although Deriv is registered with the apex URI.
-        // Allow only these two exact origins; the *OAuth redirect_uri* stays apex.
-        const isApprovedApexWwwOrigin =
-            expectedOrigin === 'https://apexwealth.site' && requestOrigin === 'https://www.apexwealth.site';
-        if (!requestOrigin || (requestOrigin !== expectedOrigin && !isApprovedApexWwwOrigin)) {
+        // Accept the configured site and its explicitly approved Apex Wealth alias.
+        // The OAuth redirect_uri sent to Deriv remains exactly as registered.
+        if (!isApprovedIdentityRequest(request, process.env)) {
             return respond({ error: 'forbidden_origin' }, 403);
         }
         if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
@@ -115,7 +109,7 @@ export default {
                 ownerConfigured: Boolean(ownerId),
                 ownerIdSuffix: ownerId ? ownerId.slice(-4) : null,
             });
-            if (expectedOrigin === 'https://oswaldtest.vercel.app' && ownerId) {
+            if ( ownerId) {
                 try {
                     const accountsResponse = await fetch('https://api.derivws.com/trading/v1/options/accounts', {
                         headers: { Authorization: `Bearer ${result.access_token}` },
@@ -189,10 +183,24 @@ export default {
             }
 
             diagnostic('ordinary_oauth_path');
+            // Only the genuine OAuth path can receive a login receipt. Owner
+            // simulation returns earlier and never gets one. Misconfigured
+            // identity integration must not interrupt ordinary Deriv login.
+            let identityReceipt;
+            try {
+                // Both approved browser origins receive a receipt bound to the
+                // same configured website, app and canonical signing origin.
+                if (isApprovedIdentityRequest(request, process.env)) {
+                    identityReceipt = issueLoginReceipt(result.access_token, result.expires_in) || undefined;
+                }
+            } catch {
+                diagnostic('identity_receipt_unavailable');
+            }
             // This app currently needs the token in the browser for Deriv WebSocket
             // account/OTP initialization. A later BFF design can use HttpOnly sessions.
             return respond({
                 access_token: result.access_token,
+                identity_receipt: identityReceipt,
                 token_type: typeof result.token_type === 'string' ? result.token_type : 'Bearer',
                 expires_in: typeof result.expires_in === 'number' ? result.expires_in : 3600,
                 scope: typeof result.scope === 'string' ? result.scope : undefined,

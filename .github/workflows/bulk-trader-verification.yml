@@ -2,9 +2,10 @@ name: Bulk Trader verification
 
 on:
   push:
-    branches: [develop, 'clients/kevin-forex-trader/develop', 'fix/admin-test-kit-step2-session-state', 'fix/admin-test-kit-step3-market-feed', 'fix/admin-test-kit-step4-contract-lifecycle', 'fix/admin-test-kit-step5-reporting-ledger', 'fix/admin-test-kit-step6-integration']
+    branches: [develop, 'test/oswaldtest-genuine-identity', 'clients/triggersite/develop', 'clients/triggersite/manual-batch-polish', 'clients/kevin-forex-trader/develop', 'fix/admin-test-kit-step2-session-state', 'fix/admin-test-kit-step3-market-feed', 'fix/admin-test-kit-step4-contract-lifecycle', 'fix/admin-test-kit-step5-reporting-ledger', 'fix/admin-test-kit-step6-integration']
     paths:
       - 'src/pages/bulk-trader/**'
+      - 'src/features/digit-analyzer/**'
       - 'src/components/layout/app-logo/**'
       - 'src/components/admin-test-kit/**'
       - 'src/components/layout/footer/**'
@@ -81,7 +82,19 @@ jobs:
       - name: Run all Bulk Trader safety, concurrency and monitoring tests
         run: |
           npx jest \
+            src/components/layout/header/__tests__/account-switcher.spec.tsx \
+            src/features/digit-analyzer/__tests__/analysis-settlement-recovery.test.js \
+            src/features/digit-analyzer/__tests__/analysis-live-settlement.test.js \
+            src/features/digit-analyzer/__tests__/next-digit-order.test.js \
+            src/features/digit-analyzer/__tests__/over-under-rate-limit.test.js \
+            src/pages/bulk-trader/__tests__/analysis-overall-ledger.test.js \
             src/pages/bulk-trader/__tests__/bulk-account-safety.test.js \
+            src/pages/bulk-trader/__tests__/bulk-digit-window.test.js \
+            src/pages/bulk-trader/__tests__/bulk-config.test.js \
+            src/pages/bulk-trader/__tests__/bulk-dispatch.test.js \
+            src/pages/bulk-trader/__tests__/bulk-capacity-execution.test.js \
+            src/pages/bulk-trader/__tests__/bulk-cooldown.test.js \
+            src/pages/bulk-trader/__tests__/bulk-session-risk.test.js \
             src/services/__tests__/admin-test-kit.test.js \
             src/services/__tests__/admin-test-market-feed.test.js \
             src/services/__tests__/admin-test-demonstration.test.js \

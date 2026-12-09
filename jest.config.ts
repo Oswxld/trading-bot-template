@@ -176,7 +176,7 @@ const config: Config = {
     // A map from regular expressions to paths to transformers
     transform: {
         '^.+\\.(ts|tsx)$': 'ts-jest',
-        '^.+\\.(js|jsx)$': 'babel-jest',
+        '^.+\\.(js|jsx|mjs)$': 'babel-jest',
         '^.+\\.xml$': 'jest-transform-stub',
     },
 

@@ -1,0 +1,20 @@
+name: Verify isolated paper wallet realtime lifecycle
+on:
+  push:
+    branches: [test/oswaldtest-owner-simulation]
+  workflow_dispatch:
+jobs:
+  lifecycle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/paper-balance-realtime-machine.test.mjs tests/paper-balance-realtime-controller.test.mjs tests/paper-balance-realtime-transport.test.mjs
+      # Match the repository's existing compatibility workflow (lockfile is out of sync).
+      - run: npm install --no-audit --no-fund --legacy-peer-deps
+        env:
+          HUSKY: '0'
+      - run: npm test -- --runInBand --runTestsByPath src/services/__tests__/admin-sim-balance-sync.test.js
+      - run: npm run build

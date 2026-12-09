@@ -29,8 +29,19 @@ export default defineConfig({
             // Rsbuild CLI loads .env before evaluating this configuration.
             'process.env.APP_ENV': JSON.stringify(process.env.APP_ENV ?? ''),
             'process.env.CLIENT_ID': JSON.stringify(process.env.CLIENT_ID ?? ''),
-            // Public simulation-only owner matcher; does not grant API privileges.
-            'process.env.AUTO_ADMIN_DERIV_ACCOUNT_ID': JSON.stringify(process.env.AUTO_ADMIN_DERIV_ACCOUNT_ID ?? ''),
+            // OAuth callback is public; keep browser authorization and server exchange identical.
+            'process.env.OAUTH_REDIRECT_URI': JSON.stringify(process.env.OAUTH_REDIRECT_URI?.trim() ?? ''),
+            // Expose only the integration-presence boolean, never credentials.
+            // A partially configured integration remains gated (fails closed).
+            'process.env.PUBLIC_ANALYSIS_GATEWAY_ENABLED': JSON.stringify(
+                ['THIRD_PARTY_CLIENT_ID', 'THIRD_PARTY_API_URL', 'THIRD_PARTY_SITE_SIGNING_SECRET']
+                    .some(key => Boolean(process.env[key]?.trim())) ? 'true' : 'false'
+            ),
+            // Public Supabase configuration (never add a service-role secret here).
+            'process.env.PUBLIC_SUPABASE_URL': JSON.stringify(process.env.PUBLIC_SUPABASE_URL ?? ''),
+            'process.env.PUBLIC_SUPABASE_ANON_KEY': JSON.stringify(process.env.PUBLIC_SUPABASE_ANON_KEY ?? ''),
+            // Stable UUID unique per client deployment, for idempotent sync cursors.
+            'process.env.PUBLIC_SIM_CLIENT_ID': JSON.stringify(process.env.PUBLIC_SIM_CLIENT_ID ?? ''),
             // Public partner tracking parameters are embedded only in Deriv's Sign Up redirect.
             'process.env.AFFILIATE_TOKEN': JSON.stringify(process.env.AFFILIATE_TOKEN ?? ''),
             'process.env.AFFILIATE_TOKEN_PARAM': JSON.stringify(process.env.AFFILIATE_TOKEN_PARAM ?? 't'),

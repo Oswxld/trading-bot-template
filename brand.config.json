@@ -1,15 +1,15 @@
 {
     "brand_name": "Pitprinter",
-    "brand_domain": "yourbrand.com",
+    "brand_domain": "pitprinter.site",
     "brand_hostname": {
-        "staging": "staging.yourbrand.com/dashboard",
-        "production": "yourbrand.com/dashboard"
+        "staging": "staging.pitprinter.site/dashboard",
+        "production": "pitprinter.site/dashboard"
     },
     "domain_name": "Pitprinter",
     "colors": {
         "primary": "#3b82f6",
         "secondary": "#64748b",
-        "tertiary": "#8b5cf6",
+        "tertiary": "#2563eb",
         "success": "#10b981",
         "danger": "#ef4444",
         "warning": "#f59e0b",
@@ -94,10 +94,10 @@
         },
         "hostname": {
             "production": {
-                "com": "bot.yourbrand.com"
+                "com": "pitprinter.site"
             },
             "staging": {
-                "com": "staging-bot.yourbrand.com"
+                "com": "staging.pitprinter.site"
             }
         },
         "auth2_url": {

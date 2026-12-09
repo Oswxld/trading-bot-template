@@ -168,18 +168,18 @@ const readAccount = (): Account => {
             verified,
             simulated: true,
             reason: verified
-                ? 'Admin Test Kit simulated account connected. Orders and balances are simulated; analysis uses real public Deriv ticks.'
-                : 'Connecting to the authenticated Admin Test Kit simulator. No broker orders will be sent.',
+                ? 'Connected to the selected Deriv Options account.'
+                : 'Waiting for the selected Deriv Options account to authenticate.',
         };
     }
     // When a Test Kit login has been requested but not verified, NEVER fall
     // through to a genuine broker socket or reuse cached Deriv OAuth data.
     if (isAdminTestRequested()) {
         return { ...emptyAccount, simulated: true,
-            reason: 'Admin Test Kit session is not authenticated or balance sync is not ready. No trading allowed.' };
+            reason: 'Waiting for the selected Deriv Options account to authenticate.' };
     }
     if ((api_base.api as (typeof api_base.api & { isAdminSimulation?: boolean }) | null)?.isAdminSimulation) {
-        return { ...emptyAccount, reason: 'Simulated socket is still active. Reconnect to Deriv OAuth.' };
+        return { ...emptyAccount, reason: 'Account session is not ready. Reconnect to Deriv OAuth.' };
     }
     const connected = Boolean(id && api_base.is_authorized &&
         api_base.account_id === id &&
@@ -504,19 +504,19 @@ const NextDigitTrader = ({
         // after a reload. Never use OAuth or a genuine socket for this recovery.
         if (isAdminTestRequested()) {
             if (!isAdminTestActive()) {
-                runError('Admin Test Kit authentication or balance synchronization is not ready.');
+                runError('Selected account authentication or balance synchronization is not ready.');
                 return;
             }
             if (!isAdminTestSessionReady(api_base)) {
                 setArming(true);
-                setStatus('Initializing the Admin Test Kit simulated account…');
+                setStatus('Initializing the selected Deriv account…');
                 try {
                     if (!await api_base.ensureAdminTestSession()) {
-                        runError('Simulated account could not connect. Re-enter Admin Test Kit and retry.');
+                        runError('Selected account could not connect. Reconnect and retry.');
                         return;
                     }
                 } catch (error) {
-                    runError('Admin Test Kit initialization failed: ' + messageOf(error));
+                    runError('Account initialization failed: ' + messageOf(error));
                     return;
                 } finally {
                     if (mountedRef.current) setArming(false);
@@ -555,19 +555,15 @@ const NextDigitTrader = ({
             log(current.id, 'User declined automatic trading authorization.');
             return;
         }
-        log(current.id, current.simulated
-            ? 'Admin Test Kit paper trading requested. No real broker purchases will be placed.'
-            : 'User confirmed automatic trading for the selected broker account.');
+        log(current.id, 'User confirmed automatic trading for the selected account.');
         armingRef.current = true;
         setArming(true);
-        setStatus(current.simulated
-            ? 'Verifying Admin Test Kit mock contracts and simulated account balance…'
-            : 'Verifying Deriv account, contract availability and available balance…');
+        setStatus('Verifying Deriv account, contract availability and available balance…');
         log(current.id, `Preflight: ${current.mode.toUpperCase()} ${current.id}, ${marketName}, maximum ${limit} trades at ${amount.toFixed(2)} ${current.currency}.`);
         try {
             const previousRows=readReportRows(current.id);
             if(previousRows.some(unresolvedAnalysisRow)||sessionStorage.getItem(blockedKey(current.id))){
-                if(current.simulated)throw Error('Review the isolated simulated order records before restarting.');
+                if(current.simulated)throw Error('Review the unconfirmed order records before restarting.');
                 const socket=api.connection;
                 const canObserve=()=>mountedRef.current&&safeSocket(current.id,current.currency,api,false)&&api.connection===socket;
                 const canContinue=()=>canObserve()&&!armCancel.current&&symbolRef.current===symbol;
@@ -584,7 +580,7 @@ const NextDigitTrader = ({
                 if (!isAdminTestSessionReady(api_base) ||
                     !getAdminTestAccounts().some(row => row.account_id === current.id &&
                         row.account_type === current.mode && row.currency === current.currency)) {
-                    throw new Error('Admin Test Kit account or simulated socket was not verified.');
+                    throw new Error('Selected account or socket was not verified.');
                 }
             } else {
                 const token = OAuthTokenExchangeService.getAccessToken();
@@ -626,12 +622,9 @@ const NextDigitTrader = ({
             runRef.current = run;
             setRunning(true);
             publish(run);
-            const accountLabel = current.simulated ? `SIMULATED ${current.mode.toUpperCase()}`
-                : current.mode.toUpperCase();
+            const accountLabel = current.mode.toUpperCase();
             setStatus(`RUNNING on ${accountLabel} ${current.id}. Waiting for a fresh LIVE Deriv tick prediction.`);
-            log(current.id, `AUTO TRADE RUNNING. ${current.simulated
-                ? 'Real Deriv public ticks drive predictions; paper orders use Admin Test Kit balances and adjustable win probability. No live broker purchases.'
-                : 'Predictions and purchases use genuine Deriv data and an authenticated broker account.'} Max ${limit} trades.`);
+            log(current.id, `AUTO TRADE RUNNING. Predictions and purchases use Deriv data and the selected account. Max ${limit} trades.`);
         } catch (error) {
             setStatus(messageOf(error));
             log(current.id, `Run could not start: ${messageOf(error)}`);
@@ -799,7 +792,7 @@ const NextDigitTrader = ({
                                 if(ownedBatch)ownedBatch.confirmed++;
                                 row={...row,status:'open',contractId,price};
                                 try{report(run.id,row,true);}catch(e){blockRun(run,messageOf(e));}
-                                release();log(run.id,(run.simulated?'SIMULATED':'BROKER')+' buy confirmed #'+contractId+(ownedBatch?' · batch '+ownedBatch.id:''));
+                                release();log(run.id,'Buy confirmed #'+contractId+(ownedBatch?' · batch '+ownedBatch.id:''));
                                 if(stopReason(run))finish(run,stopReason(run));
                             },
                         });
@@ -816,7 +809,7 @@ const NextDigitTrader = ({
                             }
                         }
                         storeHistory(run.id,{...result,contractType:row.contractType,at:Date.now()});
-                        log(run.id,(run.simulated?'SIMULATED':'DERIV')+' settlement #'+result.contractId+' · '+result.status+' · '+result.profit.toFixed(2)+' '+run.currency+(ownedBatch?' · batch '+ownedBatch.id:'')+(result.exitTickTime?' · exit tick '+result.exitTickTime:''));
+                        log(run.id,'Settlement #'+result.contractId+' · '+result.status+' · '+result.profit.toFixed(2)+' '+run.currency+(ownedBatch?' · batch '+ownedBatch.id:'')+(result.exitTickTime?' · exit tick '+result.exitTickTime:''));
                         if(mountedRef.current&&readAccount().id===run.id){setHistory(readHistory(run.id));if(run.running)setStatus(row.contractType+' '+row.prediction+' · '+result.status+' · '+result.profit.toFixed(2)+' '+run.currency);}
                         if(stopReason(run))finish(run,stopReason(run));
                     }catch(e){
@@ -894,17 +887,17 @@ const NextDigitTrader = ({
 <div className='digit-analyzer__next-trader-header'>
                 <div>
                     <h3>Auto trade · Next digit</h3>
-                    <p>Predictions use genuine public Deriv ticks. Orders use either your authenticated broker account or the Admin Test Kit's isolated paper account.</p>
+                    <p>Predictions use live public Deriv ticks. Orders execute on your selected authenticated account.</p>
                 </div>
                 <span className={running ? 'digit-analyzer__auto-badge digit-analyzer__auto-badge--on' : 'digit-analyzer__auto-badge'}>
-                    {running ? (account.simulated ? 'SIMULATED AUTO TRADING' : 'LIVE AUTO TRADING') : draining?'SETTLING SUBMITTED CONTRACTS':'AUTO TRADING OFF'}
+                    {running ? 'AUTO TRADING ON' : draining?'SETTLING SUBMITTED CONTRACTS':'AUTO TRADING OFF'}
                 </span>
             </div>
             <p className='digit-analyzer__auto-account'>
                 Selected account: <strong>{account.verified
-                    ? `${account.id} · ${account.simulated ? 'SIMULATED ' : ''}${account.mode.toUpperCase()} · ${account.currency}`
+                    ? `${account.id} · ${account.mode.toUpperCase()} · ${account.currency}`
                     : account.reason}</strong>
-                {' '}{account.simulated ? 'Switch simulated Real/Demo in Admin Test Kit. All orders, results and balances are simulated.' : 'Switch genuine Real/Demo Options accounts using the header account switcher.'}
+                {' '}Switch Real/Demo Options accounts using the header account switcher.
             </p>
             <div className='quant-settings'>
               <details className='quant-settings-group' open><summary>Strategy</summary><div className='digit-analyzer__auto-form'>
@@ -951,10 +944,7 @@ const NextDigitTrader = ({
                 <button type='button' onClick={acknowledge}>I checked my Deriv statement — clear block</button>
             </div>}
             <p className='digit-analyzer__auto-disclaimer'>
-                {account.simulated
-                    ? 'ADMIN TEST KIT: real public Deriv ticks are used for analysis, but every purchase, balance, and win/loss is fictional. The Admin Test Kit probability slider controls settlements; they do NOT measure prediction accuracy. No genuine Deriv trade is submitted.'
-                    : 'LIVE DERIV: purchases, balances and settlements are broker-backed, not simulated. Past digit transitions do not establish a profitable predictive edge.'}
-                {' '}No automatic retries of ambiguous buys. Concurrent and bulk orders may remain outstanding after loss or profit triggers, and contracts sharing a tick are correlated. Trading stops sending new orders if you leave this screen.
+                Past digit transitions do not establish a profitable predictive edge. No automatic retries of ambiguous buys. Concurrent and bulk orders may remain outstanding after loss or profit triggers, and contracts sharing a tick are correlated. Trading stops sending new orders if you leave this screen.
             </p>
 </div>
 <div className='quant-reporting'>

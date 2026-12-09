@@ -29,6 +29,8 @@ export default defineConfig({
             // Rsbuild CLI loads .env before evaluating this configuration.
             'process.env.APP_ENV': JSON.stringify(process.env.APP_ENV ?? ''),
             'process.env.CLIENT_ID': JSON.stringify(process.env.CLIENT_ID ?? ''),
+            // OAuth callback is public; keep browser authorization and server exchange identical.
+            'process.env.OAUTH_REDIRECT_URI': JSON.stringify(process.env.OAUTH_REDIRECT_URI?.trim() ?? ''),
             // Expose only the integration-presence boolean, never credentials.
             // A partially configured integration remains gated (fails closed).
             'process.env.PUBLIC_ANALYSIS_GATEWAY_ENABLED': JSON.stringify(

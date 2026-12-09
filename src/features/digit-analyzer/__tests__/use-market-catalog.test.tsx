@@ -106,6 +106,29 @@ describe('useMarketCatalog integration', () => {
         expect(client.requests).toEqual([{ active_symbols: 'full' }]);
     });
 
+    it('exposes standard and one-second Volatility indices returned by the broker', async () => {
+        const client = new FakeCatalogClient(async () => ({
+            msg_type: 'active_symbols',
+            active_symbols: ['R_10', 'R_25', 'R_50', 'R_75', 'R_100', '1HZ10V', '1HZ25V', '1HZ50V', '1HZ75V', '1HZ100V', '1HZ150V', '1HZ250V', 'BOOM1000', 'R_200'].map(symbol => ({
+                ...sampleCatalog[0],
+                underlying_symbol: symbol,
+                underlying_symbol_name: symbol,
+            })),
+        }));
+        const factory = () => client.asClient();
+        const { result } = renderHook(() => useMarketCatalog(factory));
+        await waitFor(() => expect(result.current.phase).toBe('ready'));
+        expect(result.current.markets.map(market => market.symbol).sort()).toEqual(
+            ['1HZ100V', '1HZ10V', '1HZ150V', '1HZ250V', '1HZ25V', '1HZ50V', '1HZ75V', 'R_10', 'R_100', 'R_25', 'R_50', 'R_75']
+        );
+        act(() => result.current.selectMarket('1HZ100V'));
+        expect(result.current.selectedSymbol).toBe('1HZ100V');
+        act(() => result.current.selectMarket('BOOM1000'));
+        expect(result.current.selectedSymbol).toBe('1HZ100V');
+        act(() => result.current.selectMarket('R_75'));
+        expect(result.current.selectedSymbol).toBe('R_75');
+    });
+
     it('reports an empty catalog when all markets are unavailable', async () => {
         const closed = new FakeCatalogClient(async () => ({
             msg_type: 'active_symbols',

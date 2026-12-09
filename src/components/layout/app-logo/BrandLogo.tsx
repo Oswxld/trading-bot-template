@@ -1,7 +1,4 @@
-/**
- * Client-provided Pipprinter candlestick P mark, optimized for the header.
- * Rendering the wordmark as text keeps it crisp and readable.
- */
+/** Pipprinter brand artwork, with accessible text alongside it. */
 type TBrandLogoProps = {
     width?: number;
     height?: number;
@@ -10,19 +7,19 @@ type TBrandLogoProps = {
 };
 
 export const BrandLogo = ({
-    width = 180,
+    width = 210,
     height = 36,
     className = '',
 }: TBrandLogoProps) => (
-    <span className={`pipprinter-brand-logo ${className}`} style={{ width, height }} aria-label='Pipprinter'>
+    <span className={`apex-brand-logo ${className}`} style={{ width, height }} aria-label='Pipprinter'>
         <img
-            className='pipprinter-brand-logo__mark'
+            className='apex-brand-logo__mark'
             src='/pipprinter-mark.jpg'
             alt=''
-            width={height}
+            width={height * 1.5}
             height={height}
             decoding='async'
         />
-        <span className='pipprinter-brand-logo__text'>Pipprinter</span>
+        <span className='apex-brand-logo__text'>Pipprinter</span>
     </span>
 );

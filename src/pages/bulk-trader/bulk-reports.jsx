@@ -1,4 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import AnalysisSessionMonitor from './analysis-session-monitor';
+import AnalysisWallet from './analysis-wallet';
+import './analysis-session-monitor.scss';
 import DraggableResizeWrapper from '@/components/draggable/draggable-resize-wrapper';
 import { StatisticsSummary } from '@/components/run-panel/run-panel';
 import { MarketIcon } from '@/components/market/market-icon';
@@ -7,6 +11,7 @@ import { TransactionFieldLoader } from '@/components/transactions/transaction-lo
 import { LegacyRadioOffIcon, LegacyRadioOnIcon } from '@deriv/quill-icons';
 import { realizedPayoutForRecord } from './bulk-contract-monitor';
 import { isBulkRowAwaitingData } from './bulk-trade-records';
+import { getSessionMetrics } from './bulk-session-risk';
 import './bulk-reports.scss';
 
 // A bulk purchase is not a Deriv Bot run. Render the existing Deriv Drawer,
@@ -33,7 +38,7 @@ const BULK_TRADE_TYPE_CODES = {
 };
 const resolveTradeTypeCode = value => {
     const label = String(value || '');
-    return BULK_TRADE_TYPE_CODES[label] || Object.values(BULK_TRADE_TYPE_CODES)
+    return BULK_TRADE_TYPE_CODES[label] || BULK_TRADE_TYPE_CODES[label.replace(/^(Over|Under) [0-9]$/, '$1')] || Object.values(BULK_TRADE_TYPE_CODES)
         .find(code => code === label.toUpperCase()) || null;
 };
 
@@ -224,11 +229,74 @@ const exportCsv = (records, currency) => {
     URL.revokeObjectURL(url);
 };
 
-function BulkReports({ records, journal, accountId, currency, balance, isRunning, onReset, reportsOpen, onReportsToggle }) {
+function BulkReports({ records, journal, accountId, currency, balance, isRunning, onReset, reportsOpen, onReportsToggle, reportTitle = 'Bulk Trader Reports', emptyMessage = 'No bulk trades yet. Select an account and place a trade to see its summary.', inline = false, simulated = false, analysisSession = null, expandRequest = 0, terminalSessionPanel = null, terminalLayout = false, terminalMobile = false, terminalSessionKey = null, terminalMobileSummary = null, simpleLayout = false, softTraderTheme = false, mobileInitialSection = 0, onStop = null, stopLabel = '', resetMessage = 'Reset the bulk trader report for this account? This only clears this website\'s local report. Deriv account statements are not changed.' }) {
     const [active, setActive] = useState(0);
     const [detail, setDetail] = useState(false);
     const [maximized, setMaximized] = useState(false);
     const [showInfo, setShowInfo] = useState(false);
+    useEffect(() => {
+        if (!terminalMobile) return;
+        setMaximized(false);
+        if(!simpleLayout)setActive(0);
+    }, [terminalMobile, terminalSessionKey, simpleLayout]);
+    useEffect(() => {
+        if (terminalMobile && !reportsOpen) setMaximized(false);
+    }, [terminalMobile, reportsOpen]);
+    const fullMobile = terminalMobile && simpleLayout && reportsOpen;
+    const mobileCollapsed = terminalMobile && !simpleLayout && !maximized;
+    const mobileStats = terminalMobileSummary || {profit:0,confirmed:0,settled:0,open:0,total:0,completed:0};
+    const mobileProfit = Number(mobileStats.profit);
+    const mobileProfitText = (mobileProfit > 0 ? '+' : '') + (Number.isFinite(mobileProfit) ? mobileProfit.toFixed(2) : '—') + ' ' + currency;
+    useEffect(() => {
+        if (!analysisSession || !expandRequest) return;
+        setActive(0);
+        setMaximized(true);
+        setDetail(false);
+        setShowInfo(false);
+        // Only an explicit Run request expands and selects Summary again.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [expandRequest]);
+    const expandedAnalysis = !!analysisSession && maximized && reportsOpen;
+    const [viewport, setViewport] = useState(null);
+    const mobileDialogRef = useRef(null);
+    const closeMobileRef = useRef(onReportsToggle);
+    closeMobileRef.current=onReportsToggle;
+    const fullscreen = expandedAnalysis || fullMobile;
+    useEffect(() => {
+        if (!fullscreen || typeof window === 'undefined') return;
+        const v = window.visualViewport;
+        const update = () => setViewport({top:v?.offsetTop||0,left:v?.offsetLeft||0,width:v?.width||window.innerWidth,height:v?.height||window.innerHeight});
+        update();
+        window.addEventListener('resize', update);
+        v?.addEventListener('resize',update); v?.addEventListener('scroll',update);
+        return () => { window.removeEventListener('resize',update); v?.removeEventListener('resize',update); v?.removeEventListener('scroll',update); };
+    }, [fullscreen]);
+    useEffect(()=>{
+        if(!fullMobile)return;
+        const previous=document.activeElement;
+        const root=document.getElementById('root');
+        const wasInert=root?.inert;
+        if(root)root.inert=true;
+        const dialog=mobileDialogRef.current;
+        dialog?.querySelector('button')?.focus();
+        const onKey=event=>{
+            if(event.key==='Escape'){event.preventDefault();closeMobileRef.current(false);}
+            if(event.key==='Tab'&&dialog){
+                const controls=[...dialog.querySelectorAll('button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), [tabindex="0"]')].filter(node=>!node.closest('[hidden]'));
+                if(!controls.length){event.preventDefault();dialog.focus();return;}
+                if(event.shiftKey&&document.activeElement===controls[0]){event.preventDefault();controls.at(-1).focus();}
+                else if(!event.shiftKey&&document.activeElement===controls.at(-1)){event.preventDefault();controls[0].focus();}
+            }
+        };
+        document.addEventListener('keydown',onKey);
+        return ()=>{document.removeEventListener('keydown',onKey);if(root)root.inert=wasInert||false;if(previous?.isConnected)previous.focus();};
+    },[fullMobile]);
+    useEffect(()=>{
+        if(!terminalMobile||!simpleLayout)return;
+        if(fullMobile)setActive([0,1,2].includes(mobileInitialSection)?mobileInitialSection:0);
+        setDetail(false);
+        setShowInfo(false);
+    },[fullMobile,terminalMobile,simpleLayout,mobileInitialSection]);
 
     const confirmed = records.filter(r => r.contractId && ['open', 'won', 'lost'].includes(r.status));
     const settled = records.filter(r => r.contractId && ['won', 'lost'].includes(r.status));
@@ -243,10 +311,12 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
     const mostRecent = records.find(item => isBulkRowAwaitingData(item) ||
         isSettled(item)) || confirmed[0];
     const sections = ['Summary', 'Transactions', 'Journal'];
+    const overall = simpleLayout ? getSessionMetrics(records.map(row=>({...row,sessionId:'overall-report'})), 'overall-report') : null;
+    const profitText = value => (value>0?'+':'')+amount(value,currency);
 
     const onClear = () => {
         if (isRunning) return;
-        if (window.confirm('Reset the bulk trader report for this account? This only clears this website\'s local report. Deriv account statements are not changed.')) {
+        if (window.confirm(resetMessage)) {
             onReset();
         }
     };
@@ -255,37 +325,79 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
     // The previous nested, fixed-position Deriv Drawer could show an empty
     // white overlay because of inherited height/overflow/transform rules.
     // The tabs, stats and draggable detail modal are still the same experience.
-    return (
+    const content = (
         <>
             {reportsOpen && <aside
                 id='bulk-reports-panel'
-                className={`bulk-reports__panel${maximized ? ' bulk-reports__panel--maximized' : ''}`}
-                aria-label='Bulk Trader reports'
+                className={`bulk-reports__panel${maximized && !terminalMobile ? ' bulk-reports__panel--maximized' : ''}${analysisSession ? ' quant-analysis-report' : ''}${terminalLayout ? ' bulk-reports__panel--terminal' : ''}${terminalMobile ? (mobileCollapsed ? ' bulk-reports__panel--terminal-mobile-collapsed' : ' bulk-reports__panel--terminal-mobile-expanded') : ''}`}
+                aria-label={reportTitle}
+                style={inline && !maximized ? {
+                    position: 'relative', inset: 'auto', top: 'auto', right: 'auto',
+                    bottom: 'auto', left: 'auto', width: '100%', maxWidth: '100%',
+                    height: 'min(660px, 72vh)', minHeight: '340px', maxHeight: 'none',
+                    zIndex: 1,
+                } : undefined}
             >
-                <header className='bulk-reports__header'>
-                    <strong>Bulk Trader Reports</strong>
+                {fullMobile && <header className='bulk-reports__mobile-header'>
+                    <button type='button' onClick={()=>onReportsToggle(false)} aria-label='Back to trading'>‹ Back</button>
+                    <strong>Trading activity</strong>
+                    {onStop&&stopLabel&&<button className='bulk-reports__mobile-stop' type='button' onClick={onStop}>{stopLabel}</button>}
+                </header>}
+                {!simpleLayout && <header className='bulk-reports__header'>
+                    <strong>{reportTitle}</strong>
                     <div className='bulk-reports__header-actions'>
                         <button type='button' onClick={() => setMaximized(value => !value)}
-                            aria-label={maximized ? 'Restore reports size' : 'Expand reports'}
+                            aria-expanded={terminalMobile ? maximized : undefined}
+                            aria-label={terminalMobile && maximized ? 'Collapse activity' : maximized ? 'Restore reports size' : 'Expand reports'}
                             title={maximized ? 'Restore size' : 'Expand reports'}>
-                            {maximized ? 'Restore' : 'Expand'}
+                            {maximized ? (terminalMobile ? 'Collapse' : 'Restore') : 'Expand'}
                         </button>
                         <button type='button' onClick={() => { setMaximized(false); onReportsToggle(false); }}
                             aria-label='Hide Bulk Trader reports'>✕</button>
                     </div>
-                </header>
+                </header>}
 
+                {terminalMobile && !simpleLayout && <div className='bulk-reports__mobile-snapshot'>
+                    <button type='button' aria-label={mobileCollapsed ? 'Expand activity summary' : 'Collapse activity summary'}
+                        aria-expanded={!mobileCollapsed} onClick={() => setMaximized(value => !value)}>
+                        <span className={mobileProfit > 0 ? 'bulk-reports__profit' : mobileProfit < 0 ? 'bulk-reports__loss' : ''}>
+                            <small>Session P/L</small><b>{mobileProfitText}</b>
+                        </span>
+                        <span><small>Confirmed / settled</small><b>{mobileStats.confirmed}/{mobileStats.settled}</b></span>
+                        <span><small>Open</small><b>{mobileStats.open}</b></span>
+                        <span><small>{mobileStats.running ? 'Remaining' : 'Processed'}</small><b>{mobileStats.running ? Math.max(0,mobileStats.total-mobileStats.completed) : mobileStats.completed}/{mobileStats.total}</b></span>
+                        <span className='bulk-reports__mobile-chevron' aria-hidden='true'>{mobileCollapsed ? '⌃' : '⌄'}</span>
+                    </button>
+                </div>}
+                {!mobileCollapsed && <>
+                {expandedAnalysis && <AnalysisWallet session={analysisSession} currency={currency} simulated={simulated}/>}
                 <nav className='bulk-reports__tabs' aria-label='Bulk trading report sections'>
                     {sections.map((section, index) => (
                         <button key={section} type='button'
                             className={active === index ? 'bulk-reports__tab bulk-reports__tab--active' : 'bulk-reports__tab'}
                             aria-current={active === index ? 'page' : undefined}
-                            onClick={() => setActive(index)}>{section}</button>
+                            onClick={() => { setActive(index); if(fullMobile)setDetail(false); }}>{section}</button>
                     ))}
                 </nav>
 
                 <div className='bulk-reports__panel-body'>
-                    {active === 0 && <div className='bulk-reports__summary'>
+                    {active === 0 && terminalSessionPanel}
+                    {active === 0 && simpleLayout && <section className='bulk-reports__overall-summary' aria-label='Overall recorded results'>
+                        <header><h3>Overall results</h3><button type='button' onClick={()=>setShowInfo(true)} aria-label='About overall results' title='About these statistics'>ⓘ</button></header>
+                        <div className='bulk-reports__net-result'><span>Net profit / loss</span><strong className={overall.netProfit>0?'bulk-reports__profit':overall.netProfit<0?'bulk-reports__loss':''}>{profitText(overall.netProfit)}</strong></div>
+                        <dl className='bulk-reports__metric-list'>
+                            <div><dt>Trades purchased</dt><dd>{overall.confirmed}</dd></div>
+                            <div><dt>Settled</dt><dd>{overall.settled}</dd></div>
+                            <div><dt>Open contracts</dt><dd>{overall.open}</dd></div>
+                            <div><dt>Won / lost</dt><dd><span className='bulk-reports__profit'>{overall.wins}</span> / <span className='bulk-reports__loss'>{overall.losses}</span></dd></div>
+                            <div><dt>Win rate</dt><dd>{overall.winRate===null?'—':overall.winRate.toFixed(1)+'%'}</dd></div>
+                            <div><dt>Total stake</dt><dd>{amount(overall.totalStake,currency)}</dd></div>
+                            <div><dt>Total payout</dt><dd>{amount(overall.totalPayout,currency)}</dd></div>
+                        </dl>
+                        {(overall.unconfirmed>0||overall.unverified>0)&&<p className='bulk-reports__verification-note' role='alert'>{overall.unconfirmed+overall.unverified} order(s) require verification. Check the Deriv statement.</p>}
+                        {!records.length&&<p className='bulk-reports__empty-summary'>No trades recorded yet.</p>}
+                    </section>}
+                    {active === 0 && !simpleLayout && <div className='bulk-reports__summary'>
                         {mostRecent ? <>
                             <span className={mostRecent.status === 'won' ? 'bulk-reports__profit' : mostRecent.status === 'lost' ? 'bulk-reports__loss' : ''}>
                                 {isSettled(mostRecent) ? '⚑ Closed' :
@@ -301,16 +413,20 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                             <small>{mostRecent.contractId
                                 ? `Contract ${mostRecent.contractId}`
                                 : 'Waiting for Deriv purchase confirmation'}</small>
-                        </> : <span>No bulk trades yet. Select an account and place a trade to see its summary.</span>}
+                        </> : <span>{emptyMessage}</span>}
                     </div>}
 
                     {active === 1 && <div className='bulk-reports__transactions'>
-                        <div className='bulk-reports__actions'>
+                        {fullMobile&&detail ? <div className='bulk-reports__mobile-detail' aria-label='Transactions detailed summary'>
+                            <header><button type='button' onClick={()=>setDetail(false)}>‹ Back to transactions</button><strong>Transaction details</strong></header>
+                            <TradesTable records={records} currency={currency} detailed />
+                        </div> : <><div className='bulk-reports__actions'>
                             <button type='button' onClick={() => exportCsv(records, currency)}
                                 disabled={!records.length}>Download</button>
                             <button type='button' onClick={() => setDetail(true)}>View Detail</button>
                         </div>
                         <TradesTable records={records} currency={currency} />
+                        </>}
                     </div>}
 
                     {active === 2 && <div className='bulk-reports__journal'>
@@ -323,7 +439,9 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                     </div>}
                 </div>
 
-                {active !== 2 && <div className='bulk-reports__stats'>
+                {expandedAnalysis && <AnalysisSessionMonitor session={analysisSession} currency={currency} simulated={simulated} onInfo={()=>setShowInfo(true)} onReset={onClear} canReset={!!(records.length || journal.length) && !isRunning}/>}
+                {!simpleLayout && (!analysisSession || !expandedAnalysis) && active !== 2 && <div className='bulk-reports__stats'>
+                    {terminalLayout && <h3 className='bulk-reports__overall-heading'>{simpleLayout?'Overall results':'Overall recorded performance'}</h3>}
                     <StatisticsSummary
                         currency={currency}
                         is_mobile={false}
@@ -337,12 +455,13 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                     />
                 </div>}
 
-                <footer className='bulk-reports__footer'>
+                {!expandedAnalysis && <footer className='bulk-reports__footer'>
                     <button type='button' onClick={onClear} disabled={(!records.length && !journal.length) || isRunning}>Reset</button>
-                </footer>
+                </footer>}
+                </>}
             </aside>}
 
-            {detail && <DraggableResizeWrapper boundary='.main'
+            {detail && !(terminalMobile&&simpleLayout) && <DraggableResizeWrapper boundary={expandedAnalysis?'.quant-fullscreen-report':'.main'}
                 header='Transactions detailed summary'
                 onClose={() => setDetail(false)}
                 modalWidth={880} modalHeight={430} minWidth={320} minHeight={320} enableResizing>
@@ -362,15 +481,19 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                 </div>
             </DraggableResizeWrapper>}
 
-            {showInfo && <div className='bulk-reports__info-overlay' role='presentation' onClick={() => setShowInfo(false)}>
+            {showInfo && (!(terminalMobile&&simpleLayout)||fullMobile) && <div className='bulk-reports__info-overlay' role='presentation' onClick={() => setShowInfo(false)}>
                 <div className='bulk-reports__info-dialog' role='dialog' aria-modal='true' aria-label='Statistics information' onClick={e => e.stopPropagation()}>
                     <button type='button' onClick={() => setShowInfo(false)} aria-label='Close'>×</button>
                     <h3>About these statistics</h3>
-                    <p>These statistics are for purchases placed with this Bulk Trader only. Total stake is the cost of confirmed contracts. Total payout is the realized return calculated from the confirmed buy price plus Deriv's settled profit, not the potential payout quoted before settlement. Profit/loss counts verified settled contracts only; Deriv's account statement remains authoritative.</p>
+                    {expandedAnalysis?<p>Current execution and overall performance are separate. Overall figures accumulate confirmed Analyser orders across both modes in this browser tab's authenticated login period; they exclude external trades, transfers and deposits. Total payout and win rate count settled contracts only. Transactions and detailed reports may include earlier locally retained orders. The markup estimate is 3% of realised payout, not verified commission or an additional deduction. The Deriv statement remains authoritative.</p>:<p>These statistics are for purchases placed with this Bulk Trader only. Total stake is the cost of confirmed contracts. Total payout is the realized return calculated from the confirmed buy price plus Deriv's settled profit, not the potential payout quoted before settlement. Profit/loss counts verified settled contracts only; Deriv's account statement remains authoritative.</p>}
                 </div>
             </div>}
         </>
     );
+    if(fullMobile && typeof document!=='undefined')return createPortal(<div ref={mobileDialogRef} role='dialog' aria-modal='true' aria-label='Trading activity' tabIndex={-1} className={`bulk-reports__fullscreen${softTraderTheme?' bulk-reports__fullscreen--soft-trader':''}`} style={viewport||undefined}>{content}</div>,document.body);
+    return expandedAnalysis && typeof document !== 'undefined'
+        ? createPortal(<div className='quant-fullscreen-report' style={viewport || undefined}>{content}</div>,document.body)
+        : content;
 }
 
 export default BulkReports;

@@ -220,16 +220,13 @@ export const clearCSRFToken = (): void => {
 };
 
 /**
- * Exact public OAuth callback registered with Deriv for Apex Wealth.
- * The Vercel apex-to-www redirect is currently enabled, so users visit www,
- * but authorization and code exchange must both use the registered apex URL.
- * Other hosts (including localhost) keep their own origin for development.
+ * Use the exact Deriv-registered callback from this deployment, including
+ * its original www/non-www form and any trailing slash. Local development
+ * retains its own origin. The server independently enforces its origin policy.
  */
 export const getOAuthRedirectURI = (): string => {
-    if (['apexwealth.site', 'www.apexwealth.site'].includes(window.location.hostname)) {
-        return 'https://apexwealth.site';
-    }
-    return window.location.origin;
+    if (['localhost', '127.0.0.1'].includes(window.location.hostname)) return window.location.origin;
+    return process.env.OAUTH_REDIRECT_URI?.trim() || window.location.origin;
 };
 
 export const generateOAuthURL = async (prompt?: string) => {
@@ -254,10 +251,8 @@ export const generateOAuthURL = async (prompt?: string) => {
             storeCodeVerifier(codeVerifier);
 
             // Build redirect URL
-            // On Apex Wealth, the public apex URL is the Deriv-registered callback.
-            // Vercel currently forwards that URL to www; the browser retains its
-            // PKCE/CSRF data on www and gets the same callback query parameters.
-            // OAuth must still advertise the registered (non-www) URI.
+            // Use the configured registered callback even when the browser is
+            // served on its www/non-www counterpart. Preserve PKCE and CSRF.
             const redirectUrl = getOAuthRedirectURI();
             const scopes = 'trade';
 

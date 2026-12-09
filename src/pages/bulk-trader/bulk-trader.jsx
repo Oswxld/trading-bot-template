@@ -531,7 +531,7 @@ const BulkTrader = observer(() => {
         if (runRef.current) {
             // Keep the action interactive so a second tap explains why the
             // previous batch has not finished, instead of silently doing nothing.
-            setReportsOpen(true);
+            if(!mobileLayout)setReportsOpen(true);
             setMessage('The previous batch is still processing its outstanding requests. Wait for its completion summary before starting another batch, or press Stop.');
             return;
         }
@@ -661,10 +661,10 @@ const BulkTrader = observer(() => {
 
         runRef.current = true;
         stopRef.current = false;
-        // Reveal the existing Summary / Transactions / Journal panel as soon
-        // as a confirmed, validated batch starts (including on mobile).
-        // Do not open it when preflight or configuration validation fails.
-        setReportsOpen(true);
+        // Desktop still opens reports on execution. Mobile keeps the live
+        // workspace and persistent batch summary accessible instead of opening
+        // a full-screen modal over the controls; detailed reports are on demand.
+        if(!mobileLayout)setReportsOpen(true);
         setStatus('running');
         setProgress(0);
         setInFlight(0);
@@ -1080,10 +1080,36 @@ const BulkTrader = observer(() => {
             {mobileLayout&&apiStatus}
             {!mobileLayout&&isPreflighting&&!isRunning&&<button className='bulk-trader__stop' type='button' onClick={stop}>Cancel queued trade</button>}
             {!mobileLayout&&isRunning&&<button className='bulk-trader__stop' type='button' onClick={stop}>Stop · {progress}/{sessionProgress.total}</button>}
-            {message&&<p className='bulk-trader__feedback' role='status' aria-live='polite'>{message}</p>}
+            {!mobileLayout&&message&&<p className='bulk-trader__feedback' role='status' aria-live='polite'>{message}</p>}
         </div>
     );
 
+    const requestedBatch = sessionDetails?.total || 0;
+    const confirmedBatch = sessionMetrics.confirmed;
+    const batchProfit = sessionMetrics.netProfit;
+    const batchCurrency = sessionDetails?.currency || currency;
+    const mobileExecutionDock = (
+        <section className='bulk-trader__mobile-bottom-dock' aria-label='Mobile execution dock'>
+            <div className='bulk-trader__mobile-batch-metrics'>
+                <div><small>Batch P/L</small><strong className={batchProfit>0?'is-positive':batchProfit<0?'is-negative':''}>{sessionId?(batchProfit>0?'+':'')+batchProfit.toFixed(2)+' '+batchCurrency:'—'}</strong></div>
+                <div><small>Purchased / requested</small><strong className='bulk-trader__mobile-purchase-count' data-testid='mobile-purchase-count'>{confirmedBatch}/{requestedBatch||'—'}</strong></div>
+                <div><small>Requested stake</small><strong>{valid?exposure.toFixed(2):'—'} {currency}</strong></div>
+            </div>
+            {requestedBatch>0&&<progress className='bulk-trader__mobile-purchase-progress' aria-label='Confirmed purchases out of requested' max={requestedBatch} value={Math.min(confirmedBatch,requestedBatch)}/>}
+            {sessionId&&!isRunning&&!isPreflighting&&confirmedBatch<requestedBatch&&<small className='bulk-trader__mobile-partial-note'>{sessionMetrics.unconfirmed>0?'Unconfirmed purchases — check account statement.':'Batch closed. Remaining orders not queued.'}</small>}
+            {sessionId&&sessionMetrics.unconfirmed>0&&(isRunning||isPreflighting)&&<small className='bulk-trader__mobile-partial-note'>Unconfirmed purchases — check account statement.</small>}
+            {message&&<p className='bulk-trader__feedback bulk-trader__mobile-feedback' role='status' aria-live='polite'>{message}</p>}
+            <div className='bulk-trader__mobile-dock-actions'>
+                <button className='bulk-trader__execute' type='button' disabled={!canExecute||configLocked} onClick={()=>begin(tradeType,selectedLabel)}>
+                    <span>Execute ×{valid?numberTrades:'—'}</span><small>{valid?exposure.toFixed(2)+' '+currency:'—'}{isReal&&!isSimulated?' · REAL':isSimulated?' · SIMULATED':''}</small>
+                </button>
+                <button className='bulk-trader__mobile-dock-stop' type='button' disabled={!configLocked} onClick={stop}
+                    aria-label={isPreflighting&&!isRunning?'Cancel queued trade':isRunning?'Stop · '+progress+'/'+requestedBatch:'Stop'}>
+                    {isPreflighting&&!isRunning?'Cancel':'Stop'}{isRunning&&<small>{progress}/{requestedBatch}</small>}
+                </button>
+            </div>
+        </section>
+    );
     return (
         <section className={`bulk-trader bulk-trader--terminal bulk-trader--friendly${mobileLayout ? ' bulk-trader--mobile-terminal' : ''}${reportsOpen ? ' bulk-trader--reports-open' : ''}`} aria-label='Bulk Trader'>
                 <div className='bulk-trader__report-toolbar'>
@@ -1102,8 +1128,6 @@ const BulkTrader = observer(() => {
                         {reportsOpen ? 'Hide reports' : mobileLayout ? 'Reports' : 'View Summary / Transactions / Journal'}
                         <span aria-hidden='true'>{reportsOpen ? '›' : '‹'}</span>
                     </button>
-                    {mobileLayout&&isPreflighting&&!isRunning&&<button className='bulk-trader__toolbar-stop' type='button' onClick={stop}>Cancel queued trade</button>}
-                    {mobileLayout&&isRunning&&<button className='bulk-trader__toolbar-stop' type='button' onClick={stop}>Stop · {progress}/{sessionProgress.total}</button>}
                 </div>
 
             {mobileLayout ? <div className='bulk-trader__workspace bulk-trader__mobile-workspace'>
@@ -1122,7 +1146,6 @@ const BulkTrader = observer(() => {
                     {quickDigits}
                     {validationNotice}
                     {executionDock}
-                    {executeControl}
                 </section>
             </div> : <div className='bulk-trader__workspace'>
                 <section className='bulk-trader__configuration' aria-label='Trading configuration'>
@@ -1151,6 +1174,7 @@ const BulkTrader = observer(() => {
                     {executionDock}
                 </section>
             </div>}
+            {mobileLayout&&mobileExecutionDock}
             <BulkReports reportTitle='Trading reports' records={records} journal={journal} accountId={activeAccountId}
                 currency={currency} balance={walletBalance} isRunning={isRunning || isPreflighting || sessionSettling}
                 onReset={resetReport} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} simulated={isSimulated}

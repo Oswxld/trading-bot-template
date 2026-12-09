@@ -206,7 +206,7 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         ['Over', 'DIGITOVER'],
         ['Even', 'DIGITEVEN'],
         ['Rise', 'CALL'],
-    ])('automatically reveals reports after starting %s on mobile', async (button, type) => {
+    ])('keeps the mobile workspace visible and updates the persistent batch summary for %s', async (button, type) => {
         const previousWidth = window.innerWidth;
         Object.defineProperty(window, 'innerWidth', { configurable: true, value: 375 });
         try {
@@ -222,10 +222,11 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
             await waitFor(() => expect(tradeButton).toBeEnabled());
             fireEvent.click(tradeButton);
             expect(window.confirm).not.toHaveBeenCalled();
-            await waitFor(() => expect(reportsToggle).toHaveAttribute('aria-expanded', 'true'));
-            expect(document.querySelector('.bulk-trader')).toHaveClass('bulk-trader--reports-open');
-            // A report is now visible without clicking its toggle.
-            expect(screen.getByRole('button', { name: /Hide reports/ })).toBeInTheDocument();
+            await waitFor(() => expect(screen.getByTestId('mobile-purchase-count')).toHaveTextContent('1/1'));
+            expect(reportsToggle).toHaveAttribute('aria-expanded','false');
+            expect(document.querySelector('.bulk-trader')).not.toHaveClass('bulk-trader--reports-open');
+            fireEvent.click(reportsToggle);
+            expect(screen.getByRole('button',{name:/Hide reports/})).toBeInTheDocument();
         } finally {
             Object.defineProperty(window, 'innerWidth', { configurable: true, value: previousWidth });
         }
@@ -481,15 +482,19 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
             requestBulkApi.mockImplementation(options=>options.payload.buy?new Promise(resolve=>{confirmBuy=resolve;}):normal(options));
             render(<BulkTrader/>);
             expect(screen.getByLabelText('Quick digit execution').querySelectorAll('button')).toHaveLength(10);
-            fireEvent.click(screen.getByRole('button',{name:'Execute ×1'}));
+            const footer=screen.getByLabelText('Mobile execution dock');
+            expect(footer).not.toBeDisabled();
+            expect(footer.querySelector('.bulk-trader__mobile-dock-stop')).toBeDisabled();
+            fireEvent.click(screen.getByRole('button',{name:/^Execute ×1/}));
             await waitFor(()=>expect(typeof confirmBuy).toBe('function'));
             const stop=screen.getByRole('button',{name:/^Stop ·/});
-            expect(stop.closest('.bulk-trader__report-toolbar')).not.toBeNull();
+            expect(footer).toContainElement(stop);
+            expect(screen.getByRole('button',{name:/^Execute ×1/})).toBeDisabled();
             fireEvent.click(stop);
             await act(async()=>confirmBuy({buy:{contract_id:987654,buy_price:.5}}));
         }finally{Object.defineProperty(window,'innerWidth',{configurable:true,value:previousWidth});}
     });
-    it('uses a single persistent mobile dock with shared settings and reveals full-screen reports on Run', async () => {
+    it('uses a single persistent mobile dock with shared settings and opens reports on demand', async () => {
         const previousWidth=window.innerWidth;
         Object.defineProperty(window,'innerWidth',{configurable:true,value:390});
         try {
@@ -518,8 +523,14 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
             expect(screen.queryByLabelText('Batch Mode')).not.toBeInTheDocument();
             fireEvent.change(screen.getByLabelText('Number of runs at once'),{target:{value:'1'}});
             fireEvent.click(screen.getByRole('button',{name:'Under 8'}));
-            await waitFor(()=>expect(root).toHaveClass('bulk-trader--reports-open'));
+            await waitFor(()=>expect(screen.getByTestId('mobile-purchase-count')).toHaveTextContent('1/1'));
+            expect(root).not.toHaveClass('bulk-trader--reports-open');
+            const footer=screen.getByLabelText('Mobile execution dock');
+            expect(footer.closest('.bulk-trader__workspace')).toBeNull();
+            expect(footer.querySelector('progress')).toHaveAttribute('value','1');
             expect(root.querySelectorAll('.bulk-trader__execution-dock')).toHaveLength(1);
+            fireEvent.click(screen.getByRole('button',{name:'Reports'}));
+            expect(root).toHaveClass('bulk-trader--reports-open');
         } finally {
             Object.defineProperty(window,'innerWidth',{configurable:true,value:previousWidth});
         }

@@ -982,10 +982,6 @@ const BulkTrader = observer(() => {
                         <strong>Bulk Trader</strong>
                         {isSimulated&&<span>SIMULATED — NO REAL FUNDS</span>}
                     </div>
-                    <div className='bulk-trader__toolbar-wallet' aria-label='Selected account wallet balance'>
-                        <span>{accountLabel}</span>
-                        <strong>{walletBalance != null && walletBalance !== '' && Number.isFinite(Number(walletBalance)) ? Number(walletBalance).toFixed(2) + ' ' + currency : '—'}</strong>
-                    </div>
                     <button
                         type='button'
                         className='bulk-trader__report-toggle'
@@ -1119,7 +1115,7 @@ const BulkTrader = observer(() => {
                     {executionDock}
                 </section>
             </div>
-            <BulkReports records={records} journal={journal} accountId={activeAccountId}
+            <BulkReports reportTitle='Trading reports' records={records} journal={journal} accountId={activeAccountId}
                 currency={currency} balance={walletBalance} isRunning={isRunning || isPreflighting || sessionSettling}
                 onReset={resetReport} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} simulated={isSimulated}
                 terminalSessionPanel={sessionPanel} terminalLayout terminalMobile={mobileLayout} simpleLayout

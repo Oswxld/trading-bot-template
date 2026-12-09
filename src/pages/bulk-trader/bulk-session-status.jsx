@@ -8,13 +8,15 @@ export default function BulkSessionStatus({ metrics, session, progress, inFlight
     const signedProfit = (metrics.netProfit > 0 ? '+' : '') + fmt(metrics.netProfit,currency);
     if(simple)return <section className='bulk-trader__session-status bulk-trader__simple-session' aria-label='Current bulk trading session'>
         <header><strong>{simulated?'SIMULATED · ':''}Current batch</strong><span role='status'>{lifecycle}</span></header>
-        <div className='bulk-trader__session-grid'>
-            <div><small>Profit / loss</small><b className={metrics.netProfit>0?'is-positive':metrics.netProfit<0?'is-negative':''}>{signedProfit}</b></div>
-            <div><small>Settled</small><b>{metrics.settled}/{total}</b></div>
-            <div><small>Wins / losses</small><b>{metrics.wins}/{metrics.losses}</b></div>
-            <div><small>Win rate</small><b>{metrics.winRate===null?'—':metrics.winRate.toFixed(1)+'%'}</b></div>
-        </div>
-        {(metrics.unconfirmed>0||metrics.unverified>0)&&<p role='alert'>Unconfirmed purchases — check your Deriv statement.</p>}
+        <div className='bulk-trader__batch-result'><small>Batch profit / loss</small><b className={metrics.netProfit>0?'is-positive':metrics.netProfit<0?'is-negative':''}>{signedProfit}</b></div>
+        <dl className='bulk-reports__metric-list'>
+            <div><dt>Purchased / requested</dt><dd>{metrics.confirmed} / {total}</dd></div>
+            <div><dt>Settled</dt><dd>{metrics.settled}</dd></div>
+            <div><dt>Open</dt><dd>{metrics.open}</dd></div>
+            <div><dt>Won / lost</dt><dd><span className='is-positive'>{metrics.wins}</span> / <span className='is-negative'>{metrics.losses}</span></dd></div>
+            <div><dt>Win rate</dt><dd>{metrics.winRate===null?'—':metrics.winRate.toFixed(1)+'%'}</dd></div>
+        </dl>
+        {(metrics.unconfirmed>0||metrics.unverified>0)&&<p role='alert'>Unconfirmed purchases — check {simulated?'the simulated order records':'your Deriv statement'}.</p>}
     </section>;
     return <section className='bulk-trader__session-status' aria-label='Current bulk trading session'>
         <header><strong>{simulated ? 'SIMULATED · ' : ''}Current session</strong>

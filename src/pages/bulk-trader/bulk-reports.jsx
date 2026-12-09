@@ -11,6 +11,7 @@ import { TransactionFieldLoader } from '@/components/transactions/transaction-lo
 import { LegacyRadioOffIcon, LegacyRadioOnIcon } from '@deriv/quill-icons';
 import { realizedPayoutForRecord } from './bulk-contract-monitor';
 import { isBulkRowAwaitingData } from './bulk-trade-records';
+import { getSessionMetrics } from './bulk-session-risk';
 import './bulk-reports.scss';
 
 // A bulk purchase is not a Deriv Bot run. Render the existing Deriv Drawer,
@@ -230,14 +231,14 @@ const exportCsv = (records, currency, simulated = false) => {
 };
 
 function BulkReports({ records, journal, accountId, currency, balance, isRunning, onReset, reportsOpen, onReportsToggle, reportTitle = 'Bulk Trader Reports', emptyMessage = 'No bulk trades yet. Select an account and place a trade to see its summary.', inline = false, simulated = false, analysisSession = null, expandRequest = 0, terminalSessionPanel = null, terminalLayout = false, terminalMobile = false, terminalSessionKey = null, terminalMobileSummary = null, simpleLayout = false, resetMessage = 'Reset the bulk trader report for this account? This only clears this website\'s local report. Deriv account statements are not changed.' }) {
-    const [active, setActive] = useState(simpleLayout?1:0);
+    const [active, setActive] = useState(0);
     const [detail, setDetail] = useState(false);
     const [maximized, setMaximized] = useState(false);
     const [showInfo, setShowInfo] = useState(false);
     useEffect(() => {
         if (!terminalMobile) return;
         setMaximized(false);
-        setActive(simpleLayout?1:0);
+        setActive(0);
     }, [terminalMobile, terminalSessionKey, simpleLayout]);
     useEffect(() => {
         if (terminalMobile && !reportsOpen) setMaximized(false);
@@ -280,6 +281,8 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
     const mostRecent = records.find(item => isBulkRowAwaitingData(item) ||
         isSettled(item)) || confirmed[0];
     const sections = ['Summary', 'Transactions', 'Journal'];
+    const overall = simpleLayout ? getSessionMetrics(records.map(row=>({...row,sessionId:'overall-report'})), 'overall-report') : null;
+    const profitText = value => (value>0?'+':'')+amount(value,currency);
 
     const onClear = () => {
         if (isRunning) return;
@@ -305,7 +308,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                     zIndex: 1,
                 } : undefined}
             >
-                <header className='bulk-reports__header'>
+                {!simpleLayout && <header className='bulk-reports__header'>
                     <strong>{reportTitle}</strong>
                     <div className='bulk-reports__header-actions'>
                         <button type='button' onClick={() => setMaximized(value => !value)}
@@ -317,7 +320,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                         <button type='button' onClick={() => { setMaximized(false); onReportsToggle(false); }}
                             aria-label='Hide Bulk Trader reports'>✕</button>
                     </div>
-                </header>
+                </header>}
 
                 {terminalMobile && <div className='bulk-reports__mobile-snapshot'>
                     <button type='button' aria-label={mobileCollapsed ? 'Expand activity summary' : 'Collapse activity summary'}
@@ -345,6 +348,21 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
 
                 <div className='bulk-reports__panel-body'>
                     {active === 0 && terminalSessionPanel}
+                    {active === 0 && simpleLayout && <section className='bulk-reports__overall-summary' aria-label='Overall recorded results'>
+                        <header><h3>{simulated?'SIMULATED · ':''}Overall results</h3><button type='button' onClick={()=>setShowInfo(true)} aria-label='About overall results' title='About these statistics'>ⓘ</button></header>
+                        <div className='bulk-reports__net-result'><span>Net profit / loss</span><strong className={overall.netProfit>0?'bulk-reports__profit':overall.netProfit<0?'bulk-reports__loss':''}>{profitText(overall.netProfit)}</strong></div>
+                        <dl className='bulk-reports__metric-list'>
+                            <div><dt>Trades purchased</dt><dd>{overall.confirmed}</dd></div>
+                            <div><dt>Settled</dt><dd>{overall.settled}</dd></div>
+                            <div><dt>Open contracts</dt><dd>{overall.open}</dd></div>
+                            <div><dt>Won / lost</dt><dd><span className='bulk-reports__profit'>{overall.wins}</span> / <span className='bulk-reports__loss'>{overall.losses}</span></dd></div>
+                            <div><dt>Win rate</dt><dd>{overall.winRate===null?'—':overall.winRate.toFixed(1)+'%'}</dd></div>
+                            <div><dt>Total stake</dt><dd>{amount(overall.totalStake,currency)}</dd></div>
+                            <div><dt>Total payout</dt><dd>{amount(overall.totalPayout,currency)}</dd></div>
+                        </dl>
+                        {(overall.unconfirmed>0||overall.unverified>0)&&<p className='bulk-reports__verification-note' role='alert'>{overall.unconfirmed+overall.unverified} order(s) require verification. Check the {simulated?'simulated order records':'Deriv statement'}.</p>}
+                        {!records.length&&<p className='bulk-reports__empty-summary'>No trades recorded yet.</p>}
+                    </section>}
                     {active === 0 && !simpleLayout && <div className='bulk-reports__summary'>
                         {mostRecent ? <>
                             <span className={mostRecent.status === 'won' ? 'bulk-reports__profit' : mostRecent.status === 'lost' ? 'bulk-reports__loss' : ''}>
@@ -384,7 +402,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                 </div>
 
                 {expandedAnalysis && <AnalysisSessionMonitor session={analysisSession} currency={currency} simulated={simulated} onInfo={()=>setShowInfo(true)} onReset={onClear} canReset={!!(records.length || journal.length) && !isRunning}/>}
-                {(!analysisSession || !expandedAnalysis) && active !== 2 && <div className='bulk-reports__stats'>
+                {!simpleLayout && (!analysisSession || !expandedAnalysis) && active !== 2 && <div className='bulk-reports__stats'>
                     {terminalLayout && <h3 className='bulk-reports__overall-heading'>{simpleLayout?'Overall results':'Overall recorded performance'}</h3>}
                     <StatisticsSummary
                         currency={currency}

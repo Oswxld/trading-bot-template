@@ -7,7 +7,7 @@ export default function BulkSessionStatus({ metrics, session, progress, inFlight
     const total = session?.total || 0;
     const signedProfit = (metrics.netProfit > 0 ? '+' : '') + fmt(metrics.netProfit,currency);
     if(simple)return <section className='bulk-trader__session-status bulk-trader__simple-session' aria-label='Current bulk trading session'>
-        <header><strong>{simulated?'SIMULATED · ':''}Current batch</strong><span role='status'>{lifecycle}</span></header>
+        <header><strong>Current batch</strong><span role='status'>{lifecycle}</span></header>
         <div className='bulk-trader__batch-result'><small>Batch profit / loss</small><b className={metrics.netProfit>0?'is-positive':metrics.netProfit<0?'is-negative':''}>{signedProfit}</b></div>
         <dl className='bulk-reports__metric-list'>
             <div><dt>Purchased / requested</dt><dd className='bulk-trader__purchase-count'>{metrics.confirmed} / {total}</dd></div>
@@ -16,10 +16,10 @@ export default function BulkSessionStatus({ metrics, session, progress, inFlight
             <div><dt>Won / lost</dt><dd><span className='is-positive'>{metrics.wins}</span> / <span className='is-negative'>{metrics.losses}</span></dd></div>
             <div><dt>Win rate</dt><dd>{metrics.winRate===null?'—':metrics.winRate.toFixed(1)+'%'}</dd></div>
         </dl>
-        {(metrics.unconfirmed>0||metrics.unverified>0)&&<p role='alert'>Unconfirmed purchases — check {simulated?'the simulated order records':'your Deriv statement'}.</p>}
+        {(metrics.unconfirmed>0||metrics.unverified>0)&&<p role='alert'>Unconfirmed purchases — check your Deriv statement.</p>}
     </section>;
     return <section className='bulk-trader__session-status' aria-label='Current bulk trading session'>
-        <header><strong>{simulated ? 'SIMULATED · ' : ''}Current session</strong>
+        <header><strong>Current session</strong>
             <span role='status'>{lifecycle}</span></header>
         {reason && <p className='bulk-trader__session-reason'>{reason}</p>}
         <div className='bulk-trader__session-grid'>

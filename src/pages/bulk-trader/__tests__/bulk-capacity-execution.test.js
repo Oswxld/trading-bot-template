@@ -56,6 +56,21 @@ describe('capacity-driven Bulk Trader scheduling (mock execution only)',()=>{
         expect(result.completed).toBe(4);
         expect(ids).toEqual([0,1,2,3]);expect(waits).toBe(1);
     });
+    it('closes a manual 50-order click after the immediately eligible 20, even if capacity later returns',async()=>{
+        const execute=jest.fn(async()=>true),wait=jest.fn();
+        let open=30;
+        const r=await runCapacityBatches({...common,oneShot:true,config:{...cfg,batchSize:50,maxOpen:50},
+            getOpenCount:()=>open,wait,execute:async i=>{open=0;return execute(i);}});
+        expect(r).toMatchObject({total:50,confirmed:20,completed:20,notDispatched:30,batches:1});
+        expect(execute).toHaveBeenCalledTimes(20);expect(wait).not.toHaveBeenCalled();
+    });
+    it('does not queue a manual click with no current API capacity',async()=>{
+        const execute=jest.fn(),wait=jest.fn();
+        const r=await runCapacityBatches({...common,oneShot:true,config:cfg,
+            getBudget:()=>({...budget,backoffRemainingMs:1000}),wait,execute});
+        expect(r).toMatchObject({total:20,confirmed:0,notDispatched:20});
+        expect(execute).not.toHaveBeenCalled();expect(wait).not.toHaveBeenCalled();
+    });
     it('does not resume after Stop during a capacity wait',async()=>{
         let running=true;const execute=jest.fn();
         const r=await runCapacityBatches({...common,config:cfg,shouldContinue:()=>running,

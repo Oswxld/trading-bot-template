@@ -26,12 +26,37 @@ export function entryTickStats(rows,sessionId){
     return {known,largest:Math.max(0,...groups.values()),groups:groups.size};
 }
 
-export async function runCapacityBatches({config,shouldContinue,getOpenCount,getBudget,verifyFunds,execute,onProgress=()=>{},onWait=()=>{},onBatch=()=>{},onBeforeBatch=()=>{},now=Date.now,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),openWaitMs=120000,requestsPerOperation=2}){
+export async function runCapacityBatches({config,shouldContinue,getOpenCount,getBudget,verifyFunds,execute,onProgress=()=>{},onWait=()=>{},onBatch=()=>{},onBeforeBatch=()=>{},now=Date.now,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),openWaitMs=120000,requestsPerOperation=2,oneShot=false}){
     const total=sessionTarget(config);
     if(!Number.isInteger(total)||total<1||total>2000||!Number.isInteger(config.batchSize)||config.batchSize<1||config.batchSize>2000||!Number.isInteger(config.maxOpen)||config.maxOpen<1||config.maxOpen>2000)throw Error('Invalid session dispatch limits.');
     let started=0,completed=0,active=0,peakInFlight=0,batches=0,confirmed=0,notDispatched=0,reason='',fatal=null;
     const startedAt=now();
     const report=()=>onProgress({total,started,completed,active,peakInFlight,batches,confirmed});
+    // Standalone manual execution: sample current capacity once, then send
+    // at most one wave. Unsent orders expire with this click, never refill.
+    if(oneShot){
+        let size=shouldContinue()?operationCapacity(getBudget(),getOpenCount(),config.maxOpen,Math.min(total,config.batchSize),requestsPerOperation):0;
+        if(size>0){
+            const funds=await verifyFunds(size);
+            if(!funds?.allowed)reason=funds?.message||'Could not verify available funds.';
+            size=reason||!shouldContinue()?0:Math.min(size,operationCapacity(getBudget(),getOpenCount(),config.maxOpen,size,requestsPerOperation));
+        }
+        if(size>0){
+            onBeforeBatch({batchNumber:1,quantity:size});
+            started=size;active=size;peakInFlight=size;report();
+            const results=await Promise.allSettled(Array.from({length:size},(_,i)=>(async()=>{
+                try{
+                    if(fatal||!shouldContinue()){notDispatched++;return;}
+                    if(await execute(i,1)===true)confirmed++;
+                }catch(error){fatal=error;throw error;}
+                finally{active--;completed++;report();}
+            })()));
+            if(fatal||results.some(result=>result.status==='rejected'))throw fatal||Error('Dispatch failed.');
+            batches=1;onBatch({batchNumber:1,confirmed,completed});report();
+        }
+        notDispatched+=total-started;
+        return {total,started,completed,active,peakInFlight,batches,confirmed,notDispatched,reason,elapsedMs:now()-startedAt};
+    }
     while(started<total&&shouldContinue()){
         const batchNumber=batches+1,batchEnd=Math.min(total,started+config.batchSize);
         let batchConfirmed=0,blockedSince=null;

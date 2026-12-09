@@ -78,9 +78,9 @@ const marketOrder = item => {
 
 // Keep a single, monotonically increasing req_id sequence shared with other
 // subscriptions in this tab. The request helper is independently testable.
-const request = (api, payload, timeout = 15000, canSend = () => true, onThrottle) =>
+const request = (api, payload, timeout = 15000, canSend = () => true, onThrottle, immediateOnly = false) =>
     requestBulkApi({
-        api, payload, timeout, canSend, onThrottle,
+        api, payload, timeout, canSend, onThrottle, immediateOnly,
         reqId: ++nextRequestId,
     });
 
@@ -690,12 +690,7 @@ const BulkTrader = observer(() => {
         const usedProposalIds = new Set();
         const confirmedContractIds = new Set(recordsRef.current.filter(row => row.contractId).map(row => String(row.contractId)));
 
-        const onThrottle = () => {
-            if (!mountedRef.current || activeAccountRef.current !== activeAccountId ||
-                localStorage.getItem('active_loginid') !== activeAccountId || stopRef.current) return;
-            setCapacityWait('capacity');
-            setMessage('Waiting for API request capacity. Eligible work resumes automatically; you can press Stop.');
-        };
+        // Manual clicks never queue a purchase for later API capacity.
 
         // An outstanding buy can confirm AFTER a user switches accounts or
         // navigates away. Preserve its record under the account that submitted
@@ -756,7 +751,7 @@ const BulkTrader = observer(() => {
                     let price=sessionConfig.stake;
                     let payload;
                     if(isSimulated){
-                        const quote=await request(api,makeProposal(sessionConfig,true),15000,isSafe,onThrottle);
+                        const quote=await request(api,makeProposal(sessionConfig,true),15000,isSafe,undefined,true);
                         const proposal=quote?.proposal;
                         subscriptionId=quote?.subscription?.id||null;
                         price=Number(proposal?.ask_price);
@@ -774,7 +769,7 @@ const BulkTrader = observer(() => {
                     // Direct buys are not idempotent: persist intent BEFORE send;
                     // never fall back to a second buy if acknowledgement is lost.
                     upsertRunRecord({...pendingRecord,status:'buying',price},true);
-                    const result=await request(api,payload,15000,isSafe,onThrottle);
+                    const result=await request(api,payload,15000,isSafe,undefined,true);
                     if (!/^\d+$/.test(String(result?.buy?.contract_id??'')) || !Number.isSafeInteger(Number(result?.buy?.contract_id))) {
                         throw new Error('The purchase was not confirmed. Check the Deriv account statement before trying again.');
                     }
@@ -846,6 +841,7 @@ const BulkTrader = observer(() => {
             const stats = await runCapacityBatches({
                 config: sessionConfig,
                 requestsPerOperation:isSimulated?2:1,
+                oneShot:true,
                 shouldContinue: isSafe,
                 getOpenCount: () => countOutstanding(recordsRef.current),
                 getBudget: tradingBudgetSnapshot,
@@ -868,9 +864,9 @@ const BulkTrader = observer(() => {
                     }
                 },
             });
-            const stopped = stopRef.current || !isSafe() || !!stats.reason || stats.completed < stats.total;
+            const stopped = stopRef.current || !isSafe() || !!stats.reason;
             const finalReason = (riskRef.current?.id === runId && riskRef.current.latch.reason()) || stats.reason ||
-                (stopped ? 'Execution stopped or account connection changed' : sessionConfig.batchMode === 'single' ? 'Single batch dispatched' : 'Maximum operations reached');
+                (stopped ? 'Execution stopped or account connection changed' : sessionConfig.batchMode === 'single' ? 'Single batch closed; remaining orders will not be retried' : 'Maximum operations reached');
             const elapsedSeconds = (stats.elapsedMs / 1000).toFixed(1);
             const rejected = failures - unconfirmed;
             const reconcileWarning = unconfirmed
@@ -884,7 +880,7 @@ const BulkTrader = observer(() => {
                 setSessionReason(finalReason);
                 setNotDispatched(stats.notDispatched);
                 setStatus(stopped ? 'stopped' : 'finished');
-                setMessage((stopped?'Stopped. ':'Completed. ')+stats.completed+'/'+stats.total+' operations · '+successes+' confirmed.'+(unconfirmed?' '+unconfirmed+' unconfirmed — check account statement.':failures?' '+failures+' failed — see Journal.':getSessionMetrics(recordsRef.current,runId).open>0?' Settling…':''));
+                setMessage((stopped?'Stopped. ':'Completed. ')+stats.completed+'/'+stats.total+' operations · '+successes+' confirmed. Purchased / requested: '+successes+' / '+stats.total+'.'+((skipped+stats.notDispatched)>0?' '+(skipped+stats.notDispatched)+' skipped; not queued.':'')+(unconfirmed?' '+unconfirmed+' unconfirmed — check account statement.':failures?' '+failures+' failed — see Journal.':getSessionMetrics(recordsRef.current,runId).open>0?' Settling…':''));
             }
             logRun(completion);
         } catch (error) {
@@ -1086,9 +1082,8 @@ const BulkTrader = observer(() => {
                                 title={count+' of '+sampleCount+' ticks'+(rankLabel?' · '+rankLabel:'')+(latest?' · Latest tick':'')}>
                                 <svg className='bulk-trader__digit-ring' viewBox='0 0 100 100' aria-hidden='true' focusable='false'>
                                     <circle className='bulk-trader__ring-track' cx='50' cy='50' r='44' fill='none' strokeWidth='5'/>
-                                    {rank && <circle className='bulk-trader__ring-arc' cx='50' cy='50' r='44'
-                                        fill='none' strokeWidth='5' pathLength='100' strokeDasharray='33 67'
-                                        strokeLinecap='round' transform='rotate(-150 50 50)'/>}
+                                    {rank && <path className='bulk-trader__ring-arc' d='M 6 50 A 44 44 0 0 1 94 50'
+                                        fill='none' strokeWidth='5' strokeLinecap='round'/>}
                                 </svg>
                                 <b>{digit}</b>
                                 <small>{percentage(count)}</small>

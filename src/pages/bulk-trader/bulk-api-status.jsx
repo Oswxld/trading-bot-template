@@ -19,7 +19,7 @@ export default function BulkApiStatus({ readBudget, isConnected, running, waitin
     if(simple)return <div className='bulk-trader__simple-api' aria-label='Bulk Trader API status'>
         <span>Open: <b>{open}/{maxOpen}</b></span>
         <details><summary>{simulated?'SIMULATED · ':''}{!state.ready?title+' '+(state.waitMs>0?state.countdown:''):'API details'}</summary>
-            <small>{next}{settlementText}{diagnosticText}</small>
+            <small>{state.ready?next:'New purchases require a fresh click when capacity returns. No remaining orders are queued.'}{settlementText}{diagnosticText}</small>
             <small>Requests/min: {sample.budget.minuteUsed}/{sample.budget.minuteLimit} · Unresolved: {reserved}</small>
             <small>Requests/hour: {sample.budget.hourUsed}/{sample.budget.hourLimit}</small>
         </details>

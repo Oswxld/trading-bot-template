@@ -45,6 +45,15 @@ describe('Deriv shared trading WebSocket request budget', () => {
         }));
     });
 
+    it('rejects an immediate-only buy without waiting for the next budget window',async()=>{
+        const {socket}=createSocket();
+        limiter.trackTradingSocket(socket);
+        for(let i=0;i<limiter.PURCHASE_LIMITS.minute;i++)sendTrade(socket);
+        const send=jest.fn();
+        await expect(limiter.sendTradingRequestWithinBudget({connection:socket},send,()=>true,undefined,{immediateOnly:true})).rejects.toThrow(/not queued/);
+        await jest.advanceTimersByTimeAsync(61000);
+        expect(send).not.toHaveBeenCalled();
+    });
     it('counts unexpected WebSocket frames conservatively', () => {
         const { socket } = createSocket();
         limiter.trackTradingSocket(socket);

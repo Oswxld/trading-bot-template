@@ -10,7 +10,7 @@ export default function BulkSessionStatus({ metrics, session, progress, inFlight
         <header><strong>{simulated?'SIMULATED · ':''}Current batch</strong><span role='status'>{lifecycle}</span></header>
         <div className='bulk-trader__batch-result'><small>Batch profit / loss</small><b className={metrics.netProfit>0?'is-positive':metrics.netProfit<0?'is-negative':''}>{signedProfit}</b></div>
         <dl className='bulk-reports__metric-list'>
-            <div><dt>Purchased / requested</dt><dd>{metrics.confirmed} / {total}</dd></div>
+            <div><dt>Purchased / requested</dt><dd className='bulk-trader__purchase-count'>{metrics.confirmed} / {total}</dd></div>
             <div><dt>Settled</dt><dd>{metrics.settled}</dd></div>
             <div><dt>Open</dt><dd>{metrics.open}</dd></div>
             <div><dt>Won / lost</dt><dd><span className='is-positive'>{metrics.wins}</span> / <span className='is-negative'>{metrics.losses}</span></dd></div>

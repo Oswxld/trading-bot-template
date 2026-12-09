@@ -1061,3 +1061,14 @@
         .bulk-trader__dispatch-button {min-height:44px;}
     }
 }
+
+/* Manual batch result and symmetric control alignment. */
+.bulk-trader.bulk-trader--terminal.bulk-trader--friendly {
+    .bulk-trader__execute, .bulk-trader__digit-choices button {
+        display:flex; align-items:center; justify-content:center; text-align:center; padding-inline:0;
+    }
+    .bulk-trader__simple-session .bulk-reports__metric-list .bulk-trader__purchase-count {
+        color:#a64b00; background:#fff0c2; border:1px solid #f5a524;
+        border-radius:4px; padding:3px 7px; font-weight:750; white-space:nowrap;
+    }
+}

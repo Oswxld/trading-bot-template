@@ -188,7 +188,7 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         expect(document.querySelectorAll('.bulk-trader__ring-arc')).toHaveLength(4);
         expect(document.querySelectorAll('.bulk-trader__tick-indicator svg')).toHaveLength(1);
         expect(circles[9]).toHaveAttribute('aria-label',expect.stringContaining('latest tick'));
-        expect(circles[1].querySelector('.bulk-trader__ring-arc')).toHaveAttribute('stroke-dasharray','33 67');
+        expect(circles[1].querySelector('.bulk-trader__ring-arc')).toHaveAttribute('d','M 6 50 A 44 44 0 0 1 94 50');
         fireEvent.change(screen.getByLabelText('Trade type'), { target: { value: 'DIGITOVER' } });
         fireEvent.change(screen.getByLabelText('Digit'), { target: { value: '7' } });
         expect(digits()).toBe('125789');

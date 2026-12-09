@@ -114,7 +114,7 @@ const waitNeeded = (now, settlement=false) =>
  * Release the gate before waiting, so a blocked purchase cannot strand
  * settlement reads behind it. All calls still honor the shared broker backoff.
  */
-export const sendTradingRequestWithinBudget = async (api, send, canSend, onThrottle, {settlement=false}={}) => {
+export const sendTradingRequestWithinBudget = async (api, send, canSend, onThrottle, {settlement=false,immediateOnly=false}={}) => {
     trackTradingSocket(api?.connection);
     if(settlement)meter.waitingSettlements++;
     let notified=false;
@@ -133,6 +133,7 @@ export const sendTradingRequestWithinBudget = async (api, send, canSend, onThrot
                 if(!settlement&&meter.waitingSettlements>0)remaining=Math.max(remaining,50);
                 if(remaining<=0){send();return;}
             }finally{release();}
+            if(immediateOnly)throw new Error('Bulk trading stopped before sending this request. No immediate API capacity; order not queued.');
             if(!notified){onThrottle?.(remaining);notified=true;}
             await new Promise(resolve=>setTimeout(resolve,Math.min(200,remaining)));
         }

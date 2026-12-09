@@ -22,6 +22,7 @@ export const requestBulkApi = ({
     timeout = 15000,
     canSend = () => true,
     onThrottle,
+    immediateOnly = false,
 }) => new Promise((resolve, reject) => {
     const requestType = Object.prototype.hasOwnProperty.call(payload, 'buy') ? 'buy' :
         Object.prototype.hasOwnProperty.call(payload, 'proposal') ? 'proposal' : 'status';
@@ -29,7 +30,11 @@ export const requestBulkApi = ({
     let timer;
     let finished = false;
     let dispatched = false;
+    let dispatchedAt;
     let rateLimitReported = false;
+    const originalSocket = api?.connection;
+    const eligible = () => !finished && api?.connection === originalSocket &&
+        originalSocket?.readyState === 1 && canSend();
 
     const failure = (kind, message, code) => makeBulkRequestError(message, {
         kind,
@@ -37,10 +42,10 @@ export const requestBulkApi = ({
         requestType,
         apiCode: code,
     });
-    const noteRateLimitOnce = error => {
+    const noteRateLimitOnce = (error,reply,correlated=false) => {
         if (!rateLimitReported && isTradingRateLimitError(error)) {
             rateLimitReported = true;
-            noteTradingRateLimit(api);
+            noteTradingRateLimit(api,error,reply,{dispatchedAt,correlated,requestType:['proposal','buy','sell','proposal_open_contract'].find(key=>Object.prototype.hasOwnProperty.call(payload,key))||'other'});
         }
     };
     const onSocketClose = () => done(failure(
@@ -52,7 +57,7 @@ export const requestBulkApi = ({
         finished = true;
         clearTimeout(timer);
         subscription?.unsubscribe?.();
-        api.connection?.removeEventListener?.('close', onSocketClose);
+        originalSocket?.removeEventListener?.('close', onSocketClose);
         if (error) reject(error);
         else resolve(data);
     };
@@ -61,12 +66,13 @@ export const requestBulkApi = ({
         if (!Number.isInteger(reqId) || reqId <= 0) {
             throw new Error('Missing request correlation ID.');
         }
-        api.connection?.addEventListener?.('close', onSocketClose);
+        originalSocket?.addEventListener?.('close', onSocketClose);
         const acceptResponse = reply => {
+            if (finished || !dispatched) return;
             const data = reply?.data || reply;
             if (Number(data?.req_id ?? data?.echo_req?.req_id) !== reqId) return;
             if (data.error) {
-                noteRateLimitOnce(data.error);
+                noteRateLimitOnce(data.error,data,true);
                 done(failure('api_rejected', messageFor(data.error), data.error.code));
             } else {
                 done(null, data);
@@ -76,7 +82,9 @@ export const requestBulkApi = ({
 
         const send = () => {
             if (finished) return;
+            if (!eligible()) { done(failure('cancelled', 'Request stopped before dispatch.')); return; }
             dispatched = true; // Conservatively uncertain if api.send throws.
+            dispatchedAt = Date.now();
             timer = setTimeout(() => done(failure(
                 'timeout',
                 'Deriv did not confirm this request within the timeout. Check the account statement before buying again.'
@@ -86,8 +94,14 @@ export const requestBulkApi = ({
             // one-shot reply to every onMessage observer. Match req_id from
             // either path, never resending an unconfirmed purchase.
             result?.then?.(acceptResponse, error => {
-                noteRateLimitOnce(error);
-                done(failure('send_rejected', messageFor(error), error?.code));
+                if (finished) return;
+                // Only a correlated broker error proves a purchase was rejected.
+                const data = error?.data || error;
+                if (Number(data?.req_id ?? data?.echo_req?.req_id) === reqId && data?.error) {
+                    acceptResponse(data); return;
+                }
+                noteRateLimitOnce(data?.error || error,data,false);
+                done(failure('send_rejected', messageFor(data?.error || error), data?.error?.code || error?.code));
             });
         };
 
@@ -95,7 +109,7 @@ export const requestBulkApi = ({
             .some(key => Object.prototype.hasOwnProperty.call(payload, key));
 
         if (tradingRequest) {
-            sendTradingRequestWithinBudget(api, send, canSend, onThrottle).catch(error => {
+            sendTradingRequestWithinBudget(api, send, eligible, onThrottle, {settlement:payload.proposal_open_contract===1 && !payload.buy && !payload.proposal && !payload.sell,immediateOnly}).catch(error => {
                 const cancelled = !dispatched &&
                     String(error?.message || '').includes('Bulk trading stopped before sending this request.');
                 done(failure(cancelled ? 'cancelled' : 'dispatch_error', messageFor(error)));

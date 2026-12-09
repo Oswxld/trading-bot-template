@@ -44,7 +44,7 @@
     }
 }
 
-.alphapips-brand-logo {
+.apex-brand-logo {
     display: inline-flex;
     align-items: center;
     gap: 0.8rem;
@@ -57,16 +57,11 @@
         display: block;
         width: auto;
         height: 100%;
-        aspect-ratio: 1;
+        aspect-ratio: 3 / 2;
         flex: none;
-        // Crop the supplied complete logo to its bull-and-gold-candles emblem
-        // at header sizes; the unmodified composition remains in the asset.
-        background-color: #101114;
-        // Image URL is passed via JSX style so Rspack does not treat /public as a module.
-        background-repeat: no-repeat;
-        background-size: 190% auto;
-        background-position: center 2%;
-        border-radius: 4px;
+        object-fit: contain;
+        background: #000;
+        border-radius: 3px;
     }
 
     &__text {
@@ -80,7 +75,7 @@
     }
 }
 
-.mobile-menu__header .alphapips-brand-logo {
+.mobile-menu__header .apex-brand-logo {
     gap: 0.6rem;
 
     &__text {

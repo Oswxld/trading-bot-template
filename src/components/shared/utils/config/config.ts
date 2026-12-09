@@ -220,16 +220,13 @@ export const clearCSRFToken = (): void => {
 };
 
 /**
- * Both Alphapips hostnames authenticate against the SAME registered callback.
- * Keep localhost/preview origins local for development, and do not inherit
- * the Apex Wealth OAuth redirect from the shared master template.
+ * Use the exact Deriv-registered callback from this deployment, including
+ * its original www/non-www form and any trailing slash. Local development
+ * retains its own origin. The server independently enforces its origin policy.
  */
 export const getOAuthRedirectURI = (): string => {
-    const hostname = window.location.hostname.toLowerCase();
-    if (hostname === 'alphapips.site' || hostname === 'www.alphapips.site') {
-        return 'https://alphapips.site';
-    }
-    return window.location.origin;
+    if (['localhost', '127.0.0.1'].includes(window.location.hostname)) return window.location.origin;
+    return process.env.OAUTH_REDIRECT_URI?.trim() || window.location.origin;
 };
 
 export const generateOAuthURL = async (prompt?: string) => {
@@ -254,10 +251,8 @@ export const generateOAuthURL = async (prompt?: string) => {
             storeCodeVerifier(codeVerifier);
 
             // Build redirect URL
-            // On Apex Wealth, the public apex URL is the Deriv-registered callback.
-            // Vercel currently forwards that URL to www; the browser retains its
-            // PKCE/CSRF data on www and gets the same callback query parameters.
-            // Always advertise the exact registered Alphapips callback on either hostname.
+            // Use the configured registered callback even when the browser is
+            // served on its www/non-www counterpart. Preserve PKCE and CSRF.
             const redirectUrl = getOAuthRedirectURI();
             const scopes = 'trade';
 

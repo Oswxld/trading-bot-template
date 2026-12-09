@@ -1,7 +1,4 @@
-/**
- * Client-provided Yolo Traders bull illustration, optimized for the header.
- * Rendering the wordmark as text keeps it crisp and readable.
- */
+/** Yolo Traders brand artwork, with accessible text alongside it. */
 type TBrandLogoProps = {
     width?: number;
     height?: number;
@@ -10,19 +7,19 @@ type TBrandLogoProps = {
 };
 
 export const BrandLogo = ({
-    width = 180,
+    width = 210,
     height = 36,
     className = '',
 }: TBrandLogoProps) => (
-    <span className={`yolo-brand-logo ${className}`} style={{ width, height }} aria-label='Yolo Traders'>
+    <span className={`apex-brand-logo ${className}`} style={{ width, height }} aria-label='Yolo Traders'>
         <img
-            className='yolo-brand-logo__mark'
+            className='apex-brand-logo__mark'
             src='/yolo-traders-mark.png'
             alt=''
-            width={height}
+            width={height * 1.5}
             height={height}
             decoding='async'
         />
-        <span className='yolo-brand-logo__text'>Yolo Traders</span>
+        <span className='apex-brand-logo__text'>Yolo Traders</span>
     </span>
 );

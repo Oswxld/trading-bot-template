@@ -78,8 +78,9 @@ test('identity endpoint rejects cross-origin, wrong domain and simulation accoun
  assert.equal((await h(request('https://one.example/api/third-party/identity','https://one.example','CR123_ADMIN_TEST'))).status,400);
 });
 
-test('Apex Wealth accepts only matching apex and www browser origins with unchanged central signatures',async()=>{
- const apex='https://apexwealth.site',www='https://www.apexwealth.site';
+test('any configured client domain accepts only its exact www/non-www counterpart and keeps canonical signatures',async()=>{
+ for(const host of ['apexwealth.site','another-client.co.ke','new-brand.com','sample.example']){
+ const apex='https://'+host,www='https://www.'+host;
  for(const canonical of [apex,www]){
   const e={...env,OAUTH_REDIRECT_URI:canonical},receipt=issue(e);
   let calls=0;
@@ -95,12 +96,18 @@ test('Apex Wealth accepts only matching apex and www browser origins with unchan
    assert.equal(isApprovedIdentityRequest(req(browser,browser),e),true);
    assert.equal((await handler(req(browser,browser))).status,200);
   }
-  for(const [target,origin] of [[apex,www],[www,apex],['https://evil.example','https://evil.example'],['https://apexwealth.site.evil.example','https://apexwealth.site.evil.example'],[www,'null']]){
+  for(const [target,origin] of [[apex,www],[www,apex],['https://evil.example','https://evil.example'],[apex+'.evil.example',apex+'.evil.example'],[www,'null']]){
    assert.equal(isApprovedIdentityRequest(req(target,origin),e),false);
    assert.equal((await handler(req(target,origin))).status,403);
   }
   assert.equal((await handler(req(www,www,'forged'))).status,401);
   assert.equal(calls,2);
  }
- assert.equal(isApprovedIdentityRequest(new Request(www,{headers:{Origin:www}}),env),false);
+ }
+ const approved='https://www.apexwealth.site';
+ assert.equal(isApprovedIdentityRequest(new Request(approved,{headers:{Origin:approved}}),env),false);
+ for(const host of ['localhost','127.0.0.1','foo.localhost']){
+  const e={...env,OAUTH_REDIRECT_URI:'https://'+host},alias='https://www.'+host;
+  assert.equal(isApprovedIdentityRequest(new Request(alias,{headers:{Origin:alias}}),e),false);
+ }
 });

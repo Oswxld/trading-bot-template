@@ -150,9 +150,7 @@ const BulkTrader = observer(() => {
     });
     const isSimulated = isAdminTestActive();
     const isReal = accountMode === 'real';
-    const accountLabel = isSimulated
-        ? (isReal ? 'SIMULATED REAL ACCOUNT' : accountMode === 'demo' ? 'SIMULATED DEMO ACCOUNT' : 'Select an account')
-        : (isReal ? 'REAL ACCOUNT' : accountMode === 'demo' ? 'Practice account' : 'Select an account');
+    const accountLabel = isReal ? 'REAL ACCOUNT' : accountMode === 'demo' ? 'Practice account' : 'Select an account';
     const [walletUpdate,setWalletUpdate]=useState(null);
     const walletBalance=walletUpdate?.accountId===activeAccountId&&walletUpdate.socket===api_base.api?.connection&&walletUpdate.simulated===isSimulated?walletUpdate.balance:client?.balance;
     const [reportAccount, setReportAccount] = useState(activeAccountId);
@@ -546,19 +544,18 @@ const BulkTrader = observer(() => {
         }
         // A simulated account is never allowed to borrow a real Deriv socket.
         if (isSimulated && !isAdminTestTransportReady(api_base)) {
-            setMessage('Simulated account is not connected. Re-enter Admin Test Mode.');
+            setMessage('Selected account is not connected. Reconnect and retry.');
             return;
         }
         if (isSimulated && !isAdminTestSessionReady(api_base)) {
             await api_base.authorizeAndSubscribe();
             if (!isAdminTestSessionReady(api_base)) {
-                setMessage('Simulated account could not initialize. Retry the trade.');
+                setMessage('Selected account could not initialize. Retry the trade.');
                 return;
             }
         }
         if (accountMode === 'unavailable') {
-            setMessage(isSimulated ? 'Simulated account not ready. Re-enter Admin Test Mode.' :
-                'Select a verified authenticated Deriv account before trading.');
+            setMessage('Select a verified authenticated Deriv account before trading.');
             return;
         }
         if (availableContracts && !availableContracts.has(contractType)) {
@@ -756,7 +753,7 @@ const BulkTrader = observer(() => {
                         const proposal=quote?.proposal;
                         subscriptionId=quote?.subscription?.id||null;
                         price=Number(proposal?.ask_price);
-                        if(!proposal?.id||!Number.isFinite(price)||price<=0||price>sessionConfig.stake+1e-9)throw Error('Invalid simulator purchase quote.');
+                        if(!proposal?.id||!Number.isFinite(price)||price<=0||price>sessionConfig.stake+1e-9)throw Error('Invalid purchase quote.');
                         if(usedProposalIds.has(String(proposal.id)))throw Error('Duplicate proposal identifier; purchase not sent.');
                         usedProposalIds.add(String(proposal.id));
                         payload={buy:proposal.id,price};
@@ -966,7 +963,6 @@ const BulkTrader = observer(() => {
                     </details>);
     const totalControl = (<div className='bulk-trader__simple-total'><span>Total stake</span><strong>{valid?exposure.toFixed(2):'—'} {currency}</strong></div>);
     const realNotice = (isReal&&!isSimulated&&<p className='bulk-trader__real-dispatch-warning' role='note'>Real money — Execute and quick buttons place orders immediately.</p>);
-    const simulationNotice = (isSimulated&&<p className='bulk-trader__simulation-notice' role='note'>SIMULATED — NO REAL FUNDS</p>);
     const executeControl = (<button className='bulk-trader__execute' type='button' disabled={!canExecute||isPreflighting} onClick={()=>begin(tradeType,selectedLabel)}>
                         Execute ×{valid?numberTrades:'—'}
                     </button>);
@@ -1120,7 +1116,7 @@ const BulkTrader = observer(() => {
             {message&&<p className='bulk-trader__feedback bulk-trader__mobile-feedback' role='status' aria-live='polite'>{message}</p>}
             <div className='bulk-trader__mobile-dock-actions'>
                 <button className='bulk-trader__execute' type='button' disabled={!canExecute||configLocked} onClick={()=>begin(tradeType,selectedLabel)}>
-                    <span>Execute ×{valid?numberTrades:'—'}</span><small>{valid?exposure.toFixed(2)+' '+currency:'—'}{isReal&&!isSimulated?' · REAL':isSimulated?' · SIMULATED':''}</small>
+                    <span>Execute ×{valid?numberTrades:'—'}</span><small>{valid?exposure.toFixed(2)+' '+currency:'—'}{isReal&&!isSimulated?' · REAL':''}</small>
                 </button>
                 <button className='bulk-trader__mobile-dock-stop' type='button' disabled={!configLocked} onClick={stop}
                     aria-label={isPreflighting&&!isRunning?'Cancel queued trade':isRunning?'Stop · '+progress+'/'+requestedBatch:'Stop'}>
@@ -1134,7 +1130,6 @@ const BulkTrader = observer(() => {
                 <div className='bulk-trader__report-toolbar'>
                     <div className='bulk-trader__report-title'>
                         <strong>Bulk Trader</strong>
-                        {isSimulated&&<span>SIMULATED — NO REAL FUNDS</span>}
                     </div>
                     <button
                         type='button'
@@ -1161,7 +1156,7 @@ const BulkTrader = observer(() => {
                 </section>
                 <section className='bulk-trader__configuration' aria-label='Trading configuration'>
                     <div className='bulk-trader__mobile-config-grid'>{digitControl}{stakeControl}{quantityControl}{totalControl}</div>
-                    {realNotice}{simulationNotice}
+                    {realNotice}
                     {quickDigits}
                     {validationNotice}
                     {executionDock}
@@ -1178,7 +1173,6 @@ const BulkTrader = observer(() => {
                     {durationControl}
                     {totalControl}
                     {realNotice}
-                    {simulationNotice}
                     {executeControl}
                     {quickDigits}
                     {validationNotice}

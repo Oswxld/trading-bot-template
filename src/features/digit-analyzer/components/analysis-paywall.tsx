@@ -136,9 +136,8 @@ export default function AnalysisPaywall({ accountId, authorized, onLogin, childr
                 ) : <>
                     <GatewayHeader accountId={ready ? accountId : undefined}/>
                     <div className='ag-body ag-center'>
-                        {simulated ? <GatewayStatus title='Connecting your test account' tone='pending' loading>
-                            <p>Sign in through the admin portal if needed. We're getting your simulated account ready.</p>
-                            <p className='ag-note'>SIMULATED — no genuine license or payment is created.</p>
+                        {simulated ? <GatewayStatus title='Connecting your account' tone='pending' loading>
+                            <p>We're getting your connected Deriv account ready.</p>
                         </GatewayStatus> : !ready ? <>
                             <GatewayStatus title='Welcome to your Analysis Tool' icon='chart'>
                                 <p>Sign in with Deriv to check whether you already have access.</p>

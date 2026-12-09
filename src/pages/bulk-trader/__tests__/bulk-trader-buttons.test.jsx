@@ -459,6 +459,24 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         expect(screen.getByRole('button',{name:'Execute Matches 6'})).toHaveAttribute('aria-pressed','true');
     });
 
+    it('keeps the mobile stop control outside the activity workspace and quick digits in configuration',async()=>{
+        const previousWidth=window.innerWidth;
+        Object.defineProperty(window,'innerWidth',{configurable:true,value:390});
+        try{
+            init({id:'VRTC7001'});
+            const normal=requestBulkApi.getMockImplementation();
+            let confirmBuy;
+            requestBulkApi.mockImplementation(options=>options.payload.buy?new Promise(resolve=>{confirmBuy=resolve;}):normal(options));
+            render(<BulkTrader/>);
+            expect(screen.getByLabelText('Quick digit execution').querySelectorAll('button')).toHaveLength(10);
+            fireEvent.click(screen.getByRole('button',{name:'Execute ×1'}));
+            await waitFor(()=>expect(typeof confirmBuy).toBe('function'));
+            const stop=screen.getByRole('button',{name:/^Stop ·/});
+            expect(stop.closest('.bulk-trader__report-toolbar')).not.toBeNull();
+            fireEvent.click(stop);
+            await act(async()=>confirmBuy({buy:{contract_id:987654,buy_price:.5}}));
+        }finally{Object.defineProperty(window,'innerWidth',{configurable:true,value:previousWidth});}
+    });
     it('uses a single persistent mobile dock with shared settings and reveals compact reports on Run', async () => {
         const previousWidth=window.innerWidth;
         Object.defineProperty(window,'innerWidth',{configurable:true,value:390});

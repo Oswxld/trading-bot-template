@@ -1007,8 +1007,8 @@ const BulkTrader = observer(() => {
                     })}
                 </div>
             </section>
-            {isPreflighting&&!isRunning&&<button className='bulk-trader__stop' type='button' onClick={stop}>Cancel queued trade</button>}
-            {isRunning&&<button className='bulk-trader__stop' type='button' onClick={stop}>Stop · {progress}/{sessionProgress.total}</button>}
+            {!mobileLayout&&isPreflighting&&!isRunning&&<button className='bulk-trader__stop' type='button' onClick={stop}>Cancel queued trade</button>}
+            {!mobileLayout&&isRunning&&<button className='bulk-trader__stop' type='button' onClick={stop}>Stop · {progress}/{sessionProgress.total}</button>}
             {message&&<p className='bulk-trader__feedback' role='status' aria-live='polite'>{message}</p>}
         </div>
     );
@@ -1035,6 +1035,8 @@ const BulkTrader = observer(() => {
                         {reportsOpen ? 'Hide reports' : 'View Summary / Transactions / Journal'}
                         <span aria-hidden='true'>{reportsOpen ? '›' : '‹'}</span>
                     </button>
+                    {mobileLayout&&isPreflighting&&!isRunning&&<button className='bulk-trader__toolbar-stop' type='button' onClick={stop}>Cancel queued trade</button>}
+                    {mobileLayout&&isRunning&&<button className='bulk-trader__toolbar-stop' type='button' onClick={stop}>Stop · {progress}/{sessionProgress.total}</button>}
                 </div>
 
             <div className='bulk-trader__workspace'>

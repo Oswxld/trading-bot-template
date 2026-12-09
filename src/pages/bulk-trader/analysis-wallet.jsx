@@ -39,7 +39,7 @@ export default function AnalysisWallet({session,currency,simulated}){
  const verified=readLiveAnalysisWallet(session);
  const balance=verified!==null&&identity?.kind==='broker'&&live?.id===identity.id&&live?.currency===identity.currency&&live?.socket===api_base.api?.connection?live.balance:verified;
  return <div className='quant-wallet-header'>
-  <div><span>{simulated?'Simulated wallet balance':'Live wallet balance'}</span><strong>{balance===null?'—':balance.toFixed(2)+' '+currency}</strong></div>
-  <small>{session.identity?session.identity.mode.toUpperCase()+' · '+session.identity.id:'Account not connected'}<br/>{balance===null?'Awaiting verified balance':simulated?'SIMULATED — NO REAL FUNDS':'Selected Options account'}</small>
+  <div><span>Wallet balance</span><strong>{balance===null?'—':balance.toFixed(2)+' '+currency}</strong></div>
+  <small>{session.identity?session.identity.mode.toUpperCase()+' · '+session.identity.id:'Account not connected'}<br/>{balance===null?'Awaiting verified balance':'Selected Options account'}</small>
  </div>;
 }

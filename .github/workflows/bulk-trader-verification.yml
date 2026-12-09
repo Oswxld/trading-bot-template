@@ -2,7 +2,7 @@ name: Bulk Trader verification
 
 on:
   push:
-    branches: [develop, 'test/oswaldtest-genuine-identity', 'clients/triggersite/develop', 'clients/kevin-forex-trader/develop', 'fix/admin-test-kit-step2-session-state', 'fix/admin-test-kit-step3-market-feed', 'fix/admin-test-kit-step4-contract-lifecycle', 'fix/admin-test-kit-step5-reporting-ledger', 'fix/admin-test-kit-step6-integration']
+    branches: [develop, 'test/oswaldtest-genuine-identity', 'clients/triggersite/develop', 'clients/triggersite/manual-batch-polish', 'clients/kevin-forex-trader/develop', 'fix/admin-test-kit-step2-session-state', 'fix/admin-test-kit-step3-market-feed', 'fix/admin-test-kit-step4-contract-lifecycle', 'fix/admin-test-kit-step5-reporting-ledger', 'fix/admin-test-kit-step6-integration']
     paths:
       - 'src/pages/bulk-trader/**'
       - 'src/features/digit-analyzer/**'

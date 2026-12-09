@@ -1112,7 +1112,7 @@ const BulkTrader = observer(() => {
             <div className='bulk-trader__mobile-batch-metrics'>
                 <div><small>Batch P/L</small><strong className={batchProfit>0?'is-positive':batchProfit<0?'is-negative':''}>{sessionId?(batchProfit>0?'+':'')+batchProfit.toFixed(2)+' '+batchCurrency:'—'}</strong></div>
                 <div><small>Purchased / requested</small><strong className='bulk-trader__mobile-purchase-count' data-testid='mobile-purchase-count'>{confirmedBatch}/{requestedBatch||'—'}</strong></div>
-                <div><small>Requested stake</small><strong>{valid?exposure.toFixed(2):'—'} {currency}</strong></div>
+                <div><small>{sessionId?'Batch requested stake':'Requested stake'}</small><strong>{sessionId?(sessionDetails.stake*requestedBatch).toFixed(2)+' '+batchCurrency:valid?exposure.toFixed(2)+' '+currency:'—'}</strong></div>
             </div>
             {requestedBatch>0&&<progress className='bulk-trader__mobile-purchase-progress' aria-label='Confirmed purchases out of requested' max={requestedBatch} value={Math.min(confirmedBatch,requestedBatch)}/>}
             {sessionId&&!isRunning&&!isPreflighting&&confirmedBatch<requestedBatch&&<small className='bulk-trader__mobile-partial-note'>{sessionMetrics.unconfirmed>0?'Unconfirmed purchases — check account statement.':'Batch closed. Remaining orders not queued.'}</small>}

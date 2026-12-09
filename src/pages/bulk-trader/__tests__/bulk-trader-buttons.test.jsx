@@ -352,12 +352,9 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         sessionStorage.setItem('bulk-trader:records:VRTC7001',JSON.stringify(old));
         renderLegacy();
         fireEvent.click(screen.getByRole('button',{name:'Execute ×1'}));
-        const stop=await screen.findByRole('button',{name:/^Stop ·/});
-        expect(requestBulkApi.mock.calls.filter(([{payload}])=>payload.buy)).toHaveLength(0);
-        fireEvent.click(stop);
-        // Execute intentionally remains interactive while running. Wait for the
-        // async scheduler to finish and release the account lock before cleanup.
-        await waitFor(()=>expect(screen.getByText(/Stopped[.] 0[/]1 operations/)).toBeInTheDocument());
+        // One-shot execution must close immediately instead of waiting for slots.
+        await waitFor(()=>expect(screen.getByText(/Completed[.] 0[/]1 operations/)).toBeInTheDocument());
+        expect(screen.getByText(/1 skipped; not queued/)).toBeInTheDocument();
         expect(screen.queryByRole('button',{name:/^Stop ·/})).not.toBeInTheDocument();
         expect(requestBulkApi.mock.calls.filter(([{payload}])=>payload.buy)).toHaveLength(0);
     });

@@ -1258,3 +1258,20 @@
         }
     }
 }
+
+/* Phase 5: narrow landscape/keyboard and large-text safeguards. Keep the
+   primary action row visible while secondary feedback can scroll. */
+@media(max-width:1023px) {
+    .bulk-trader.bulk-trader--terminal.bulk-trader--friendly.bulk-trader--mobile-terminal {
+        .bulk-trader__mobile-workspace .bulk-trader__custom-analysis {flex-wrap:wrap;min-width:0;}
+        .bulk-trader__mobile-workspace .bulk-trader__configuration,
+        .bulk-trader__mobile-top,.bulk-trader__mobile-bottom-dock {max-width:100%;}
+        .bulk-trader__mobile-dock-actions button {min-width:0;overflow-wrap:anywhere;}
+        .bulk-trader__mobile-report-stats {white-space:nowrap;}
+        @media(max-height:480px) {
+            .bulk-trader__mobile-bottom-dock {max-height:48%;overflow:auto;}
+            .bulk-trader__mobile-dock-actions {position:sticky;bottom:0;background:var(--bt-bg);flex-shrink:0;}
+            .bulk-trader__mobile-feedback {max-height:30px;}
+        }
+    }
+}

@@ -97,7 +97,7 @@
                 "com": "nickprotraders.vercel.app"
             },
             "staging": {
-                "com": "nickprotraders.vercel.app"
+                "com": "nickprotraders-staging.invalid"
             }
         },
         "auth2_url": {

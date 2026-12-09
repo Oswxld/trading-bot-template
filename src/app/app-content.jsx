@@ -27,6 +27,7 @@ import '../components/bot-notification/bot-notification.scss';
 const AppContent = observer(() => {
     const [is_api_initialized, setIsApiInitialized] = React.useState(false);
     const [is_loading, setIsLoading] = React.useState(true);
+    const [initializationError, setInitializationError] = React.useState(false);
 
     const store = useStore();
     const { app, transactions, common, client } = store;
@@ -117,50 +118,74 @@ const AppContent = observer(() => {
         });
     };
 
-    const changeActiveSymbolLoadingState = () => {
-        init();
+    // An unavailable broker connection or failed market request must not leave
+    // the initial loading screen waiting forever. Keep the trading UI gated
+    // until the real connection and market initialization actually succeed.
+    React.useEffect(() => {
+        if (!is_loading) return;
+        const timer = setTimeout(() => setInitializationError(true), 45000);
+        return () => clearTimeout(timer);
+    }, [is_loading]);
 
-        const retrieveActiveSymbols = () => {
-            const { active_symbols } = ApiHelpers.instance;
+    React.useEffect(() => {
+        if (!is_api_initialized || connectionStatus !== CONNECTION_STATUS.OPENED) return;
+        let cancelled = false;
+        let retryTimer;
+        let requestTimer;
+        let attempts = 0;
 
-            active_symbols.retrieveActiveSymbols(true).then(() => {
-                setIsLoading(false);
-            });
+        const loadMarkets = async () => {
+            attempts += 1;
+            try {
+                init();
+                const activeSymbols = ApiHelpers.instance?.active_symbols;
+                if (!activeSymbols) throw new Error('Market service not ready');
+                await Promise.race([
+                    Promise.resolve(activeSymbols.retrieveActiveSymbols(true)),
+                    new Promise((_, reject) => {
+                        requestTimer = setTimeout(() => reject(new Error('Market initialization timed out')), 10000);
+                    }),
+                ]);
+                if (!cancelled) {
+                    setInitializationError(false);
+                    setIsLoading(false);
+                }
+            } catch (error) {
+                if (cancelled) return;
+                console.warn('Deriv market initialization failed:', error?.message);
+                if (attempts < 3) {
+                    retryTimer = setTimeout(loadMarkets, 1500 * attempts);
+                } else {
+                    setInitializationError(true);
+                }
+            } finally {
+                clearTimeout(requestTimer);
+            }
         };
 
-        if (ApiHelpers?.instance?.active_symbols) {
-            retrieveActiveSymbols();
-        } else {
-            // This is a workaround to fix the issue where the active symbols are not loaded immediately
-            // when the API is initialized. Should be replaced with RxJS pubsub
-            const intervalId = setInterval(() => {
-                if (ApiHelpers?.instance?.active_symbols) {
-                    clearInterval(intervalId);
-                    retrieveActiveSymbols();
-                }
-            }, 1000);
-        }
-    };
-
-    React.useEffect(() => {
-        if (is_api_initialized) {
-            init();
-            setIsLoading(true);
-            if (!client.is_logged_in) {
-                changeActiveSymbolLoadingState();
-            }
-        }
+        void loadMarkets();
+        return () => {
+            cancelled = true;
+            clearTimeout(retryTimer);
+            clearTimeout(requestTimer);
+        };
+        // Reinitialize market metadata for the selected account, not an unrelated account.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [is_api_initialized]);
-
-    React.useEffect(() => {
-        if (client.is_logged_in && is_api_initialized) {
-            changeActiveSymbolLoadingState();
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [is_api_initialized, client.loginid]);
+    }, [is_api_initialized, connectionStatus, client.loginid]);
 
     if (common?.error) return null;
+
+    if (is_loading && initializationError) {
+        return (
+            <main role='alert' style={{ padding: '24px', textAlign: 'center' }}>
+                <h2>{localize('Unable to connect to Deriv')}</h2>
+                <p>{localize('The connection or market data could not be initialized. Check your connection and try again.')}</p>
+                <button type='button' onClick={() => window.location.reload()} style={{ padding: '10px 20px', cursor: 'pointer' }}>
+                    {localize('Retry connection')}
+                </button>
+            </main>
+        );
+    }
 
     return is_loading ? (
         <ChunkLoader message={localize('Initializing Deriv Bot account...')} />

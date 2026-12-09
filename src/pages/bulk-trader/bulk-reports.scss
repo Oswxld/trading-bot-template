@@ -539,3 +539,15 @@
 .bulk-reports__fullscreen .bulk-reports__metric-list {dt {font-size:13px;} dd {font-size:14px;} > div {padding:10px 0;}}
 .bulk-reports__fullscreen .bulk-reports__net-result > strong,.bulk-reports__fullscreen .bulk-trader__batch-result > b {font-size:26px;}
 .bulk-reports__fullscreen .bulk-reports__panel--terminal .bulk-reports__actions button,.bulk-reports__fullscreen .bulk-reports__panel--terminal .bulk-reports__footer button {min-height:44px;}
+
+/* Compact report navigation in the existing theme-aware mobile portal. */
+.bulk-reports__fullscreen {
+    .bulk-reports__mobile-header {padding:6px 8px;gap:6px;}
+    .bulk-reports__tabs {display:flex;gap:0;border-bottom:1px solid var(--bt-border);}
+    .bulk-reports__tab {flex:1 1 0;min-width:0;min-height:44px;}
+    .bulk-reports__panel--terminal .bulk-reports__footer {padding:6px 8px;}
+    .bulk-trader__simple-session .bulk-trader__purchase-count {
+        background:var(--tt-warning-bg,#fff7e3);color:var(--tt-warning-text,#854d0e);
+        border:1px solid #f5a524;border-radius:4px;padding:1px 7px;
+    }
+}

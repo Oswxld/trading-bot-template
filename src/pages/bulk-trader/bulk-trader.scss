@@ -1220,3 +1220,41 @@
         .bulk-trader__mobile-dock-actions button:focus-visible {outline:2px solid var(--tt-blue-focus,#3b82f6);outline-offset:-2px;}
     }
 }
+
+/* Hybrid mobile phase 4: on-demand report shortcuts between the scrolling
+   analysis workspace and execution dock. No second balance or P/L card. */
+@media(max-width:1023px) {
+    .bulk-trader.bulk-trader--terminal.bulk-trader--friendly.bulk-trader--mobile-terminal {
+        .bulk-trader__mobile-reports-strip {
+            flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:6px;
+            min-width:0;padding:2px 8px;background:var(--bt-panel);border-top:1px solid var(--bt-border);
+        }
+        .bulk-trader__mobile-reports-strip nav {
+            display:flex;align-items:stretch;flex:1 1 auto;min-width:0;gap:2px;
+        }
+        .bulk-trader__mobile-reports-strip nav button {
+            min-height:40px;min-width:0;flex:1 1 auto;padding:4px 3px;border:0;border-radius:4px;
+            background:transparent;color:var(--tt-link,#1d4ed8);font-size:11px;font-weight:650;
+            line-height:1.2;white-space:nowrap;cursor:pointer;touch-action:manipulation;
+        }
+        .bulk-trader__mobile-reports-strip nav button:hover,
+        .bulk-trader__mobile-reports-strip nav button[aria-expanded='true'] {
+            background:var(--tt-selected,#eaf2ff);color:var(--tt-selected-text,#1e40af);
+        }
+        .bulk-trader__mobile-reports-strip nav button:focus-visible {
+            outline:2px solid var(--tt-link,#1d4ed8);outline-offset:-2px;
+        }
+        .bulk-trader__mobile-report-stats {
+            flex:0 0 auto;display:flex;flex-direction:column;align-items:flex-end;gap:1px;
+            font-size:10px;line-height:1.25;font-variant-numeric:tabular-nums;color:var(--bt-muted);
+        }
+        @media(min-width:440px) {
+            .bulk-trader__mobile-report-stats {flex-direction:row;gap:8px;}
+        }
+        @media(max-width:359px) {
+            .bulk-trader__mobile-reports-strip {flex-wrap:wrap;gap:0;}
+            .bulk-trader__mobile-reports-strip nav {flex-basis:100%;}
+            .bulk-trader__mobile-report-stats {flex-direction:row;gap:8px;padding:0 3px 4px;margin-left:auto;}
+        }
+    }
+}

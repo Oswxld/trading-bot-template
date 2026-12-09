@@ -230,7 +230,7 @@ const exportCsv = (records, currency, simulated = false) => {
     URL.revokeObjectURL(url);
 };
 
-function BulkReports({ records, journal, accountId, currency, balance, isRunning, onReset, reportsOpen, onReportsToggle, reportTitle = 'Bulk Trader Reports', emptyMessage = 'No bulk trades yet. Select an account and place a trade to see its summary.', inline = false, simulated = false, analysisSession = null, expandRequest = 0, terminalSessionPanel = null, terminalLayout = false, terminalMobile = false, terminalSessionKey = null, terminalMobileSummary = null, simpleLayout = false, onStop = null, stopLabel = '', resetMessage = 'Reset the bulk trader report for this account? This only clears this website\'s local report. Deriv account statements are not changed.' }) {
+function BulkReports({ records, journal, accountId, currency, balance, isRunning, onReset, reportsOpen, onReportsToggle, reportTitle = 'Bulk Trader Reports', emptyMessage = 'No bulk trades yet. Select an account and place a trade to see its summary.', inline = false, simulated = false, analysisSession = null, expandRequest = 0, terminalSessionPanel = null, terminalLayout = false, terminalMobile = false, terminalSessionKey = null, terminalMobileSummary = null, simpleLayout = false, mobileInitialSection = 0, onStop = null, stopLabel = '', resetMessage = 'Reset the bulk trader report for this account? This only clears this website\'s local report. Deriv account statements are not changed.' }) {
     const [active, setActive] = useState(0);
     const [detail, setDetail] = useState(false);
     const [maximized, setMaximized] = useState(false);
@@ -238,7 +238,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
     useEffect(() => {
         if (!terminalMobile) return;
         setMaximized(false);
-        setActive(0);
+        if(!simpleLayout)setActive(0);
     }, [terminalMobile, terminalSessionKey, simpleLayout]);
     useEffect(() => {
         if (terminalMobile && !reportsOpen) setMaximized(false);
@@ -292,7 +292,12 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
         document.addEventListener('keydown',onKey);
         return ()=>{document.removeEventListener('keydown',onKey);if(root)root.inert=wasInert||false;if(previous?.isConnected)previous.focus();};
     },[fullMobile]);
-    useEffect(()=>{if(terminalMobile&&simpleLayout){if(fullMobile)setActive(0);setDetail(false);setShowInfo(false);}},[fullMobile,terminalMobile,simpleLayout]);
+    useEffect(()=>{
+        if(!terminalMobile||!simpleLayout)return;
+        if(fullMobile)setActive([0,1,2].includes(mobileInitialSection)?mobileInitialSection:0);
+        setDetail(false);
+        setShowInfo(false);
+    },[fullMobile,terminalMobile,simpleLayout,mobileInitialSection]);
 
     const confirmed = records.filter(r => r.contractId && ['open', 'won', 'lost'].includes(r.status));
     const settled = records.filter(r => r.contractId && ['won', 'lost'].includes(r.status));

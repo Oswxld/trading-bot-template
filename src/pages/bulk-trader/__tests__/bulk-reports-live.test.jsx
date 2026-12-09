@@ -176,6 +176,18 @@ describe('Standalone mobile full-screen reports',()=>{
         expect(props.onReportsToggle).toHaveBeenCalledWith(false);
         expect(props.onReset).not.toHaveBeenCalled();
     });
+    it('opens the requested mobile section directly and preserves it across live session updates',()=>{
+        const {rerender}=render(<BulkReports {...props} mobileInitialSection={2} terminalSessionKey='first'/>);
+        const modal=screen.getByRole('dialog',{name:'Trading activity'});
+        expect(within(modal).getByRole('button',{name:'Journal'})).toHaveAttribute('aria-current','page');
+        expect(within(modal).getByText('Verified settlement')).toBeInTheDocument();
+        rerender(<BulkReports {...props} mobileInitialSection={2} terminalSessionKey='second'/>);
+        expect(within(modal).getByRole('button',{name:'Journal'})).toHaveAttribute('aria-current','page');
+        rerender(<BulkReports {...props} reportsOpen={false} mobileInitialSection={2}/>);
+        rerender(<BulkReports {...props} mobileInitialSection={1}/>);
+        expect(screen.getByRole('button',{name:'Transactions'})).toHaveAttribute('aria-current','page');
+        expect(screen.getByRole('table')).toBeInTheDocument();
+    });
     it('closes the full-screen report without leaving a stale detail window',()=>{
         const {rerender}=render(<BulkReports {...props}/>);
         fireEvent.click(screen.getByRole('button',{name:'Transactions'}));

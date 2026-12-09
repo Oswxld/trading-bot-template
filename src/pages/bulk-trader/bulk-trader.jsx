@@ -110,6 +110,7 @@ const BulkTrader = observer(() => {
     // Show reports by default on larger screens; keep the entire trade form
     // visible initially on phones. The visible button toggles either way.
     const [reportsOpen, setReportsOpen] = useState(() => window.innerWidth >= 1024);
+    const [mobileReportSection, setMobileReportSection] = useState(0);
     const [mobileLayout, setMobileLayout] = useState(() => window.innerWidth < 1024);
     useEffect(() => {
         const resize = () => setMobileLayout(window.innerWidth < 1024);
@@ -1084,6 +1085,24 @@ const BulkTrader = observer(() => {
         </div>
     );
 
+    const openMobileReport = index => {
+        setMobileReportSection(index);
+        setReportsOpen(true);
+    };
+    const overallMobileMetrics = mobileLayout ? getSessionMetrics(records.map(row=>({...row,sessionId:'overall-report'})), 'overall-report') : null;
+    const mobileReportsStrip = mobileLayout&&(
+        <section className='bulk-trader__mobile-reports-strip' aria-label='Mobile trading reports'>
+            <nav aria-label='Quick report access'>
+                {['Summary','Transactions','Journal'].map((label,index)=><button key={label} type='button'
+                    aria-label={'Open '+label+' report'} aria-controls={reportsOpen?'bulk-reports-panel':undefined}
+                    aria-expanded={reportsOpen&&mobileReportSection===index} onClick={()=>openMobileReport(index)}>{label}</button>)}
+            </nav>
+            <div className='bulk-trader__mobile-report-stats' aria-label='Overall recorded trades and win rate'>
+                <span>{overallMobileMetrics.winRate===null?'—':overallMobileMetrics.winRate.toFixed(1)+'%'} WR</span>
+                <span>{overallMobileMetrics.confirmed} runs</span>
+            </div>
+        </section>
+    );
     const requestedBatch = sessionDetails?.total || 0;
     const confirmedBatch = sessionMetrics.confirmed;
     const batchProfit = sessionMetrics.netProfit;
@@ -1120,7 +1139,7 @@ const BulkTrader = observer(() => {
                     <button
                         type='button'
                         className='bulk-trader__report-toggle'
-                        onClick={() => setReportsOpen(previous => !previous)}
+                        onClick={() => { if(mobileLayout&&!reportsOpen)openMobileReport(0);else setReportsOpen(previous => !previous); }}
                         aria-controls='bulk-reports-panel'
                         aria-expanded={reportsOpen}
                     >
@@ -1174,11 +1193,12 @@ const BulkTrader = observer(() => {
                     {executionDock}
                 </section>
             </div>}
+            {mobileReportsStrip}
             {mobileLayout&&mobileExecutionDock}
             <BulkReports reportTitle='Trading reports' records={records} journal={journal} accountId={activeAccountId}
                 currency={currency} balance={walletBalance} isRunning={isRunning || isPreflighting || sessionSettling}
                 onReset={resetReport} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} simulated={isSimulated}
-                terminalSessionPanel={sessionPanel} terminalLayout terminalMobile={mobileLayout} simpleLayout
+                terminalSessionPanel={sessionPanel} terminalLayout terminalMobile={mobileLayout} simpleLayout mobileInitialSection={mobileReportSection}
                 onStop={stop} stopLabel={isPreflighting&&!isRunning?'Cancel queued trade':isRunning?'Stop · '+progress+'/'+sessionProgress.total:''}
                 terminalSessionKey={sessionId} terminalMobileSummary={{profit:sessionMetrics.netProfit,
                     confirmed:sessionMetrics.confirmed, settled:sessionMetrics.settled, open:sessionMetrics.open,

@@ -494,6 +494,24 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
             await act(async()=>confirmBuy({buy:{contract_id:987654,buy_price:.5}}));
         }finally{Object.defineProperty(window,'innerWidth',{configurable:true,value:previousWidth});}
     });
+    it('opens each mobile report directly from its compact shortcut',()=>{
+        const previousWidth=window.innerWidth;
+        Object.defineProperty(window,'innerWidth',{configurable:true,value:390});
+        try{
+            init({id:'VRTC7001'});
+            render(<BulkTrader/>);
+            const strip=screen.getByLabelText('Mobile trading reports');
+            expect(strip).toHaveTextContent('0 runs');
+            expect(strip).toHaveTextContent('— WR');
+            expect(strip.closest('.bulk-trader__workspace')).toBeNull();
+            for(const [index,label] of ['Summary','Transactions','Journal'].entries()){
+                fireEvent.click(screen.getByRole('button',{name:'Open '+label+' report'}));
+                const lastProps=BulkReports.mock.calls.at(-1)[0];
+                expect(lastProps).toMatchObject({reportsOpen:true,mobileInitialSection:index});
+                fireEvent.click(screen.getByRole('button',{name:'Hide reports'}));
+            }
+        }finally{Object.defineProperty(window,'innerWidth',{configurable:true,value:previousWidth});}
+    });
     it('uses a single persistent mobile dock with shared settings and opens reports on demand', async () => {
         const previousWidth=window.innerWidth;
         Object.defineProperty(window,'innerWidth',{configurable:true,value:390});

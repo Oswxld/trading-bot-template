@@ -150,3 +150,40 @@ describe('Standalone compact report summary',()=>{
         expect(within(panel).getByText('No trades recorded yet.')).toBeInTheDocument();
     });
 });
+
+describe('Standalone mobile full-screen reports',()=>{
+    const props={records:[record({status:'won',profit:.4,exitSpot:'510.94'})],journal:[{timestamp:Date.now(),message:'Verified settlement'}],currency:'USD',
+        accountId:'VRTC7001',reportsOpen:true,onReportsToggle:jest.fn(),onReset:jest.fn(),terminalLayout:true,terminalMobile:true,simpleLayout:true,
+        reportTitle:'Trading reports',isRunning:true,onStop:jest.fn(),stopLabel:'Stop · 1/5'};
+    it('uses a body portal, starts at Summary, and keeps the live stop accessible from every tab',()=>{
+        const {container}=render(<BulkReports {...props}/>);
+        const modal=screen.getByRole('dialog',{name:'Trading activity'});
+        expect(modal.parentElement).toBe(document.body);
+        expect(container).not.toContainElement(modal);
+        expect(modal).toHaveAttribute('aria-modal','true');
+        expect(within(modal).getByRole('button',{name:'Summary'})).toHaveAttribute('aria-current','page');
+        expect(within(modal).queryByRole('button',{name:'Expand activity summary'})).not.toBeInTheDocument();
+        fireEvent.click(within(modal).getByRole('button',{name:'Transactions'}));
+        fireEvent.click(within(modal).getByRole('button',{name:'View Detail'}));
+        expect(within(modal).getByText('Reference')).toBeInTheDocument();
+        fireEvent.click(within(modal).getByRole('button',{name:'Stop · 1/5'}));
+        expect(props.onStop).toHaveBeenCalledTimes(1);
+        fireEvent.click(within(modal).getByRole('button',{name:/Back to transactions/}));
+        expect(within(modal).getByText('Entry/Exit spot')).toBeInTheDocument();
+        fireEvent.click(within(modal).getByRole('button',{name:'Journal'}));
+        expect(within(modal).getByText('Verified settlement')).toBeInTheDocument();
+        fireEvent.click(within(modal).getByRole('button',{name:'Back to trading'}));
+        expect(props.onReportsToggle).toHaveBeenCalledWith(false);
+        expect(props.onReset).not.toHaveBeenCalled();
+    });
+    it('closes the full-screen report without leaving a stale detail window',()=>{
+        const {rerender}=render(<BulkReports {...props}/>);
+        fireEvent.click(screen.getByRole('button',{name:'Transactions'}));
+        fireEvent.click(screen.getByRole('button',{name:'View Detail'}));
+        rerender(<BulkReports {...props} reportsOpen={false}/>);
+        expect(screen.queryByRole('dialog',{name:'Trading activity'})).not.toBeInTheDocument();
+        expect(screen.queryByText('Transaction details')).not.toBeInTheDocument();
+        rerender(<BulkReports {...props}/>);
+        expect(screen.getByRole('button',{name:'Summary'})).toHaveAttribute('aria-current','page');
+    });
+});

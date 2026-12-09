@@ -213,7 +213,7 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
             init({ id: 'VRTC7001' });
             window.confirm.mockReturnValue(true);
             renderLegacy();
-            const reportsToggle = screen.getByRole('button', { name: /View Summary \/ Transactions \/ Journal/ });
+            const reportsToggle = screen.getByRole('button', { name: /^Reports$/ });
             expect(reportsToggle).toHaveAttribute('aria-expanded', 'false');
             expect(document.querySelector('.bulk-trader')).not.toHaveClass('bulk-trader--reports-open');
 
@@ -240,7 +240,7 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
             fireEvent.change(screen.getByLabelText('Number of runs at once'), { target: { value: '0' } });
             fireEvent.click(screen.getByRole('button', { name: /Execute ×/ }));
             expect(window.confirm).not.toHaveBeenCalled();
-            expect(screen.getByRole('button', { name: /View Summary \/ Transactions \/ Journal/ }))
+            expect(screen.getByRole('button', { name: /^Reports$/ }))
                 .toHaveAttribute('aria-expanded', 'false');
             expect(document.querySelector('.bulk-trader')).not.toHaveClass('bulk-trader--reports-open');
         } finally {
@@ -485,7 +485,7 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
             await act(async()=>confirmBuy({buy:{contract_id:987654,buy_price:.5}}));
         }finally{Object.defineProperty(window,'innerWidth',{configurable:true,value:previousWidth});}
     });
-    it('uses a single persistent mobile dock with shared settings and reveals compact reports on Run', async () => {
+    it('uses a single persistent mobile dock with shared settings and reveals full-screen reports on Run', async () => {
         const previousWidth=window.innerWidth;
         Object.defineProperty(window,'innerWidth',{configurable:true,value:390});
         try {

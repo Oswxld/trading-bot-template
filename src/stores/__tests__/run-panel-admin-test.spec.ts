@@ -6,6 +6,7 @@ jest.mock('@/services/admin-supabase-auth', () => ({
     getAdminAuthUser: jest.fn(() => ({ id: '123e4567-e89b-42d3-a456-426614174000' })),
 }));
 jest.mock('@/services/admin-sim-balance-sync', () => ({
+    stopAdminBalanceSync: jest.fn(),
     isAdminBalanceSyncReady: jest.fn(() => true),
     queueAdminBalanceDelta: jest.fn(),
     setAdminRemoteBalance: jest.fn(async () => undefined),

@@ -1198,7 +1198,7 @@ const BulkTrader = observer(() => {
             <BulkReports reportTitle='Trading reports' records={records} journal={journal} accountId={activeAccountId}
                 currency={currency} balance={walletBalance} isRunning={isRunning || isPreflighting || sessionSettling}
                 onReset={resetReport} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} simulated={isSimulated}
-                terminalSessionPanel={sessionPanel} terminalLayout terminalMobile={mobileLayout} simpleLayout mobileInitialSection={mobileReportSection}
+                terminalSessionPanel={sessionPanel} terminalLayout terminalMobile={mobileLayout} simpleLayout softTraderTheme mobileInitialSection={mobileReportSection}
                 onStop={stop} stopLabel={isPreflighting&&!isRunning?'Cancel queued trade':isRunning?'Stop · '+progress+'/'+sessionProgress.total:''}
                 terminalSessionKey={sessionId} terminalMobileSummary={{profit:sessionMetrics.netProfit,
                     confirmed:sessionMetrics.confirmed, settled:sessionMetrics.settled, open:sessionMetrics.open,

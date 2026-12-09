@@ -551,3 +551,110 @@
         border:1px solid #f5a524;border-radius:4px;padding:1px 7px;
     }
 }
+
+/* Soft institutional report surfaces. Standalone TriggerTrades only:
+   the desktop report inherits the same tokens as its workspace, and the
+   explicitly opted-in mobile portal receives them from bulk-trader.scss. */
+body.theme:not(.theme--dark) .bulk-trader.bulk-trader--terminal.bulk-trader--friendly,
+body.theme:not(.theme--dark) .bulk-reports__fullscreen.bulk-reports__fullscreen--soft-trader {
+    .bulk-reports__panel.bulk-reports__panel--terminal {
+        background:var(--soft-surface);color:var(--soft-text);
+        border-color:var(--soft-divider);
+    }
+    .bulk-reports__mobile-header,.bulk-reports__mobile-detail header {
+        background:var(--soft-surface);border-color:var(--soft-divider);
+    }
+    .bulk-reports__mobile-header strong,.bulk-reports__mobile-detail header strong {
+        color:var(--soft-text);font-weight:650;letter-spacing:-.015em;
+    }
+    .bulk-reports__panel--terminal .bulk-reports__tabs {
+        background:var(--soft-surface);border-bottom:1px solid var(--soft-divider);
+    }
+    .bulk-reports__panel--terminal .bulk-reports__tab {
+        background:transparent;color:var(--soft-muted);font-weight:600;
+        border:0;border-bottom:2px solid transparent;
+    }
+    .bulk-reports__panel--terminal .bulk-reports__tab:hover {
+        background:var(--soft-hover);color:var(--soft-link);
+    }
+    .bulk-reports__panel--terminal .bulk-reports__tab--active {
+        background:var(--soft-selected);color:var(--soft-link);border-bottom-color:var(--soft-blue);
+    }
+    .bulk-reports__panel-body {background:var(--soft-surface);}
+    .bulk-reports__overall-summary,.bulk-trader__simple-session {
+        background:var(--soft-surface);color:var(--soft-text);
+    }
+    .bulk-reports__overall-summary>header h3,.bulk-trader__simple-session>header strong {
+        color:var(--soft-text);font-weight:650;letter-spacing:-.01em;
+    }
+    .bulk-reports__net-result,.bulk-trader__batch-result {
+        background:var(--soft-panel);border:1px solid var(--soft-divider);
+        border-radius:8px;box-shadow:var(--soft-shadow);
+        > span,> small {color:var(--soft-muted);}
+        > strong,> b {color:var(--soft-text);letter-spacing:-.02em;}
+    }
+    .bulk-reports__net-result:has(>.bulk-reports__profit),
+    .bulk-trader__batch-result:has(>.is-positive) {
+        background:var(--soft-mint);border-color:#BDE6D2;
+    }
+    .bulk-reports__net-result:has(>.bulk-reports__loss),
+    .bulk-trader__batch-result:has(>.is-negative) {
+        background:var(--soft-rose);border-color:#F4C9D0;
+    }
+    .bulk-reports__metric-list {
+        > div {border-color:var(--soft-divider);}
+        dt {color:var(--soft-muted);font-weight:500;}
+        dd {color:var(--soft-text);font-weight:600;font-variant-numeric:tabular-nums;}
+    }
+    .bulk-trader__simple-session .bulk-reports__metric-list .bulk-trader__purchase-count {
+        background:var(--soft-cream);color:var(--soft-amber);
+        border:1px solid #F59E0B;border-radius:6px;
+    }
+    .bulk-reports__verification-note,.bulk-trader__simple-session [role='alert'] {
+        background:var(--soft-cream);color:var(--soft-amber);
+        border:1px solid #F6D49A;border-radius:6px;
+    }
+    .bulk-reports__panel--terminal .bulk-reports__footer,
+    .bulk-reports__panel--terminal .bulk-reports__actions {background:var(--soft-surface);border-color:var(--soft-divider);}
+    .bulk-reports__panel--terminal .bulk-reports__actions button,
+    .bulk-reports__panel--terminal .bulk-reports__footer button,
+    .bulk-reports__mobile-header button,.bulk-reports__mobile-detail header button {
+        background:var(--soft-surface);color:var(--soft-text);
+        border:1px solid var(--soft-field-border);border-radius:6px;font-weight:600;
+    }
+    .bulk-reports__panel--terminal .bulk-reports__actions button:hover:not(:disabled),
+    .bulk-reports__panel--terminal .bulk-reports__footer button:hover:not(:disabled),
+    .bulk-reports__mobile-header button:hover:not(:disabled),
+    .bulk-reports__mobile-detail header button:hover:not(:disabled) {
+        background:var(--soft-hover);color:var(--soft-link);border-color:var(--soft-blue);
+    }
+    .bulk-reports__mobile-header .bulk-reports__mobile-stop,
+    .bulk-reports__mobile-header .bulk-reports__mobile-stop:hover:not(:disabled) {
+        background:var(--soft-red);color:white;border-color:transparent;
+    }
+    .bulk-reports__table {
+        background:var(--soft-surface);font-variant-numeric:tabular-nums;
+        th {background:var(--soft-panel);color:var(--soft-muted);font-weight:650;border-bottom:1px solid var(--soft-divider);}
+        td {color:var(--soft-text);border-color:var(--soft-divider);}
+        tbody tr:nth-child(even) {background:var(--soft-canvas);}
+        tbody tr.bulk-reports__row--active {background:var(--soft-selected);}
+    }
+    .bulk-reports__detail {background:var(--soft-surface);color:var(--soft-text);}
+    .bulk-reports__detail-stats {background:var(--soft-panel);border-top:1px solid var(--soft-divider);}
+    .bulk-reports__log {border-color:var(--soft-divider);}
+    .bulk-reports__log time,.bulk-reports__missing,.bulk-reports__empty,
+    .bulk-reports__empty-summary,.bulk-reports__fine-print,.bulk-reports__outcome {color:var(--soft-muted);}
+    .bulk-reports__log p {color:var(--soft-text);}
+    .bulk-reports__info-overlay {background:rgba(24,34,48,.38);}
+    .bulk-reports__info-dialog {background:var(--soft-surface);color:var(--soft-text);border:1px solid var(--soft-divider);border-radius:12px;box-shadow:0 12px 38px rgba(15,23,42,.15);}
+    .bulk-reports__info-dialog button {color:var(--soft-muted);}
+    .bulk-reports__profit,.bulk-reports__table td.bulk-reports__profit,
+    .bulk-reports__net-result>strong.bulk-reports__profit,.bulk-trader__batch-result>b.is-positive,
+    .bulk-reports__metric-list .is-positive {color:var(--soft-green);}
+    .bulk-reports__loss,.bulk-reports__table td.bulk-reports__loss,
+    .bulk-reports__net-result>strong.bulk-reports__loss,.bulk-trader__batch-result>b.is-negative,
+    .bulk-reports__metric-list .is-negative {color:var(--soft-red);}
+    .bulk-reports__panel button:focus-visible,.bulk-reports__info-dialog button:focus-visible {
+        outline:2px solid var(--soft-blue);outline-offset:-2px;
+    }
+}

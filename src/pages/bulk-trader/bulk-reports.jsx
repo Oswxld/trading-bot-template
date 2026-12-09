@@ -230,7 +230,7 @@ const exportCsv = (records, currency, simulated = false) => {
     URL.revokeObjectURL(url);
 };
 
-function BulkReports({ records, journal, accountId, currency, balance, isRunning, onReset, reportsOpen, onReportsToggle, reportTitle = 'Bulk Trader Reports', emptyMessage = 'No bulk trades yet. Select an account and place a trade to see its summary.', inline = false, simulated = false, analysisSession = null, expandRequest = 0, terminalSessionPanel = null, terminalLayout = false, terminalMobile = false, terminalSessionKey = null, terminalMobileSummary = null, simpleLayout = false, mobileInitialSection = 0, onStop = null, stopLabel = '', resetMessage = 'Reset the bulk trader report for this account? This only clears this website\'s local report. Deriv account statements are not changed.' }) {
+function BulkReports({ records, journal, accountId, currency, balance, isRunning, onReset, reportsOpen, onReportsToggle, reportTitle = 'Bulk Trader Reports', emptyMessage = 'No bulk trades yet. Select an account and place a trade to see its summary.', inline = false, simulated = false, analysisSession = null, expandRequest = 0, terminalSessionPanel = null, terminalLayout = false, terminalMobile = false, terminalSessionKey = null, terminalMobileSummary = null, simpleLayout = false, softTraderTheme = false, mobileInitialSection = 0, onStop = null, stopLabel = '', resetMessage = 'Reset the bulk trader report for this account? This only clears this website\'s local report. Deriv account statements are not changed.' }) {
     const [active, setActive] = useState(0);
     const [detail, setDetail] = useState(false);
     const [maximized, setMaximized] = useState(false);
@@ -492,7 +492,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
             </div>}
         </>
     );
-    if(fullMobile && typeof document!=='undefined')return createPortal(<div ref={mobileDialogRef} role='dialog' aria-modal='true' aria-label='Trading activity' tabIndex={-1} className='bulk-reports__fullscreen' style={viewport||undefined}>{content}</div>,document.body);
+    if(fullMobile && typeof document!=='undefined')return createPortal(<div ref={mobileDialogRef} role='dialog' aria-modal='true' aria-label='Trading activity' tabIndex={-1} className={`bulk-reports__fullscreen${softTraderTheme?' bulk-reports__fullscreen--soft-trader':''}`} style={viewport||undefined}>{content}</div>,document.body);
     return expandedAnalysis && typeof document !== 'undefined'
         ? createPortal(<div className='quant-fullscreen-report' style={viewport || undefined}>{content}</div>,document.body)
         : content;

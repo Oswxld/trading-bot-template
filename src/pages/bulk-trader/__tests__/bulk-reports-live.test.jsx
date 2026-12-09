@@ -188,6 +188,12 @@ describe('Standalone mobile full-screen reports',()=>{
         expect(screen.getByRole('button',{name:'Transactions'})).toHaveAttribute('aria-current','page');
         expect(screen.getByRole('table')).toBeInTheDocument();
     });
+    it('opts only the standalone themed mobile portal into the soft palette',()=>{
+        const {rerender}=render(<BulkReports {...props} softTraderTheme/>);
+        expect(screen.getByRole('dialog',{name:'Trading activity'})).toHaveClass('bulk-reports__fullscreen--soft-trader');
+        rerender(<BulkReports {...props} softTraderTheme={false}/>);
+        expect(screen.getByRole('dialog',{name:'Trading activity'})).not.toHaveClass('bulk-reports__fullscreen--soft-trader');
+    });
     it('closes the full-screen report without leaving a stale detail window',()=>{
         const {rerender}=render(<BulkReports {...props}/>);
         fireEvent.click(screen.getByRole('button',{name:'Transactions'}));

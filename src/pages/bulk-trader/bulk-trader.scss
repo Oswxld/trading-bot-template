@@ -1278,7 +1278,8 @@
 
 /* Soft institutional light theme — TriggerTrades Bulk Trader only.
    Preserve geometry, action handlers, global navigation and dark theme. */
-body.theme:not(.theme--dark) .bulk-trader.bulk-trader--terminal.bulk-trader--friendly {
+body.theme:not(.theme--dark) .bulk-trader.bulk-trader--terminal.bulk-trader--friendly,
+body.theme:not(.theme--dark) .bulk-reports__fullscreen--soft-trader {
     --soft-canvas:#F5F7FA;
     --soft-surface:#FFFFFF;
     --soft-panel:#F0F3F8;
@@ -1334,6 +1335,18 @@ body.theme:not(.theme--dark) .bulk-trader.bulk-trader--terminal.bulk-trader--fri
     --tt-action-hover:var(--soft-link);
     --tt-red-action:var(--soft-red);
     --tt-green-action:var(--soft-green);
+    /* The body-mounted mobile report cannot inherit the trading root. */
+    --general-main-1:var(--soft-surface);
+    --general-main-2:var(--soft-panel);
+    --general-section-1:var(--soft-panel);
+    --general-section-2:var(--soft-divider);
+    --general-section-3:var(--soft-divider);
+    --general-section-4:var(--soft-field-border);
+    --text-prominent:var(--soft-text);
+    --text-general:var(--soft-text);
+    --text-less-prominent:var(--soft-muted);
+}
+body.theme:not(.theme--dark) .bulk-trader.bulk-trader--terminal.bulk-trader--friendly {
     background:var(--soft-canvas);
     .bulk-trader__report-toolbar,.bulk-trader__mobile-bottom-dock {background:var(--soft-surface);}
     .bulk-trader__workspace {background:var(--soft-canvas);}

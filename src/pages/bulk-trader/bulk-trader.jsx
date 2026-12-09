@@ -970,7 +970,7 @@ const BulkTrader = observer(() => {
                         Execute ×{valid?numberTrades:'—'}
                     </button>);
     const quickDigits = (requiresDigit&&<>
-                        <span className='bulk-trader__quick-label'>Quick digit · select &amp; execute</span>
+                        <span className='bulk-trader__quick-label'>{mobileLayout?'Quick digits · tap to execute '+selectedLabel:'Quick digit · select & execute'}</span>
                         <div className='bulk-trader__digit-choices' aria-label='Quick digit execution'>
                             {Array.from({length:10},(_,n)=><button key={n} type='button' aria-label={'Execute '+selectedLabel+' '+n}
                                 aria-pressed={Number(prediction)===n} disabled={configLocked||!valid||!validBulkDigit(tradeType,n)||availableContracts&&!availableContracts.has(tradeType)}
@@ -1055,27 +1055,29 @@ const BulkTrader = observer(() => {
 
                     </div>);
     const mobileDurationControl = <label>Duration (ticks)<input aria-label='Duration (ticks)' type='number' min='1' max='10' step='1' disabled={configLocked} value={duration} onChange={e=>setDuration(e.target.value)}/></label>;
-    const executionDock=(
-        <div className='bulk-trader__execution-dock' aria-label='Trading execution controls'>
-            <BulkApiStatus readBudget={tradingBudgetSnapshot}
+    const apiStatus = (<BulkApiStatus readBudget={tradingBudgetSnapshot}
                 isConnected={()=>!!activeAccountId&&api_base.account_id===activeAccountId&&api_base.is_authorized&&api_base.api?.connection?.readyState===1&&isAdminTestActive()===isSimulated&&(!isSimulated||isAdminTestTransportReady(api_base))}
                 running={isRunning} waiting={capacityWait} open={records.filter(row=>row.status==='open').length}
                 reserved={records.filter(row=>['quoting','buying','unconfirmed'].includes(row.status)).length}
-                maxOpen={maxOpen} simulated={isSimulated} simple />
+                maxOpen={maxOpen} simulated={isSimulated} simple />);
+    const executionDock=(
+        <div className='bulk-trader__execution-dock' aria-label='Trading execution controls'>
+            {!mobileLayout&&apiStatus}
             <section className='bulk-trader__instant-dispatch' aria-label='1-Click Instant Dispatch'>
-                <h2>Quick trades</h2>
+                <h2>{mobileLayout?'Quick trades · Over / Under':'Quick trades'}</h2>
                 <div className='bulk-trader__dispatch-grid'>
                     {instantShortcuts.map(item=>{
                         const offered=!availableContracts||availableContracts.has(item.type),quote=payoutQuotes[item.key];
                         return <button key={item.id} type='button' aria-label={item.label}
                             className='bulk-trader__dispatch-button' disabled={configLocked||!valid||!item.valid||!offered}
-                            title={quote?'Indicative gross payout multiplier; final payout may differ.':'Submit one batch'}
+                            title={item.label+' · '+(quote?'Indicative gross payout multiplier; final payout may differ.':'Submit one batch')}
                             onClick={()=>begin(item.type,item.label,item.digit)}>
-                            <span>{item.label}</span><small>{quote?quote.multiplier.toFixed(2)+'×':'—'}</small>
+                            <span>{mobileLayout?(item.type==='DIGITOVER'?'O':'U')+item.digit:item.label}</span><small>{quote?quote.multiplier.toFixed(2)+'×':'—'}</small>
                         </button>;
                     })}
                 </div>
             </section>
+            {mobileLayout&&apiStatus}
             {!mobileLayout&&isPreflighting&&!isRunning&&<button className='bulk-trader__stop' type='button' onClick={stop}>Cancel queued trade</button>}
             {!mobileLayout&&isRunning&&<button className='bulk-trader__stop' type='button' onClick={stop}>Stop · {progress}/{sessionProgress.total}</button>}
             {message&&<p className='bulk-trader__feedback' role='status' aria-live='polite'>{message}</p>}

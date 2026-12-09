@@ -1133,3 +1133,43 @@
         }
     }
 }
+
+/* Hybrid mobile phase 2: compact quick execution rows, retaining the shared
+   TriggerTrades palette and explicit immediate-execution labels. */
+@media(max-width:1023px) {
+    .bulk-trader.bulk-trader--terminal.bulk-trader--friendly.bulk-trader--mobile-terminal {
+        .bulk-trader__mobile-workspace .bulk-trader__quick-label,
+        .bulk-trader__mobile-workspace .bulk-trader__instant-dispatch h2 {
+            color:var(--bt-muted);font-size:11px;font-weight:600;line-height:1.4;margin:0;
+        }
+        .bulk-trader__mobile-workspace .bulk-trader__digit-choices {gap:4px;}
+        .bulk-trader__mobile-workspace .bulk-trader__digit-choices button {
+            min-height:44px;height:44px;min-width:0;padding:0;line-height:1;
+            display:flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums;
+            touch-action:manipulation;
+        }
+        .bulk-trader__mobile-workspace .bulk-trader__digit-choices button:disabled,
+        .bulk-trader__mobile-workspace .bulk-trader__dispatch-button:disabled {opacity:.55;cursor:not-allowed;}
+        .bulk-trader__mobile-workspace .bulk-trader__digit-choices button:focus-visible {
+            outline:2px solid var(--tt-blue-focus,#3b82f6);outline-offset:1px;
+        }
+        .bulk-trader__mobile-workspace .bulk-trader__instant-dispatch {gap:4px;}
+        .bulk-trader__mobile-workspace .bulk-trader__dispatch-grid {
+            grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;
+        }
+        .bulk-trader__mobile-workspace .bulk-trader__dispatch-button {
+            min-height:44px;min-width:0;padding:3px 2px;gap:2px;flex-direction:column;
+            align-items:center;justify-content:center;text-align:center;touch-action:manipulation;
+        }
+        .bulk-trader__mobile-workspace .bulk-trader__dispatch-button span {
+            font-size:13px;line-height:1.1;font-weight:650;
+        }
+        .bulk-trader__mobile-workspace .bulk-trader__dispatch-button small {
+            font-size:11px;line-height:1.1;font-variant-numeric:tabular-nums;white-space:nowrap;
+        }
+        @media(max-width:359px) {
+            .bulk-trader__mobile-workspace .bulk-trader__digit-choices {grid-template-columns:repeat(5,minmax(0,1fr));}
+            .bulk-trader__mobile-workspace .bulk-trader__dispatch-grid {grid-template-columns:repeat(3,minmax(0,1fr));}
+        }
+    }
+}

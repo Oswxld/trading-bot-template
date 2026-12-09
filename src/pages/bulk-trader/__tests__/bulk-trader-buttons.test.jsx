@@ -507,6 +507,14 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
             expect(mobileTop).toContainElement(screen.getByLabelText('Duration (ticks)'));
             expect(root.querySelectorAll('.bulk-trader__mobile-arc-track')).toHaveLength(10);
             expect(dock.querySelectorAll('.bulk-trader__dispatch-button')).toHaveLength(6);
+            const shortcuts=screen.getByLabelText('1-Click Instant Dispatch');
+            expect(shortcuts.querySelectorAll('button')[0]).toHaveTextContent('O4');
+            expect(screen.getByRole('button',{name:'Under 8'})).toHaveTextContent('U8');
+            expect(screen.getByRole('button',{name:'Over 2'})).toHaveTextContent('O2');
+            expect(screen.getByText(/Quick digits · tap to execute/)).toBeInTheDocument();
+            fireEvent.change(screen.getByLabelText('Digit'),{target:{value:'6'}});
+            expect(screen.getByRole('button',{name:'Over 6'})).toHaveTextContent('O6');
+            expect(screen.getByRole('button',{name:'Under 6'})).toHaveTextContent('U6');
             expect(screen.queryByLabelText('Batch Mode')).not.toBeInTheDocument();
             fireEvent.change(screen.getByLabelText('Number of runs at once'),{target:{value:'1'}});
             fireEvent.click(screen.getByRole('button',{name:'Under 8'}));

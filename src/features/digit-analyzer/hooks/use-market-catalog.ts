@@ -7,8 +7,10 @@ export type MarketCatalogPhase = 'loading' | 'ready' | 'empty' | 'error';
 
 const createPublicMarketClient = () => new PublicMarketDataClient();
 
-// Analysis-only allowlist. The live catalog still determines availability.
+// Standard volatility markets plus the one-second Volatility family.
+// Only symbols actually returned by the live Options catalog are exposed.
 const ANALYSIS_MARKETS = new Set(['R_10', 'R_25', 'R_50', 'R_75', 'R_100']);
+const isAnalysisMarket = (symbol: string) => ANALYSIS_MARKETS.has(symbol) || /^1HZ\d+V$/.test(symbol);
 
 const describeFailure = (error: unknown): string =>
     error instanceof Error ? error.message : 'Unable to load synthetic markets from Deriv.';
@@ -53,7 +55,7 @@ export const useMarketCatalog = (clientFactory: () => PublicMarketDataClient = c
 
         void fetchSyntheticMarketCatalog(client).then(catalog => {
             if (!current) return;
-            const allowedCatalog = catalog.filter(market => ANALYSIS_MARKETS.has(market.symbol));
+            const allowedCatalog = catalog.filter(market => isAnalysisMarket(market.symbol));
             const selectable = allowedCatalog.filter(market => market.isOpen !== false);
             setMarkets(allowedCatalog);
             setSelectedSymbol(previous =>

@@ -1,5 +1,6 @@
 @use 'components/shared/styles/constants' as *;
 @use 'components/shared/styles/mixins' as *;
+@use './triggertrades-theme';
 
 .run-panel {
     // fix for the RTL issue on tab active line
@@ -13,7 +14,10 @@
     overflow: hidden;
     width: 100%;
     height: calc(100vh - 9rem);
-    padding: 1.6rem;
+    padding: 0;
+    min-width: 0;
+    box-sizing: border-box;
+    background: var(--general-main-1);
 
     @include mobile-or-tablet-screen {
         height: calc(100vh - 6rem);
@@ -403,8 +407,9 @@
 
 .bot-builder {
     position: absolute;
-    top: 6.6rem;
-    inset-inline-start: 1.6rem;
+    top: 5.2rem;
+    inset-inline-start: 0;
+    width: 100%;
     z-index: -1;
     background: var(--general-main-1);
     height: var(--tab-content-height);
@@ -770,10 +775,35 @@
 }
 
 
-// Client trading tools share one blue navigation strip directly below the
-// existing Deriv account header. Bulk Trader appears beside Charts.
+// TriggerTrades shared shell: identical navigation and workspace geometry
+// regardless of the active page. No lazy-loaded page owns shell styles.
+body.theme {
+    --tt-nav: #1738e9;
+    --tt-nav-active: #0e2ecb;
+    --tt-blue: #2563eb;
+    --tt-blue-focus: #3b82f6;
+    --brand-primary: var(--tt-blue);
+    --brand-tertiary: var(--tt-blue-focus);
+    --brand-red-coral: var(--tt-blue);
+    --brand-orange: var(--tt-blue-focus);
+    background: var(--general-main-1);
+}
+.main__container, .main__tabs-navigation, .dc-tabs--main__tabs {
+    width: 100%; height: 100%; min-width: 0; min-height: 0;
+}
+.main .dc-tabs--main__tabs { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.main .dc-tabs__list--header--main__tabs { width: 100%; min-width: 0; padding: 0; background: var(--tt-nav, #1738e9); }
+.main .dc-tabs__content--main__tabs {
+    width: 100%; min-width: 0; min-height: 0; height: 100%;
+    background: var(--general-main-1);
+}
+.main .dc-tabs__content--main__tabs:has(.bulk-trader--friendly) { overflow: hidden; }
+.main__container .dc-tabs__list--main__tabs > .dc-tabs__active-line { display: none; }
+// Client tools share the original full-width blue navigation strip.
 .main__container .dc-tabs__list--main__tabs {
-    background: #1738e9;
+    background: var(--tt-nav, #1738e9);
+    width: 100%;
+    padding: 0;
     border-bottom: 0;
     min-height: 52px;
     justify-content: flex-start;
@@ -798,8 +828,11 @@
         border-radius: 0;
         &:hover, &.dc-tabs__active--main__tabs {
             color: #fff;
-            background: #0e2ecb;
-            font-weight: 800;
+            background: var(--tt-nav-active, #0e2ecb);
+            font-weight: 700;
+        }
+        &.dc-tabs__active--main__tabs { box-shadow: inset 0 -3px #fff; }
+        &:focus-visible { outline: 2px solid #fff; outline-offset: -4px;
         }
         svg, svg path, svg g {
             fill: #fff !important;

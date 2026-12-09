@@ -85,7 +85,7 @@ const DigitPatternScores = ({ scores, leaders, isLoading = false }: DigitPattern
                             : 'Pattern scores unavailable until verified market data is ready.'}
             </p>
             <p className='digit-analyzer__panel-footnote'>
-                Green identifies the highest observed pattern score (or joint leaders), not a
+                Indigo identifies the highest observed pattern score (or joint leaders), not a
                 prediction, win probability or trading recommendation. Scores do not sum to 100%.
             </p>
         </section>

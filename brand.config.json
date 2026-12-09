@@ -1,15 +1,15 @@
 {
     "brand_name": "Nickprotraders",
-    "brand_domain": "apexwealth.site",
+    "brand_domain": "nickprotraders.vercel.app",
     "brand_hostname": {
-        "staging": "staging.apexwealth.site/dashboard",
-        "production": "apexwealth.site/dashboard"
+        "staging": "nickprotraders.vercel.app/dashboard",
+        "production": "nickprotraders.vercel.app/dashboard"
     },
     "domain_name": "Nickprotraders",
     "colors": {
         "primary": "#3b82f6",
         "secondary": "#64748b",
-        "tertiary": "#8b5cf6",
+        "tertiary": "#2563eb",
         "success": "#10b981",
         "danger": "#ef4444",
         "warning": "#f59e0b",
@@ -94,10 +94,10 @@
         },
         "hostname": {
             "production": {
-                "com": "apexwealth.site"
+                "com": "nickprotraders.vercel.app"
             },
             "staging": {
-                "com": "staging.apexwealth.site"
+                "com": "nickprotraders.vercel.app"
             }
         },
         "auth2_url": {

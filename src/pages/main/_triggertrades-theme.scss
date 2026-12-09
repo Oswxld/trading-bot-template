@@ -1,0 +1,63 @@
+// Shared palette: all main trading pages and body-mounted report portals.
+body.theme {
+    --tt-surface: #ffffff;
+    --tt-panel: #f5f6f7;
+    --tt-field: #ffffff;
+    --tt-line: #dce0e4;
+    --tt-line-strong: #aeb8c4;
+    --tt-text: #24282e;
+    --tt-muted: #626870;
+    --tt-link: #1d4ed8;
+    --tt-selected: #eaf2ff;
+    --tt-selected-text: #1e40af;
+    --tt-positive: #087a48;
+    --tt-negative: #b82e40;
+    --tt-warning: #94610a;
+    --tt-positive-bg: #e9f8ef;
+    --tt-negative-bg: #fff0f1;
+    --tt-warning-bg: #fff7e3;
+    --tt-positive-text: #166534;
+    --tt-negative-text: #991b1b;
+    --tt-warning-text: #854d0e;
+    --tt-action: #2563eb;
+    --tt-action-hover: #1d4ed8;
+    --tt-green-action: #087a48;
+    --tt-red-action: #b82e40;
+    --tt-scheme: light;
+    color-scheme: light;
+    --general-main-1:var(--tt-surface);
+    --general-main-2:var(--tt-panel);
+    --general-section-1:var(--tt-panel);
+    --general-section-2:var(--tt-line);
+    --general-section-3:var(--tt-line);
+    --general-section-4:var(--tt-line-strong);
+    --text-prominent:var(--tt-text);
+    --text-general:var(--tt-text);
+    --text-less-prominent:var(--tt-muted);
+    --border-normal:var(--tt-line);
+    --button-primary-default:var(--tt-action);
+    --button-primary-hover:var(--tt-action-hover);
+}
+body.theme.theme--dark {
+    --tt-surface: #111313;
+    --tt-panel: #171919;
+    --tt-field: #101212;
+    --tt-line: #333737;
+    --tt-line-strong: #555d65;
+    --tt-text: #e9ebeb;
+    --tt-muted: #a7adad;
+    --tt-link: #8bb8ff;
+    --tt-selected: #172c4b;
+    --tt-selected-text: #b9d6ff;
+    --tt-positive: #36bc86;
+    --tt-negative: #ff8790;
+    --tt-warning: #f5b942;
+    --tt-positive-bg: #123528;
+    --tt-negative-bg: #391d24;
+    --tt-warning-bg: #382a16;
+    --tt-positive-text: #a7f3d0;
+    --tt-negative-text: #ffb3b5;
+    --tt-warning-text: #ffdea8;
+    --tt-scheme: dark;
+    color-scheme: dark;
+}

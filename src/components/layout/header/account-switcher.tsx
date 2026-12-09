@@ -24,7 +24,7 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
     const { client, run_panel } = useStore() ?? {};
 
     const is_bot_running = run_panel?.is_running || api_base.is_running;
-    const isSingleAccount = !accountList || accountList.length <= 1;
+    const hasAccounts = Boolean(accountList?.length);
 
     useEffect(() => {
         const handleClickOutside = (e: MouseEvent) => {
@@ -70,9 +70,9 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
     }, [isOpen, isAuthorized]);
 
     const toggleDropdown = useCallback(() => {
-        if (is_bot_running || isSingleAccount) return;
+        if (is_bot_running || !hasAccounts) return;
         setIsOpen(prev => !prev);
-    }, [is_bot_running, isSingleAccount]);
+    }, [is_bot_running, hasAccounts]);
 
     const handleAccountSelect = useCallback(
         (loginid: string) => {
@@ -112,8 +112,7 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
     if (!activeAccount) return null;
 
     const { currency, isVirtual, balance } = activeAccount;
-    const isSimulation = isAdminTestActive();
-    const showChevron = !isSingleAccount && !is_bot_running;
+    const showChevron = hasAccounts && !is_bot_running;
 
     return (
         <div className='acc-info__wrapper' ref={wrapperRef}>
@@ -141,11 +140,7 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                     <div className='acc-info__content'>
                         <div className='acc-info__account-type-header'>
                             <Text as='p' size='xs' className='acc-info__account-type'>
-                                {isSimulation ? (
-                                    <span title='Simulated funds and results — no live trading'>
-                                        {isVirtual ? 'Demo' : 'Real'}
-                                    </span>
-                                ) : isVirtual ? (
+                                {isVirtual ? (
                                     <Localize i18n_default_text='Demo account' />
                                 ) : (
                                     <Localize i18n_default_text='Real account' />
@@ -214,9 +209,7 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                                     'acc-dropdown__account-type--virtual': account.isVirtual,
                                 })}
                             >
-                                {isSimulation ? (
-                                    account.isVirtual ? 'Demo' : 'Real'
-                                ) : account.isVirtual ? (
+                                {account.isVirtual ? (
                                     <Localize i18n_default_text='Demo account' />
                                 ) : (
                                     <Localize i18n_default_text='Real account' />

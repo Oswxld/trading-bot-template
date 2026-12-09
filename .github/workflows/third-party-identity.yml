@@ -1,0 +1,18 @@
+name: Genuine identity integration tests
+on:
+  push:
+    branches: [test/oswaldtest-genuine-identity, 'clients/triggersite/develop']
+permissions:
+  contents: read
+jobs:
+  identity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/third-party-identity.test.mjs tests/third-party-checkout.test.mjs server/third-party/phase5-identity.test.mjs server/third-party/phase6-checkout.test.mjs

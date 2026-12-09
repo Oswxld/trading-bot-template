@@ -1,4 +1,4 @@
-/** Apex wealth brand artwork, with accessible text alongside it. */
+/** MullabestMarkets brand artwork, with accessible text alongside it. */
 type TBrandLogoProps = {
     width?: number;
     height?: number;
@@ -11,15 +11,15 @@ export const BrandLogo = ({
     height = 36,
     className = '',
 }: TBrandLogoProps) => (
-    <span className={`apex-brand-logo ${className}`} style={{ width, height }} aria-label='Apex wealth'>
+    <span className={`apex-brand-logo ${className}`} style={{ width, height }} aria-label='MullabestMarkets'>
         <img
             className='apex-brand-logo__mark'
-            src='/apex-wealth-mark.webp'
+            src='/mullabestmarkets-mark.svg'
             alt=''
             width={height * 1.5}
             height={height}
             decoding='async'
         />
-        <span className='apex-brand-logo__text'>Apex wealth</span>
+        <span className='apex-brand-logo__text'>MullabestMarkets</span>
     </span>
 );

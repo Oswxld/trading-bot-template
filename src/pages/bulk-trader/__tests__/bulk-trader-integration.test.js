@@ -255,7 +255,15 @@ describe('Bulk Trader: simulated end-to-end execution and settlement', () => {
         const broker = makeBroker({ quoteDelay: 2, buyDelay: 3, settlementDelay: 1 });
         const run = runBatch({ broker, quantity: 50, spacingMs: 0 });
 
+        // Fifty purchases require 100 trading frames, more than the
+        // protected 72-request purchase window. Exercise the real cooldown
+        // rather than awaiting an unfinished run with the fake clock frozen.
         await jest.advanceTimersByTimeAsync(800);
+        expect(run.counts.confirmed).toBeLessThan(50);
+        expect(tradingBudgetSnapshot().minuteUsed).toBeLessThanOrEqual(72);
+        await jest.advanceTimersByTimeAsync(59000);
+        expect(run.counts.confirmed).toBeLessThan(50);
+        await jest.advanceTimersByTimeAsync(3000);
         const stats = await run.finish();
 
         expect(stats.workerCount).toBe(5);

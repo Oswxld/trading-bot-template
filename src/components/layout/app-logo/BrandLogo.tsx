@@ -1,7 +1,4 @@
-/**
- * Apex wealth emblem supplied by the client (cropped from the provided logo).
- * Render the brand name as text next to it so it remains legible in the header.
- */
+/** Apex wealth brand artwork, with accessible text alongside it. */
 type TBrandLogoProps = {
     width?: number;
     height?: number;
@@ -19,7 +16,7 @@ export const BrandLogo = ({
             className='apex-brand-logo__mark'
             src='/apex-wealth-mark.webp'
             alt=''
-            width={height}
+            width={height * 1.5}
             height={height}
             decoding='async'
         />

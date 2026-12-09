@@ -111,3 +111,17 @@
         opacity: 0.2;
     }
 }
+
+// The shared bottom status bar follows the application palette rather than
+// blending into an unreadable dark strip when switching trading pages.
+body.theme .app-footer {
+    background:var(--tt-panel,var(--general-main-1));
+    color:var(--tt-text,var(--text-prominent));
+    border-top:1px solid var(--tt-line-strong,var(--general-section-1));
+    box-shadow:none;
+    .app-footer__icon {color:var(--tt-text,var(--text-prominent));}
+    .app-footer__icon svg > g > path,
+    .app-footer__icon svg > path {fill:var(--tt-text,var(--text-prominent));}
+    .app-footer__vertical-line {background:var(--tt-line-strong,var(--general-section-1));}
+    .app-footer__endpoint-text {color:var(--tt-link,#1d4ed8);}
+}

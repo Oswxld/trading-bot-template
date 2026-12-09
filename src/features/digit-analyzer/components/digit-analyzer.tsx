@@ -1,4 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
+import { AnalysisSimulationContext } from './analysis-simulation-access';
+import PaperAnalysisTrader from './paper-analysis-trader';
 import { countDigitFrequencies } from '../services/digit-frequency';
 import { calculateDigitPercentages } from '../services/digit-percentages';
 import { calculateDigitParity } from '../services/digit-parity';
@@ -6,24 +8,32 @@ import { calculateDigitOverUnder } from '../services/digit-over-under';
 import { calculateDigitMatchesDiffers } from '../services/digit-matches-differs';
 import { calculateDigitPatternScores } from '../services/digit-pattern-score';
 import { detectDigitPatternLeaders } from '../services/digit-pattern-leaders';
+import { calculateNextDigitPrediction } from '../services/next-digit-transition';
 import { useMarketCatalog } from '../hooks/use-market-catalog';
 import { useLiveTicks } from '../hooks/use-live-ticks';
+import { useMarketRecovery } from '../hooks/use-market-recovery';
 import type { AnalyzerSampleSize } from '../types/digit-analyzer.types';
 import AnalyzerControls from './analyzer-controls';
 import AnalyzerHeader from './analyzer-header';
 import CurrentTick from './current-tick';
 import DigitDistribution from './digit-distribution';
 import DigitPatternScores from './digit-pattern-scores';
+import NextDigitPredictionPanel from './next-digit-prediction';
+import NextDigitTrader from './next-digit-trader';
+import {isSameTickMarket} from '../services/next-digit-session.mjs';
+import OverUnderTrader from './over-under-trader';
 import OutcomeStatistics from './outcome-statistics';
 import RecentTicks from './recent-ticks';
 import '../styles/digit-analyzer.scss';
+import '../styles/quant-terminal.scss';
 
 /**
  * Chunk 5.6: derive every displayed distribution and outcome from the SAME
  * bounded, synchronized historical + live rolling sample. Observed statistics
  * describe past ticks; they are not predictive trading probabilities.
  */
-const DigitAnalyzer = () => {
+const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
+    const paperOnly = useContext(AnalysisSimulationContext);
     const {
         markets,
         selectedSymbol,
@@ -36,11 +46,11 @@ const DigitAnalyzer = () => {
     } = useMarketCatalog();
     const [sampleSize, setSampleSize] = useState<AnalyzerSampleSize>(1000);
     const {
-        latestTick,
+        latestTick: rawLatestTick,
         recentTicks,
         sampleCount,
         rollingTicks,
-        status: tickStatus,
+        status: rawTickStatus,
         error: tickError,
         historyPhase,
         historyError,
@@ -50,6 +60,14 @@ const DigitAnalyzer = () => {
         phase === 'ready' && connectionState === 'live',
         sampleSize
     );
+    const {recovering:marketRecovering,checkOnRun:checkMarketOnRun}=useMarketRecovery({phase,connection:connectionState,status:rawTickStatus,symbol:selectedSymbol,tickId:rawLatestTick?.id??null,reload:reloadMarkets});
+    // Mask a disconnected/stalled observation until the replacement live feed arrives.
+    const tickStatus=marketRecovering&&rawTickStatus==='streaming'?'subscribing':rawTickStatus;
+    const latestTick=marketRecovering?null:rawLatestTick;
+    const [analysisMode, setAnalysisMode] = useState<'matches' | 'over-under'>('matches');
+    const [sameTickRestricted,setSameTickRestricted]=useState(false);
+    const restrictMarkets=!paperOnly&&!readOnly&&sameTickRestricted;
+    const selectableMarkets=restrictMarkets?markets.filter(market=>isSameTickMarket(market.symbol)):markets;
     const [selectedDigit, setSelectedDigit] = useState(5);
     const [threshold, setThreshold] = useState(5);
 
@@ -98,16 +116,29 @@ const DigitAnalyzer = () => {
         }
     }, [connectionState, historyPhase, phase, rollingTicks, selectedSymbol, tickStatus]);
 
+    // The next-digit panel derives its signal solely from the same verified,
+    // single-market Deriv tick window as the existing digit statistics.
+    const nextPrediction = useMemo(() => {
+        if (phase !== 'ready' || connectionState !== 'live' || !selectedSymbol ||
+            historyPhase === 'loading' || tickStatus !== 'streaming') return null;
+        try {
+            return calculateNextDigitPrediction(selectedSymbol, rollingTicks);
+        } catch {
+            return null;
+        }
+    }, [connectionState, historyPhase, phase, rollingTicks, selectedSymbol, tickStatus]);
+
     const selectedMarket = markets.find(market => market.symbol === selectedSymbol);
     const loadedCount = markets.filter(market => market.isOpen !== false).length;
 
     return (
         <section className='digit-analyzer' aria-labelledby='digit-analyzer-title'>
             <div className='digit-analyzer__content'>
-                <AnalyzerHeader connectionState={connectionState} />
+                <AnalyzerHeader connectionState={marketRecovering?'reconnecting':connectionState} />
 
                 <div className={`digit-analyzer__notice digit-analyzer__notice--${phase}`} role='note'>
                     <div className='digit-analyzer__notice-copy'>
+                        {marketRecovering && <p role='status'>Reconnecting public market data automatically. New purchases wait for fresh verified ticks.</p>}
                         {phase === 'loading' && (
                             <p>Connecting to Deriv and loading available synthetic markets. Live ticks are not streaming yet.</p>
                         )}
@@ -121,7 +152,7 @@ const DigitAnalyzer = () => {
                                     : tickStatus === 'subscribing'
                                         ? 'Subscribing to live ticks...'
                                         : tickStatus === 'error'
-                                            ? 'Tick stream unavailable; reload markets to reconnect.'
+                                            ? 'Tick stream unavailable; automatic reconnect is enabled.'
                                             : 'Preparing live market stream.'}
                             </p>
                         )}
@@ -161,9 +192,9 @@ const DigitAnalyzer = () => {
                 </div>
 
                 <AnalyzerControls
-                    markets={markets}
+                    markets={selectableMarkets}
                     selectedSymbol={selectedSymbol}
-                    onMarketChange={selectMarket}
+                    onMarketChange={symbol=>{if(!restrictMarkets||isSameTickMarket(symbol))selectMarket(symbol);}}
                     isMarketLoading={phase === 'loading'}
                     hasMarketError={phase === 'error'}
                     sampleSize={sampleSize}
@@ -171,8 +202,13 @@ const DigitAnalyzer = () => {
                     isPaused={false}
                 />
 
+                <div className='digit-analyzer__mode-switch' role='group' aria-label='Analysis mode'>
+                    <button type='button' aria-pressed={analysisMode === 'matches'} onClick={() => setAnalysisMode('matches')}>Matches &amp; Differs</button>
+                    <button type='button' aria-pressed={analysisMode === 'over-under'} onClick={() => setAnalysisMode('over-under')}>Over &amp; Under</button>
+                </div>
+                <div className={'quant-workspace'+(readOnly && analysisMode === 'matches'?' quant-workspace--read-only':'')}>
+                <div className='quant-market'>
                 <CurrentTick tick={latestTick} sampleCount={sampleCount} sampleSize={sampleSize} />
-
                 <div className='digit-analyzer__grid'>
                     <DigitDistribution
                         counts={statistics.distribution.counts}
@@ -181,6 +217,7 @@ const DigitAnalyzer = () => {
                         latestDigit={latestTick?.digit ?? null}
                     />
                     <RecentTicks ticks={recentTicks} />
+                    {analysisMode === 'matches' && <>
                     <DigitPatternScores
                         scores={patterns.scores}
                         leaders={patterns.leaders}
@@ -194,8 +231,28 @@ const DigitAnalyzer = () => {
                         selectedDigit={selectedDigit}
                         onSelectedDigitChange={setSelectedDigit}
                     />
+                    </>}
                 </div>
+                {analysisMode === 'matches' && <NextDigitPredictionPanel prediction={nextPrediction} />}
+                </div>
+                {analysisMode === 'matches' ? <>
+                {!readOnly && (paperOnly ? (
+                    <PaperAnalysisTrader key='paper-matches' family='matches' symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} marketRecovering={marketRecovering} onRunMarketCheck={checkMarketOnRun} prediction={nextPrediction} />
+                ) : (
+                <NextDigitTrader
+                    symbol={selectedSymbol}
+                    marketName={selectedMarket?.displayName ?? selectedSymbol}
+                    prediction={nextPrediction}
+                    latestTick={latestTick}
+                    tickStatus={tickStatus}
+                    marketRecovering={marketRecovering}
+                    onRunMarketCheck={checkMarketOnRun}
+                    onSameTickMarketRestriction={setSameTickRestricted}
+                />
+                ))}
 
+                </> : paperOnly && !readOnly ? <PaperAnalysisTrader key='paper-over-under' family='over-under' symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} marketRecovering={marketRecovering} onRunMarketCheck={checkMarketOnRun} prediction={nextPrediction} /> : <OverUnderTrader symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} marketRecovering={marketRecovering} onRunMarketCheck={checkMarketOnRun} readOnly={readOnly} onSameTickMarketRestriction={setSameTickRestricted} />}
+                </div>
                 <p className='digit-analyzer__disclaimer'>
                     Historical digit frequencies describe past ticks and do not guarantee future outcomes.
                 </p>

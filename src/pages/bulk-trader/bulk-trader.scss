@@ -1275,3 +1275,154 @@
         }
     }
 }
+
+/* Soft institutional light theme — TriggerTrades Bulk Trader only.
+   Preserve geometry, action handlers, global navigation and dark theme. */
+body.theme:not(.theme--dark) .bulk-trader.bulk-trader--terminal.bulk-trader--friendly {
+    --soft-canvas:#F5F7FA;
+    --soft-surface:#FFFFFF;
+    --soft-panel:#F0F3F8;
+    --soft-hover:#E9EEF5;
+    --soft-divider:#E2E8F0;
+    --soft-field-border:#9AA9BC;
+    --soft-ring:#CBD5E1;
+    --soft-text:#182230;
+    --soft-muted:#52647B;
+    --soft-blue:#2563EB;
+    --soft-link:#1D4ED8;
+    --soft-selected:#EAF2FF;
+    --soft-green:#047857;
+    --soft-red:#B42338;
+    --soft-amber:#92400E;
+    --soft-mint:#ECFDF5;
+    --soft-rose:#FFF1F2;
+    --soft-cream:#FFF7E6;
+    --soft-shadow:0 2px 8px rgba(15,23,42,.04);
+    --bt-bg:var(--soft-canvas);
+    --bt-panel:var(--soft-panel);
+    --bt-field:var(--soft-surface);
+    --bt-border:var(--soft-divider);
+    --bt-text:var(--soft-text);
+    --bt-muted:var(--soft-muted);
+    --bt-accent:var(--soft-blue);
+    --bt-accent-hover:var(--soft-link);
+    --bt-selection:var(--soft-blue);
+    --bt-green:var(--soft-green);
+    --bt-red:var(--soft-red);
+    /* Local aliases also theme any inline shared components, not the app. */
+    --tt-surface:var(--soft-surface);
+    --tt-panel:var(--soft-panel);
+    --tt-field:var(--soft-surface);
+    --tt-line:var(--soft-divider);
+    --tt-line-strong:var(--soft-ring);
+    --tt-text:var(--soft-text);
+    --tt-muted:var(--soft-muted);
+    --tt-link:var(--soft-link);
+    --tt-blue-focus:var(--soft-blue);
+    --tt-selected:var(--soft-selected);
+    --tt-selected-text:var(--soft-link);
+    --tt-positive:var(--soft-green);
+    --tt-negative:var(--soft-red);
+    --tt-warning:var(--soft-amber);
+    --tt-positive-bg:var(--soft-mint);
+    --tt-negative-bg:var(--soft-rose);
+    --tt-warning-bg:var(--soft-cream);
+    --tt-positive-text:var(--soft-green);
+    --tt-negative-text:var(--soft-red);
+    --tt-warning-text:var(--soft-amber);
+    --tt-action:var(--soft-blue);
+    --tt-action-hover:var(--soft-link);
+    --tt-red-action:var(--soft-red);
+    --tt-green-action:var(--soft-green);
+    background:var(--soft-canvas);
+    .bulk-trader__report-toolbar,.bulk-trader__mobile-bottom-dock {background:var(--soft-surface);}
+    .bulk-trader__workspace {background:var(--soft-canvas);}
+    .bulk-trader__configuration,.bulk-trader__market-panel {background:var(--soft-surface);}
+    .bulk-trader__report-title strong,.bulk-trader__panel-heading h2,
+    .bulk-trader__live strong {font-weight:650;letter-spacing:-.015em;}
+    label,.bulk-trader__quick-label {font-weight:500;}
+    input:not([type='checkbox']),select {
+        border-color:var(--soft-field-border);border-radius:6px;
+        background:var(--soft-surface);color:var(--soft-text);
+    }
+    input:not([type='checkbox']):focus,select:focus {
+        border-color:var(--soft-blue);outline:2px solid var(--soft-blue);outline-offset:1px;
+    }
+    .bulk-trader__report-toggle,.bulk-trader__digit-choices button,.bulk-trader__dispatch-button {
+        border-color:var(--soft-field-border);border-radius:6px;
+        background:var(--soft-surface);color:var(--soft-text);
+    }
+    .bulk-trader__digit-choices button[aria-pressed='true'] {
+        background:var(--soft-selected);color:var(--soft-link);border-color:var(--soft-blue);
+        font-weight:650;box-shadow:inset 0 0 0 1px var(--soft-blue);
+    }
+    .bulk-trader__report-toggle:hover:not(:disabled),
+    .bulk-trader__digit-choices button:hover:not(:disabled):not([aria-pressed='true']),
+    .bulk-trader__dispatch-button:hover:not(:disabled) {
+        background:var(--soft-hover);border-color:var(--soft-blue);box-shadow:none;
+    }
+    .bulk-trader__ring-track,.bulk-trader__mobile-arc-track {stroke:var(--soft-ring);}
+    .bulk-trader__digit--top {--digit-arc:#059669;}
+    .bulk-trader__digit--second {--digit-arc:var(--soft-blue);}
+    .bulk-trader__digit--third {--digit-arc:#D97706;}
+    .bulk-trader__digit--least {--digit-arc:#DC3545;}
+    .bulk-trader__recent span {
+        background:var(--soft-panel);color:var(--soft-muted);border-radius:4px;
+    }
+    .bulk-trader__recent span.bulk-trader__recent-latest {
+        background:var(--soft-selected);color:var(--soft-link);font-weight:650;
+        box-shadow:inset 0 0 0 1px var(--soft-blue);
+    }
+    .bulk-trader__execution-dock {
+        background:var(--soft-panel);border-color:var(--soft-divider);box-shadow:none;
+    }
+    .bulk-trader__instant-dispatch {
+        background:transparent;border:0;box-shadow:none;
+    }
+    .bulk-trader__instant-dispatch h2 {color:var(--soft-muted);font-weight:600;}
+    .bulk-trader__dispatch-button[data-contract-type='DIGITOVER']>span {color:var(--soft-green);}
+    .bulk-trader__dispatch-button[data-contract-type='DIGITUNDER']>span {color:var(--soft-red);}
+    .bulk-trader__dispatch-button small {color:var(--soft-muted);}
+    .bulk-trader__execute {
+        border-radius:8px;background:var(--soft-blue);color:#fff;font-weight:650;
+        box-shadow:0 2px 6px rgba(37,99,235,.13);
+    }
+    .bulk-trader__execute:hover:not(:disabled) {background:var(--soft-link);}
+    .bulk-trader__execute:disabled {box-shadow:none;}
+    .bulk-trader__stop,.bulk-trader__mobile-dock-stop {
+        border-radius:8px;background:var(--soft-red);color:white;
+    }
+    .bulk-trader__mobile-dock-stop:disabled {
+        background:var(--soft-rose);color:var(--soft-red);border:1px solid #F4C9D0;
+    }
+    .bulk-trader__real-dispatch-warning,.bulk-trader__simulation-notice {
+        color:var(--soft-amber);background:var(--soft-cream);border-radius:6px;
+        padding:5px 8px;
+    }
+    .bulk-trader__mobile-purchase-count,
+    .bulk-trader__simple-session .bulk-reports__metric-list .bulk-trader__purchase-count {
+        background:var(--soft-cream);color:var(--soft-amber);border-color:#F59E0B;
+    }
+    .bulk-trader__mobile-reports-strip {background:var(--soft-panel);}
+    .bulk-trader__mobile-bottom-dock {box-shadow:0 -2px 12px rgba(15,23,42,.05);}
+    .bulk-trader__report-toggle,.bulk-trader__digit-choices button,.bulk-trader__dispatch-button,
+    .bulk-trader__execute,.bulk-trader__mobile-dock-stop {
+        transition:background-color 150ms,border-color 150ms,color 150ms;
+    }
+    @media(max-width:1023px) {
+        &.bulk-trader--mobile-terminal {
+            .bulk-trader__mobile-top {background:var(--soft-canvas);}
+            .bulk-trader__mobile-workspace .bulk-trader__market-panel,
+            .bulk-trader__mobile-workspace .bulk-trader__configuration {background:var(--soft-surface);}
+            .bulk-trader__mobile-workspace .bulk-trader__execution-dock {background:transparent;border-color:transparent;}
+            .bulk-trader__mobile-workspace .bulk-trader__instant-dispatch {background:transparent;}
+            .bulk-trader__mobile-config-grid .bulk-trader__simple-total {
+                background:var(--soft-panel);border-color:var(--soft-divider);border-radius:6px;
+            }
+            .bulk-trader__mobile-workspace .bulk-trader__dispatch-button {border-radius:6px;}
+        }
+    }
+    @media(prefers-reduced-motion:reduce) {
+        button,input,select {transition:none;}
+    }
+}

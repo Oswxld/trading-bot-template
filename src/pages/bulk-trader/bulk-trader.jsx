@@ -1070,7 +1070,7 @@ const BulkTrader = observer(() => {
                     {instantShortcuts.map(item=>{
                         const offered=!availableContracts||availableContracts.has(item.type),quote=payoutQuotes[item.key];
                         return <button key={item.id} type='button' aria-label={item.label}
-                            className='bulk-trader__dispatch-button' disabled={configLocked||!valid||!item.valid||!offered}
+                            className='bulk-trader__dispatch-button' data-contract-type={item.type} disabled={configLocked||!valid||!item.valid||!offered}
                             title={item.label+' · '+(quote?'Indicative gross payout multiplier; final payout may differ.':'Submit one batch')}
                             onClick={()=>begin(item.type,item.label,item.digit)}>
                             <span>{mobileLayout?(item.type==='DIGITOVER'?'O':'U')+item.digit:item.label}</span><small>{quote?quote.multiplier.toFixed(2)+'×':'—'}</small>

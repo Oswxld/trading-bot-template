@@ -1,5 +1,4 @@
 import { useContext, useMemo, useState } from 'react';
-import { isAdminTestRequested } from '@/services/admin-test-kit';
 import { AnalysisSimulationContext } from './analysis-simulation-access';
 import PaperAnalysisTrader from './paper-analysis-trader';
 import { countDigitFrequencies } from '../services/digit-frequency';
@@ -34,7 +33,7 @@ import '../styles/quant-terminal.scss';
  * describe past ticks; they are not predictive trading probabilities.
  */
 const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
-    const paperOnly = useContext(AnalysisSimulationContext) || isAdminTestRequested();
+    const paperOnly = useContext(AnalysisSimulationContext);
     const {
         markets,
         selectedSymbol,

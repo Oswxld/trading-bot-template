@@ -1,11 +1,11 @@
 {
-    "brand_name": "Apex wealth",
-    "brand_domain": "apexwealth.site",
+    "brand_name": "DrawdownTrades",
+    "brand_domain": "drawdowntrades.site",
     "brand_hostname": {
-        "staging": "staging.apexwealth.site/dashboard",
-        "production": "apexwealth.site/dashboard"
+        "staging": "staging.drawdowntrades.site/dashboard",
+        "production": "drawdowntrades.site/dashboard"
     },
-    "domain_name": "Apex wealth",
+    "domain_name": "DrawdownTrades",
     "colors": {
         "primary": "#3b82f6",
         "secondary": "#64748b",
@@ -79,14 +79,14 @@
         "css_variable_prefix": "--brand"
     },
     "platform": {
-        "name": "Apex wealth",
+        "name": "DrawdownTrades",
         "logo": {
             "type": "component",
             "component_name": "BrandLogo",
-            "alt_text": "Apex wealth",
+            "alt_text": "DrawdownTrades",
             "link_url": "/",
             "show_text": false,
-            "text": "Apex wealth"
+            "text": "DrawdownTrades"
         },
         "footer": {
             "enable_language_settings": false,
@@ -94,10 +94,10 @@
         },
         "hostname": {
             "production": {
-                "com": "apexwealth.site"
+                "com": "drawdowntrades.site"
             },
             "staging": {
-                "com": "staging.apexwealth.site"
+                "com": "staging.drawdowntrades.site"
             }
         },
         "auth2_url": {

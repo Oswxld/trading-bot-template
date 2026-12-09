@@ -292,7 +292,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
         document.addEventListener('keydown',onKey);
         return ()=>{document.removeEventListener('keydown',onKey);if(root)root.inert=wasInert||false;if(previous?.isConnected)previous.focus();};
     },[fullMobile]);
-    useEffect(()=>{if(fullMobile){setActive(0);setDetail(false);setShowInfo(false);}},[fullMobile]);
+    useEffect(()=>{if(terminalMobile&&simpleLayout){if(fullMobile)setActive(0);setDetail(false);setShowInfo(false);}},[fullMobile,terminalMobile,simpleLayout]);
 
     const confirmed = records.filter(r => r.contractId && ['open', 'won', 'lost'].includes(r.status));
     const settled = records.filter(r => r.contractId && ['won', 'lost'].includes(r.status));
@@ -373,7 +373,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                         <button key={section} type='button'
                             className={active === index ? 'bulk-reports__tab bulk-reports__tab--active' : 'bulk-reports__tab'}
                             aria-current={active === index ? 'page' : undefined}
-                            onClick={() => setActive(index)}>{section}</button>
+                            onClick={() => { setActive(index); if(fullMobile)setDetail(false); }}>{section}</button>
                     ))}
                 </nav>
 
@@ -414,12 +414,16 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                     </div>}
 
                     {active === 1 && <div className='bulk-reports__transactions'>
-                        <div className='bulk-reports__actions'>
+                        {fullMobile&&detail ? <div className='bulk-reports__mobile-detail' aria-label='Transactions detailed summary'>
+                            <header><button type='button' onClick={()=>setDetail(false)}>‹ Back to transactions</button><strong>{simulated?'SIMULATED · ':''}Transaction details</strong></header>
+                            <TradesTable records={records} currency={currency} simulated={simulated} detailed />
+                        </div> : <><div className='bulk-reports__actions'>
                             <button type='button' onClick={() => exportCsv(records, currency, simulated)}
                                 disabled={!records.length}>Download</button>
                             <button type='button' onClick={() => setDetail(true)}>View Detail</button>
                         </div>
                         <TradesTable records={records} currency={currency} simulated={simulated} />
+                        </>}
                     </div>}
 
                     {active === 2 && <div className='bulk-reports__journal'>
@@ -454,11 +458,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                 </>}
             </aside>}
 
-            {detail && fullMobile && <section className='bulk-reports__mobile-detail' aria-label='Transactions detailed summary'>
-                <header><button type='button' onClick={()=>setDetail(false)}>‹ Back to reports</button><strong>{simulated?'SIMULATED · ':''}Transaction details</strong></header>
-                <TradesTable records={records} currency={currency} simulated={simulated} detailed />
-            </section>}
-            {detail && !fullMobile && <DraggableResizeWrapper boundary={expandedAnalysis?'.quant-fullscreen-report':'.main'}
+            {detail && !(terminalMobile&&simpleLayout) && <DraggableResizeWrapper boundary={expandedAnalysis?'.quant-fullscreen-report':'.main'}
                 header={simulated?'SIMULATED — Transactions detailed summary':'Transactions detailed summary'}
                 onClose={() => setDetail(false)}
                 modalWidth={880} modalHeight={430} minWidth={320} minHeight={320} enableResizing>
@@ -478,7 +478,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                 </div>
             </DraggableResizeWrapper>}
 
-            {showInfo && <div className='bulk-reports__info-overlay' role='presentation' onClick={() => setShowInfo(false)}>
+            {showInfo && (!(terminalMobile&&simpleLayout)||fullMobile) && <div className='bulk-reports__info-overlay' role='presentation' onClick={() => setShowInfo(false)}>
                 <div className='bulk-reports__info-dialog' role='dialog' aria-modal='true' aria-label='Statistics information' onClick={e => e.stopPropagation()}>
                     <button type='button' onClick={() => setShowInfo(false)} aria-label='Close'>×</button>
                     <h3>About these statistics</h3>

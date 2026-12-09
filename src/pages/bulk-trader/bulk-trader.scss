@@ -1033,3 +1033,31 @@
         .bulk-trader__dispatch-button {padding:6px 4px;min-width:0;font-size:12px;}
     }
 }
+
+/* Mobile configuration uses touch-sized controls and one vertical scroll.
+   Reports open in their own viewport portal, not in the remaining page space. */
+@media(max-width:1023px) {
+    .bulk-trader.bulk-trader--terminal.bulk-trader--friendly.bulk-trader--mobile-terminal {
+        height:100%;padding:0;gap:0;
+        .bulk-trader__report-toolbar {flex:0 0 auto;padding:8px 12px;min-height:48px;}
+        .bulk-trader__report-toggle {min-height:40px;font-size:13px;white-space:nowrap;}
+        .bulk-trader__report-title {width:auto;flex:1;min-width:0;}
+        .bulk-trader__report-title strong {font-size:15px;}
+        .bulk-trader__toolbar-stop {width:100%;min-height:44px;}
+        .bulk-trader__workspace {gap:0;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;}
+        .bulk-trader__configuration,.bulk-trader__market-panel {padding:14px 12px;gap:12px;min-width:0;}
+        .bulk-trader__configuration .bulk-trader__panel-heading {display:none;}
+        label,.bulk-trader__quick-label {font-size:13px;gap:5px;}
+        input:not([type='checkbox']),select {min-height:44px;height:44px;font-size:16px;padding:8px;}
+        .bulk-trader__digit-choices {gap:6px;}
+        .bulk-trader__digit-choices button,.bulk-trader__execute {min-height:44px;font-size:15px;}
+        .bulk-trader__duration-option summary {min-height:40px;display:flex;align-items:center;}
+        .bulk-trader__analysis-header {flex-wrap:wrap;gap:8px;}
+        .bulk-trader__analysis-control {min-width:94px;flex:0 0 auto;}
+        .bulk-trader__analysis-body {min-width:0;}
+        .bulk-trader__recent {grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:20px;overflow-x:auto;}
+        .bulk-trader__execution-dock {overflow:visible;max-height:none;}
+        .bulk-trader__simple-api {font-size:12px;}
+        .bulk-trader__dispatch-button {min-height:44px;}
+    }
+}

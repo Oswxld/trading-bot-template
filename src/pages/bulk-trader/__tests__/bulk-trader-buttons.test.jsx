@@ -321,41 +321,37 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         await waitFor(()=>expect(JSON.parse(sessionStorage.getItem('bulk-trader:records:VRTC7001'))[0]).toMatchObject({status:'won',profit:.4}),{timeout:3500});
         expect(requestBulkApi.mock.calls.filter(([{payload}])=>payload.buy)).toHaveLength(1);
     });
-    it('actively reconciles a missed settlement and submits exactly one requested new batch', async () => {
-        init({ id: 'VRTC7001' });
-        const normal = requestBulkApi.getMockImplementation();
-        requestBulkApi.mockImplementation(options => options.payload.proposal_open_contract
-            ? Promise.resolve({proposal_open_contract:{contract_id:options.payload.contract_id,status:'won',is_sold:1,profit:0.4}})
-            : normal(options));
+    it('allows a fresh batch while known open contracts are still settling',async()=>{
+        init({id:'VRTC7001'});
         renderLegacy();
-        const button = screen.getByRole('button', { name: 'Execute ×1' });
+        const button=screen.getByRole('button',{name:'Execute ×1'});
         fireEvent.click(button);
-        await waitFor(() => expect(screen.getByText(/Completed[.] 1[/]1 operations/)).toBeInTheDocument());
+        await waitFor(()=>expect(screen.getByText(/Completed[.] 1[/]1 operations/)).toBeInTheDocument());
         fireEvent.click(button);
-        await waitFor(() => expect(requestBulkApi.mock.calls.filter(([{payload}]) => payload.buy)).toHaveLength(2));
-        const payloads = requestBulkApi.mock.calls.map(([{payload}]) => payload);
-        expect(payloads.findIndex(p => p.proposal_open_contract && p.contract_id === 873352)).toBeLessThan(payloads.map(p => Boolean(p.buy)).lastIndexOf(true));
-        expect(JSON.parse(sessionStorage.getItem('bulk-trader:records:VRTC7001')).find(row => row.contractId === '873352')).toMatchObject({status:'won',profit:0.4});
+        await waitFor(()=>expect(requestBulkApi.mock.calls.filter(([{payload}])=>payload.buy)).toHaveLength(2));
+        const rows=JSON.parse(sessionStorage.getItem('bulk-trader:records:VRTC7001'));
+        expect(rows.find(row=>row.contractId==='873352')).toMatchObject({status:'open'});
     });
-
-    it('cancels a queued new batch while previous contracts are still open', async () => {
-        init({ id: 'VRTC7001' });
-        const normal = requestBulkApi.getMockImplementation();
-        let settle;
-        requestBulkApi.mockImplementation(options => options.payload.proposal_open_contract
-            ? new Promise(resolve => { settle = () => resolve({proposal_open_contract:{contract_id:options.payload.contract_id,status:'won',is_sold:1,profit:0.4}}); })
-            : normal(options));
+    it('does not dispatch more orders while the combined 50-open ceiling is full',async()=>{
+        init({id:'VRTC7001'});
+        const old=Array.from({length:50},(_,i)=>({localId:'old:'+i,contractId:String(900000+i),status:'open',price:.5,timestamp:Date.now(),symbol:'R_100',settlementCheckAfter:Date.now()+60000}));
+        sessionStorage.setItem('bulk-trader:records:VRTC7001',JSON.stringify(old));
         renderLegacy();
-        const button = screen.getByRole('button', { name: 'Execute ×1' });
-        fireEvent.click(button);
-        await waitFor(() => expect(screen.getByText(/Completed[.] 1[/]1 operations/)).toBeInTheDocument());
-        fireEvent.click(button);
-        await waitFor(() => expect(typeof settle).toBe('function'));
-        fireEvent.click(screen.getByRole('button',{name:'Cancel queued trade'}));
-        await act(async () => settle());
-        await waitFor(() => expect(button).toBeEnabled());
-        expect(requestBulkApi.mock.calls.filter(([{payload}]) => payload.buy)).toHaveLength(1);
-        expect(screen.getByText(/Queued trade cancelled/)).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button',{name:'Execute ×1'}));
+        const stop=await screen.findByRole('button',{name:/^Stop ·/});
+        expect(requestBulkApi.mock.calls.filter(([{payload}])=>payload.buy)).toHaveLength(0);
+        fireEvent.click(stop);
+        await waitFor(()=>expect(screen.getByRole('button',{name:'Execute ×1'})).toBeEnabled());
+        expect(requestBulkApi.mock.calls.filter(([{payload}])=>payload.buy)).toHaveLength(0);
+    });
+    it('rejects over 50 executions even when the input is set programmatically',()=>{
+        init({id:'VRTC7001'});renderLegacy();
+        const input=screen.getByLabelText('Number of runs at once');
+        expect(input).toHaveAttribute('max','50');
+        fireEvent.change(input,{target:{value:'51'}});
+        expect(screen.getByRole('button',{name:/Execute ×/})).toBeDisabled();
+        expect(screen.getByText(/Maximum 50 trades per batch/)).toBeInTheDocument();
+        expect(requestBulkApi.mock.calls.some(([{payload}])=>payload.buy)).toBe(false);
     });
 
     it('permits a NEW demo batch despite an unconfirmed historical row, without replaying the old buy', async () => {

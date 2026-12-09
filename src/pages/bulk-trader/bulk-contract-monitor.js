@@ -114,3 +114,31 @@ export const createEarlySettlementBuffer = ({
         },
     };
 };
+
+// Standalone Bulk Trader: a bounded, per-contract recovery scheduler. Live
+// settlement events bypass this queue entirely. Distinct IDs can overlap;
+// duplicate reads for the same ID cannot. The shared request gate enforces
+// the actual rolling allowance and any genuine broker retry delay.
+export const SETTLEMENT_RECOVERY = Object.freeze({maxInFlight:50,watchMs:100,retryMs:1000});
+export const initialSettlementCheckMs=(symbol,duration=1)=>Math.max(1,Number(duration)||1)*(/^1HZ/i.test(symbol)?1000:2000);
+export function planSettlementChecks({rows,budget,inFlight,started,completed,soldEvents,now=Date.now(),force=false}){
+    if(!budget||(budget.settlementWaitMs??budget.backoffRemainingMs??0)>0)return [];
+    const slots=Math.floor(Math.min(SETTLEMENT_RECOVERY.maxInFlight-inFlight.size,
+        budget.minuteLimit-budget.minuteUsed,budget.hourLimit-budget.hourUsed));
+    if(!Number.isFinite(slots)||slots<1)return [];
+    const unique=new Map();
+    for(const row of rows){
+        const id=String(row.contractId??'');
+        if(row.status!=='open'||!/^\d+$/.test(id)||!Number.isSafeInteger(Number(id))||Number(id)<=0||inFlight.has(id)||unique.has(id))continue;
+        const last=started.get(id),sold=soldEvents.get(id);
+        const urgent=sold!==undefined&&(last===undefined||sold>last);
+        const first=last===undefined;
+        // Recalculate the original five-second grace for persisted legacy
+        // records. New records store the same short, tick-aware deadline.
+        const due=Number(row.settlementCheckAfter??(Number(row.timestamp||0)+initialSettlementCheckMs(row.symbol,row.durationTicks)));
+        if(!urgent&&!(first?(force||now>=due):now-(completed.get(id)??last)>=SETTLEMENT_RECOVERY.retryMs))continue;
+        unique.set(id,{id,row,urgent,first,last:last??0});
+    }
+    return [...unique.values()].sort((a,b)=>Number(b.urgent)-Number(a.urgent)||Number(b.first)-Number(a.first)||a.last-b.last)
+        .slice(0,slots).map(item=>item.row);
+}

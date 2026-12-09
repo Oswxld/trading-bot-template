@@ -1,6 +1,7 @@
 // Phase 3 configuration. This module performs no network requests or trades.
 export const LIMIT = 2000;
 export const SINGLE_BATCH_OPEN_LIMIT = 50;
+export const SINGLE_BATCH_LIMIT = 50;
 export const BULK_CONTRACTS = Object.freeze([
     ['DIGITMATCH','Matches'],['DIGITDIFF','Differs'],['DIGITOVER','Over'],['DIGITUNDER','Under'],
     ['DIGITEVEN','Even'],['DIGITODD','Odd'],['CALL','Rise'],['PUT','Fall']
@@ -69,6 +70,15 @@ export function validateBulkConfig(config){
     return {valid:errors.length===0,errors,exposure:errors.length?null:exposure};
 }
 
+// The standalone screen is restricted to 50 executions. Keep the general
+// validation and engine limits unchanged for other consumers.
+export function validateStandaloneBulkConfig(config){
+    const result=validateBulkConfig(config);
+    if(Number(config.quantity)>SINGLE_BATCH_LIMIT){
+        return {valid:false,errors:[...result.errors,'Maximum 50 trades per batch.'],exposure:null};
+    }
+    return result;
+}
 export function validateBatchBalance(stake,quantity,balance){
     if(!positiveAmount(stake)||!isIntegerIn(quantity,1,LIMIT))return false;
     if(balance===null||balance===undefined||balance===''||!Number.isFinite(Number(balance))||Number(balance)<0)return false;

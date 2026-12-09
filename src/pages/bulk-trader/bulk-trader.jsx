@@ -11,6 +11,7 @@ import {
     createEarlySettlementBuffer,
     isVerifiedSettlement,
     mergeContractSettlement,
+    planSettlementChecks, SETTLEMENT_RECOVERY, initialSettlementCheckMs,
 } from './bulk-contract-monitor';
 import {
     acquireBulkRun,
@@ -23,7 +24,7 @@ import { runCapacityBatches, sessionTarget, countOutstanding } from './bulk-capa
 import BulkReports from './bulk-reports';
 import { ANALYSIS_PRESETS, validSampleSize } from './bulk-digit-window';
 import { useBulkMarketAnalysis } from './use-bulk-market-analysis';
-import { LIMIT, validateBulkConfig, validateBatchBalance, makeBulkSessionConfig, BULK_CONTRACTS, validBulkDigit } from './bulk-config';
+import { SINGLE_BATCH_LIMIT, validateStandaloneBulkConfig, validateBatchBalance, makeBulkSessionConfig, BULK_CONTRACTS, validBulkDigit } from './bulk-config';
 import { useBulkConfig } from './use-bulk-config';
 import { shortcuts, makeProposal, makeDirectBuy } from './bulk-dispatch';
 import { useBulkPayoutQuotes } from './use-bulk-payout-quotes';
@@ -298,57 +299,44 @@ const BulkTrader = observer(() => {
             api_base.api === api && api_base.account_id === activeAccountId &&
             api_base.is_authorized && api?.connection?.readyState === 1;
 
-        // One shared reconciliation worker for this account/socket. A manual
-        // dispatch and the idle watchdog reuse the same in-flight sweep.
-        let sweepPromise = null;
-        const lastChecked = new Map();
+        // Multiple independent status reads can overlap. A slow response for
+        // one contract never prevents a different contract being verified.
+        const inFlightChecks = new Map(), started = new Map(), completed = new Map();
         const soldEvents = new Map();
         let fastTimer=null;
         const clearEvents=()=>{soldEvents.clear();clearTimeout(fastTimer);fastTimer=null;};
+        const clearChecks=()=>{inFlightChecks.clear();started.clear();completed.clear();clearEvents();};
         const recoverUnsettled = (force = false) => {
-            if (sweepPromise) return sweepPromise;
             const api = observedApi, socket = observedSocket, generation = socketGeneration;
             const canObserve = () => validSocket(api) && observedApi === api &&
                 observedSocket === socket && api?.connection === socket &&
                 socketGeneration === generation && localStorage.getItem('active_loginid') === activeAccountId &&
                 isAdminTestActive() === isSimulated && (!isSimulated || isAdminTestTransportReady(api_base));
             if (!api || !canObserve()) return Promise.resolve();
-            const budget = tradingBudgetSnapshot();
-            const slots = Math.min(4, budget.minuteLimit - budget.minuteUsed, budget.hourLimit - budget.hourUsed);
-            if ((budget.settlementWaitMs ?? budget.backoffRemainingMs) > 0 || slots < 1) return Promise.resolve();
-            const now = Date.now();
-            const open = recordsRef.current.filter(item => item.contractId && item.status === 'open');
-            const ids = new Set(open.map(item => String(item.contractId)));
-            for (const id of lastChecked.keys()) if (!ids.has(id)) lastChecked.delete(id);
-            for (const [id,at] of soldEvents) if(now-at>60000||(!ids.has(id)&&!runRef.current))soldEvents.delete(id);
-            const pending = open.filter(item => {
-                const id = String(item.contractId);
-                const soldAt=soldEvents.get(id);
-                const fast=soldAt!==undefined&&now-soldAt>=1500&&(!lastChecked.has(id)||lastChecked.get(id)<soldAt);
-                return fast || ((force || now >= (item.settlementCheckAfter ?? (Number(item.timestamp || 0) + 5000))) &&
-                    (force || !lastChecked.has(id) || now - lastChecked.get(id) >= 10000));
-            }).sort((a, b) => Number(soldEvents.has(String(b.contractId)))-Number(soldEvents.has(String(a.contractId))) ||
-                (lastChecked.get(String(a.contractId)) ?? 0) - (lastChecked.get(String(b.contractId)) ?? 0))
-                .slice(0, slots);
-            if (!pending.length) return Promise.resolve();
-            const task = Promise.allSettled(pending.map(async item => {
-                const contractId = String(item.contractId);
-                lastChecked.set(contractId, now);
-                const stillOpen = () => recordsRef.current.some(row => String(row.contractId) === contractId && row.status === 'open');
-                const sendDeadline = Date.now() + 10000;
-                try {
-                    const data = await request(api, { proposal_open_contract: 1, contract_id: Number(contractId) },
-                        8000, () => canObserve() && stillOpen() && Date.now() < sendDeadline);
-                    if (canObserve() && String(data?.proposal_open_contract?.contract_id) === contractId) {
-                        applyContractUpdate(data.proposal_open_contract);
-                    }
-                } catch {
-                    // Retain unresolved rows. A later sweep or broker stream
-                    // can settle them; never infer an outcome or retry a buy.
-                }
-            })).finally(() => { if (sweepPromise === task) sweepPromise = null; });
-            sweepPromise = task;
-            return task;
+            const now=Date.now(), rows=recordsRef.current;
+            const ids=new Set(rows.filter(row=>row.status==='open').map(row=>String(row.contractId)));
+            for(const id of started.keys())if(!ids.has(id)&&!inFlightChecks.has(id)){started.delete(id);completed.delete(id);}
+            for(const [id,at] of soldEvents)if(now-at>60000||(!ids.has(id)&&!runRef.current))soldEvents.delete(id);
+            const pending=planSettlementChecks({rows,budget:tradingBudgetSnapshot(),inFlight:inFlightChecks,started,completed,soldEvents,now,force});
+            const tasks=pending.map(item=>{
+                const id=String(item.contractId), sendDeadline=now+3000;
+                started.set(id,now);
+                const stillOpen=()=>recordsRef.current.some(row=>String(row.contractId)===id&&row.status==='open');
+                const task=Promise.resolve().then(async()=>{
+                    try{
+                        const data=await request(api,{proposal_open_contract:1,contract_id:Number(id)},5000,
+                            ()=>canObserve()&&stillOpen()&&Date.now()<sendDeadline);
+                        if(canObserve()&&String(data?.proposal_open_contract?.contract_id)===id)applyContractUpdate(data.proposal_open_contract);
+                    }catch{/* only broker-verified outcomes settle a confirmed purchase */}
+                }).finally(()=>{
+                    if(inFlightChecks.get(id)!==task)return;
+                    inFlightChecks.delete(id);
+                    if(canObserve())completed.set(id,Date.now());
+                });
+                inFlightChecks.set(id,task);
+                return task;
+            });
+            return Promise.allSettled(tasks);
         };
         reconciliationRef.current = recoverUnsettled;
 
@@ -361,8 +349,7 @@ const BulkTrader = observer(() => {
                     observedApi = null;
                     observedSocket = null;
                     socketGeneration++;
-                    sweepPromise = null;
-                    lastChecked.clear();clearEvents();
+                    clearChecks();
                 }
                 return;
             }
@@ -372,8 +359,7 @@ const BulkTrader = observer(() => {
             observedApi = api;
             observedSocket = api.connection;
             const generation = ++socketGeneration;
-            sweepPromise = null;
-            lastChecked.clear();clearEvents();
+            clearChecks();
             try {
                 listener = api.onMessage().subscribe(event => {
                     if (!validSocket(api) || observedApi !== api || observedSocket !== api.connection ||
@@ -390,7 +376,7 @@ const BulkTrader = observer(() => {
                             soldEvents.set(id,Date.now());
                             if(soldEvents.size>2000)soldEvents.delete(soldEvents.keys().next().value);
                         }
-                        if(!fastTimer)fastTimer=setTimeout(()=>{fastTimer=null;void recoverUnsettled();},1500);
+                        if(!fastTimer)fastTimer=setTimeout(()=>{fastTimer=null;void recoverUnsettled();},0);
                     }else if(data.msg_type==='balance'&&data.balance){
                         const value=data.balance,reportedId=value.loginid||value.account_id;
                         const amount=Number(value.balance);
@@ -413,11 +399,11 @@ const BulkTrader = observer(() => {
         const reconnectWatch = setInterval(() => {
             watchSocket();
             void recoverUnsettled();
-        }, 1500);
+        }, SETTLEMENT_RECOVERY.watchMs);
         return () => {
             stopped = true;
             socketGeneration++;
-            clearInterval(reconnectWatch);clearEvents();
+            clearInterval(reconnectWatch);clearChecks();
             if (reconciliationRef.current === recoverUnsettled) reconciliationRef.current = null;
             listener?.unsubscribe?.();
         };
@@ -495,7 +481,7 @@ const BulkTrader = observer(() => {
     const stakeValue = Number(stake);
     const numberTrades = Number(quantity);
     const durationTicks = Number(duration);
-    const validation = validateBulkConfig(config);
+    const validation = validateStandaloneBulkConfig(config);
     const valid = validation.valid;
     const exposure = validation.exposure ?? 0;
     const selectedLabel=BULK_CONTRACTS.find(([type])=>type===tradeType)?.[1]||'Matches';
@@ -515,7 +501,7 @@ const BulkTrader = observer(() => {
     const payoutQuotes = useBulkPayoutQuotes({
         key: quoteKey, api: quoteApi, socket: quoteSocket,
         enabled: !!socketMatches && accountMode !== 'unavailable' && !configLocked &&
-            !api_base.is_running && chosenMarket?.isOpen !== false && Number.isFinite(stakeValue) &&
+            !api_base.is_running && !records.some(row=>row.status==='open') && chosenMarket?.isOpen !== false && Number.isFinite(stakeValue) &&
             stakeValue > 0 && Number.isInteger(durationTicks) && durationTicks >= 1 && durationTicks <= 10 &&
             (!isSimulated || (isAdminTestTransportReady(api_base) && isAdminTestSessionReady(api_base))),
         items: quoteItems, market, stake: stakeValue, durationTicks, currency, request,
@@ -643,45 +629,17 @@ const BulkTrader = observer(() => {
         preflightRef.current = true;
         const intent = ++preflightIntentRef.current;
         const intentSafe = () => preflightIntentRef.current === intent && identitySafe();
-        const outstanding = () => recordsRef.current.filter(row => ['open','buying','quoting'].includes(row.status));
-        const initialOutstanding = outstanding();
-        // Bound the delayed purchase intent. Reconciliation continues even
-        // after it expires; a later trade requires a fresh explicit tap.
-        const deadline = initialOutstanding.length ? Date.now() + 30000 : Infinity;
+        // Confirmed open contracts are not an ambiguous purchase. They
+        // continue settling independently while a fresh, explicit batch may
+        // use available slots. The capacity scheduler enforces the combined
+        // open/pending ceiling; unknown real-money buys remain blocked.
         setIsPreflighting(true);
         try {
-            if (initialOutstanding.length) {
-                setReportsOpen(true);
-                const total = initialOutstanding.length;
-                let first = true;
-                while (intentSafe() && outstanding().length && Date.now() < deadline) {
-                    const remaining = outstanding().length;
-                    setMessage(`Reconciling previous session · ${Math.max(0, total - remaining)}/${total} contracts verified. New batch queued; press Cancel queued trade to cancel.`);
-                    const sweep = reconciliationRef.current?.(first);
-                    first = false;
-                    // Never wait indefinitely on an API response or queued permit.
-                    await Promise.race([sweep || delay(250), delay(500)]);
-                    if (intentSafe() && outstanding().length) await delay(250);
-                }
-                if (!intentSafe()) {
-                    if (mountedRef.current && activeAccountRef.current === activeAccountId && preflightIntentRef.current === intent)
-                        setMessage('Account or connection changed during reconciliation. No new batch started.');
-                    return;
-                }
-                if (outstanding().length || Date.now() >= deadline) {
-                    setMessage('Queued trade expired. Outstanding contracts continue to reconcile automatically; tap a trade button again when ready.');
-                    return;
-                }
-                log('Previous outstanding contracts verified against Deriv. Continuing the requested batch.');
-            }
+            if(recordsRef.current.some(row=>row.status==='open'))void reconciliationRef.current?.();
             if (!intentSafe()) return;
             setMessage('Verifying selected account balance and batch exposure…');
             const funds = await verifyFunds(sessionConfig.batchSize);
             if (!intentSafe()) return;
-            if (Date.now() >= deadline) {
-                setMessage('Queued trade expired before balance verification. Tap again to start a new batch.');
-                return;
-            }
             if (!funds.allowed) { setMessage(funds.message); return; }
         } finally {
             preflightRef.current = false;
@@ -690,6 +648,9 @@ const BulkTrader = observer(() => {
         if (!intentSafe()) {
             setMessage('Account or connection changed before submission. No batch started.');
             return;
+        }
+        if((isReal||isSimulated)&&recordsRef.current.some(row=>row.status==='unconfirmed')){
+            setMessage('An earlier purchase has no confirmation. Check the Deriv account statement before starting another batch.');return;
         }
         // Prevent overlapping batches across Bulk Trader component remounts
         // within THIS browser page (other tabs/devices remain independent).
@@ -828,7 +789,8 @@ const BulkTrader = observer(() => {
                         contractId,
                         price: actualPrice,
                         status: 'open',
-                        settlementCheckAfter: Date.now() + Math.max(5000, durationTicks * 2500 + 2000),
+                        durationTicks:sessionConfig.durationTicks,
+                        settlementCheckAfter: Date.now() + initialSettlementCheckMs(sessionConfig.market,sessionConfig.durationTicks),
                     };
                     // With 1-tick contracts the final result can arrive
                     // before buy's req_id acknowledgement. Apply the genuine
@@ -1058,7 +1020,7 @@ const BulkTrader = observer(() => {
                         <input aria-label='Stake per execution' type='number' min='0.01' step='0.01' value={stake} disabled={configLocked} onChange={e=>setStake(e.target.value)}/>
                     </label>
                     <label>Number of runs at once
-                        <input aria-label='Number of runs at once' type='number' min='1' max={LIMIT} step='1' value={quantity} disabled={configLocked} onChange={e=>setQuantity(e.target.value)}/>
+                        <input aria-label='Number of runs at once' type='number' min='1' max={SINGLE_BATCH_LIMIT} step='1' value={quantity} disabled={configLocked} onChange={e=>setQuantity(e.target.value)}/>
                     </label>
                     <details className='bulk-trader__duration-option'><summary>Duration · {duration} {Number(duration)===1?'tick':'ticks'}</summary>
                         <label>Duration (ticks)<input type='number' min='1' max='10' step='1' disabled={configLocked} value={duration} onChange={e=>setDuration(e.target.value)}/></label>

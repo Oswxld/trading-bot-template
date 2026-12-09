@@ -972,3 +972,64 @@
         .bulk-trader__tick-indicator svg {width:24px;height:17px;}
     }
 }
+
+/* Phase 5: make the existing bottom execution area readable in both themes.
+   Keep the existing labels, quote caveats, disabled states and dispatch rules. */
+.bulk-trader.bulk-trader--terminal.bulk-trader--friendly {
+    .bulk-trader__execution-dock {
+        background:var(--bt-panel);
+        border:1px solid var(--tt-line-strong,#aeb8c4);
+        border-radius:8px;
+        padding:12px;
+        gap:10px;
+    }
+    .bulk-trader__instant-dispatch {
+        background:var(--tt-selected,#eaf2ff);
+        border:1px solid var(--tt-blue-focus,#3b82f6);
+        border-radius:6px;
+        padding:10px;
+        color:var(--bt-text);
+    }
+    .bulk-trader__instant-dispatch h2 {
+        color:var(--tt-selected-text,#1e40af);
+        font-size:14px;
+        font-weight:650;
+        margin:0 0 9px;
+    }
+    .bulk-trader__dispatch-button {
+        background:var(--bt-field);
+        color:var(--bt-text);
+        border:1px solid var(--tt-line-strong,#aeb8c4);
+        min-height:44px;
+        padding:8px 10px;
+        font-size:13px;
+        font-weight:600;
+        gap:6px;
+    }
+    .bulk-trader__dispatch-button small {
+        color:var(--bt-muted);
+        font-size:12px;
+        font-weight:500;
+        font-variant-numeric:tabular-nums;
+    }
+    .bulk-trader__dispatch-button:not(:disabled):hover {
+        background:var(--bt-field);
+        border-color:var(--tt-blue-focus,#3b82f6);
+        box-shadow:0 0 0 1px var(--tt-blue-focus,#3b82f6);
+    }
+    .bulk-trader__dispatch-button:focus-visible,
+    .bulk-trader__simple-api summary:focus-visible {
+        outline:2px solid var(--tt-blue-focus,#3b82f6);
+        outline-offset:2px;
+    }
+    .bulk-trader__dispatch-button:disabled {opacity:.55;cursor:not-allowed;}
+    .bulk-trader__simple-api {color:var(--bt-text);}
+    .bulk-trader__simple-api summary {color:var(--tt-link,#1d4ed8);font-weight:600;}
+    .bulk-trader__simple-api details small {color:var(--bt-muted);}
+    .bulk-trader__feedback {color:var(--bt-text);overflow-wrap:anywhere;}
+    @media(max-width:1023px) {
+        .bulk-trader__execution-dock {padding:8px;}
+        .bulk-trader__instant-dispatch {padding:8px;}
+        .bulk-trader__dispatch-button {padding:6px 4px;min-width:0;font-size:12px;}
+    }
+}

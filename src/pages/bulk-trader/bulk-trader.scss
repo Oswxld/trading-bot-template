@@ -922,3 +922,53 @@
     .bulk-reports__panel--terminal .bulk-reports__actions {padding:10px;gap:6px;}
     .bulk-reports__panel--terminal .bulk-reports__actions button {font-size:12px;}
 }
+
+/* Phase 4: a neutral ring with a short rank-coloured accent. The arc
+   identifies rank only; the numeric percentage is the observed frequency. */
+.bulk-trader.bulk-trader--terminal.bulk-trader--friendly {
+    .bulk-trader__digits {
+        width:min(100%,490px);
+        grid-template-columns:repeat(5,minmax(0,1fr));
+        align-items:start;
+        column-gap:12px;
+        row-gap:12px;
+    }
+    .bulk-trader__digit-cell {min-width:0;min-height:0;gap:3px;}
+    .bulk-trader__digit {
+        --digit-arc:transparent;
+        width:min(100%,80px);
+        height:auto;
+        aspect-ratio:1;
+        border:0;
+        border-radius:50%;
+        box-shadow:none;
+        background:transparent;
+        position:relative;
+        isolation:isolate;
+        color:var(--bt-text);
+    }
+    .bulk-trader__digit-ring {position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:-1;overflow:visible;}
+    .bulk-trader__ring-track {stroke:var(--tt-line-strong,#aeb8c4);}
+    .bulk-trader__ring-arc {stroke:var(--digit-arc);}
+    .bulk-trader__digit--top {--digit-arc:var(--tt-positive,#087a48);}
+    .bulk-trader__digit--second {--digit-arc:var(--tt-blue-focus,#3b82f6);}
+    .bulk-trader__digit--third {--digit-arc:var(--tt-warning,#94610a);}
+    .bulk-trader__digit--least {--digit-arc:var(--tt-negative,#b82e40);}
+    .bulk-trader__digit b {font-size:clamp(18px,2vw,25px);font-weight:650;line-height:1.08;}
+    .bulk-trader__digit small {font-size:clamp(10px,1vw,12px);line-height:1.25;font-weight:500;margin-top:2px;}
+    .bulk-trader__digit--top small,.bulk-trader__rank-legend .rank-first {color:var(--tt-positive,#087a48);}
+    .bulk-trader__digit--second small,.bulk-trader__rank-legend .rank-second {color:var(--tt-link,#1d4ed8);}
+    .bulk-trader__digit--third small,.bulk-trader__rank-legend .rank-third {color:var(--tt-warning,#94610a);}
+    .bulk-trader__digit--least small,.bulk-trader__rank-legend .rank-least {color:var(--tt-negative,#b82e40);}
+    .bulk-trader__tick-indicator {display:flex;align-items:center;justify-content:center;width:28px;height:22px;line-height:1;flex:none;color:var(--tt-blue-focus,#3b82f6);}
+    .bulk-trader__tick-indicator svg {display:block;width:28px;height:20px;}
+    .bulk-trader__rank-legend {gap:6px 12px;}
+    @media(max-width:1023px) {
+        .bulk-trader__digits {gap:6px;}
+        .bulk-trader__digit {width:min(100%,68px);}
+        .bulk-trader__digit b {font-size:clamp(16px,5vw,22px);}
+        .bulk-trader__digit small {font-size:10px;}
+        .bulk-trader__tick-indicator {height:20px;}
+        .bulk-trader__tick-indicator svg {width:24px;height:17px;}
+    }
+}

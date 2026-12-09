@@ -182,6 +182,13 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         const digits = () => [...document.querySelectorAll('.bulk-trader__recent span')].map(node => node.textContent).join('');
         expect(digits()).toBe('125789');
         expect(screen.getByLabelText('Recent market digits')).toBeInTheDocument();
+        const circles = document.querySelectorAll('.bulk-trader__digit');
+        expect(circles).toHaveLength(10);
+        expect(document.querySelectorAll('.bulk-trader__ring-track')).toHaveLength(10);
+        expect(document.querySelectorAll('.bulk-trader__ring-arc')).toHaveLength(4);
+        expect(document.querySelectorAll('.bulk-trader__tick-indicator svg')).toHaveLength(1);
+        expect(circles[9]).toHaveAttribute('aria-label',expect.stringContaining('latest tick'));
+        expect(circles[1].querySelector('.bulk-trader__ring-arc')).toHaveAttribute('stroke-dasharray','33 67');
         fireEvent.change(screen.getByLabelText('Trade type'), { target: { value: 'DIGITOVER' } });
         fireEvent.change(screen.getByLabelText('Digit'), { target: { value: '7' } });
         expect(digits()).toBe('125789');
@@ -189,6 +196,9 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
             tick: { symbol: 'R_100', quote: 100.10, pip_size: 2, epoch: 7 } }));
         expect(digits()).toBe('1257890');
         expect(screen.getByLabelText('Latest digit 0')).toHaveClass('bulk-trader__recent-latest');
+        expect(document.querySelectorAll('.bulk-trader__tick-indicator svg')).toHaveLength(1);
+        expect(document.querySelectorAll('.bulk-trader__digit')[0]).toHaveAttribute('aria-label',expect.stringContaining('latest tick'));
+        expect(document.querySelectorAll('.bulk-trader__digit')[9].getAttribute('aria-label')).not.toContain('latest tick');
     });
 
     it.each([

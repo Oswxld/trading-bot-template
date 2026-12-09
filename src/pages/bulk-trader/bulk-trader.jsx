@@ -1072,23 +1072,29 @@ const BulkTrader = observer(() => {
                     </div>
                     <div className='bulk-trader__analysis-body'>
                 <div className='bulk-trader__digits'>
-                    {counts.map((count, digit) => (
-                        <div key={digit} className='bulk-trader__digit-cell'>
-                            <span className='bulk-trader__tick-indicator' aria-hidden={digit !== lastDigit}
-                                aria-label={digit === lastDigit ? 'Latest digit' : undefined}>
-                                {digit === lastDigit ? '▼' : ''}
+                    {counts.map((count, digit) => {
+                        const rank = topThree[0] === digit ? 'top' : topThree[1] === digit ? 'second' :
+                            topThree[2] === digit ? 'third' : lowest === digit ? 'least' : '';
+                        const latest = digit === lastDigit;
+                        const rankLabel = {top:'1st',second:'2nd',third:'3rd',least:'Least frequent'}[rank];
+                        return <div key={digit} className='bulk-trader__digit-cell'>
+                            <span className='bulk-trader__tick-indicator' aria-hidden='true'>
+                                {latest && <svg viewBox='0 0 28 20' focusable='false'><path d='M1 1H27L14 19Z' fill='currentColor'/></svg>}
                             </span>
-                            <div className={['bulk-trader__digit',
-                                topThree[0] === digit ? 'bulk-trader__digit--top' : '',
-                                topThree[1] === digit ? 'bulk-trader__digit--second' : '',
-                                topThree[2] === digit ? 'bulk-trader__digit--third' : '',
-                                lowest === digit ? 'bulk-trader__digit--least' : ''
-                            ].join(' ')} title={count + ' of ' + sampleCount + ' ticks'}>
+                            <div className={`bulk-trader__digit${rank ? ' bulk-trader__digit--'+rank : ''}`}
+                                role='img' aria-label={`Digit ${digit}: ${percentage(count)}${rankLabel?', '+rankLabel:''}${latest?', latest tick':''}`}
+                                title={count+' of '+sampleCount+' ticks'+(rankLabel?' · '+rankLabel:'')+(latest?' · Latest tick':'')}>
+                                <svg className='bulk-trader__digit-ring' viewBox='0 0 100 100' aria-hidden='true' focusable='false'>
+                                    <circle className='bulk-trader__ring-track' cx='50' cy='50' r='44' fill='none' strokeWidth='5'/>
+                                    {rank && <circle className='bulk-trader__ring-arc' cx='50' cy='50' r='44'
+                                        fill='none' strokeWidth='5' pathLength='100' strokeDasharray='33 67'
+                                        strokeLinecap='round' transform='rotate(-150 50 50)'/>}
+                                </svg>
                                 <b>{digit}</b>
                                 <small>{percentage(count)}</small>
                             </div>
-                        </div>
-                    ))}
+                        </div>;
+                    })}
                 </div>
                 <div className='bulk-trader__rank-legend' aria-label='Historical frequency rankings'>
                     <span className='rank-first'>● 1st</span><span className='rank-second'>● 2nd</span>

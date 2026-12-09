@@ -1,11 +1,21 @@
 import { sessionLifecycle } from './bulk-session-risk';
 
 const fmt = (value, currency) => Number(value).toFixed(2) + ' ' + currency;
-export default function BulkSessionStatus({ metrics, session, progress, inFlight, status, waiting, reason, preflight, currency, balance, simulated, showIdle = false }) {
+export default function BulkSessionStatus({ metrics, session, progress, inFlight, status, waiting, reason, preflight, currency, balance, simulated, showIdle = false, simple = false }) {
     if (!session && !preflight && !showIdle) return null;
     const lifecycle = sessionLifecycle({status,preflight,waiting,reason,metrics});
     const total = session?.total || 0;
     const signedProfit = (metrics.netProfit > 0 ? '+' : '') + fmt(metrics.netProfit,currency);
+    if(simple)return <section className='bulk-trader__session-status bulk-trader__simple-session' aria-label='Current bulk trading session'>
+        <header><strong>{simulated?'SIMULATED · ':''}Current batch</strong><span role='status'>{lifecycle}</span></header>
+        <div className='bulk-trader__session-grid'>
+            <div><small>Profit / loss</small><b className={metrics.netProfit>0?'is-positive':metrics.netProfit<0?'is-negative':''}>{signedProfit}</b></div>
+            <div><small>Settled</small><b>{metrics.settled}/{total}</b></div>
+            <div><small>Wins / losses</small><b>{metrics.wins}/{metrics.losses}</b></div>
+            <div><small>Win rate</small><b>{metrics.winRate===null?'—':metrics.winRate.toFixed(1)+'%'}</b></div>
+        </div>
+        {(metrics.unconfirmed>0||metrics.unverified>0)&&<p role='alert'>Unconfirmed purchases — check your Deriv statement.</p>}
+    </section>;
     return <section className='bulk-trader__session-status' aria-label='Current bulk trading session'>
         <header><strong>{simulated ? 'SIMULATED · ' : ''}Current session</strong>
             <span role='status'>{lifecycle}</span></header>

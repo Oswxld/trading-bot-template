@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { DEFAULT_BULK_CONFIG, sanitizeBulkConfig, validateBulkConfig } from './bulk-config';
+import { DEFAULT_BULK_CONFIG, sanitizeBulkConfig, validateBulkConfig, singleBatchConfig } from './bulk-config';
 
 const storageKey = (scope) => 'bulk-trader:configuration:v1:' + encodeURIComponent(scope);
 const read = (scope) => {
-    if (!scope) return { ...DEFAULT_BULK_CONFIG };
-    try { return sanitizeBulkConfig(JSON.parse(localStorage.getItem(storageKey(scope)) || 'null')); }
-    catch { return { ...DEFAULT_BULK_CONFIG }; }
+    if (!scope) return singleBatchConfig({...DEFAULT_BULK_CONFIG});
+    try { return singleBatchConfig(sanitizeBulkConfig(JSON.parse(localStorage.getItem(storageKey(scope)) || 'null'))); }
+    catch { return singleBatchConfig({...DEFAULT_BULK_CONFIG}); }
 };
 
 // Configuration is isolated per account and simulation/real transport. No session
@@ -28,7 +28,7 @@ export function useBulkConfig(scope) {
         if (previous.scope !== scope) return previous;
         const old = previous.config;
         const value = typeof next === 'function' ? next(old[field]) : next;
-        return Object.is(old[field], value) ? previous : { scope, config: { ...old, [field]: value } };
+        return Object.is(old[field], value) ? previous : { scope, config: singleBatchConfig({ ...old, [field]: value }) };
     });
     return { config, update };
 }

@@ -1,5 +1,23 @@
 // Phase 3 configuration. This module performs no network requests or trades.
 export const LIMIT = 2000;
+export const SINGLE_BATCH_OPEN_LIMIT = 50;
+export const BULK_CONTRACTS = Object.freeze([
+    ['DIGITMATCH','Matches'],['DIGITDIFF','Differs'],['DIGITOVER','Over'],['DIGITUNDER','Under'],
+    ['DIGITEVEN','Even'],['DIGITODD','Odd'],['CALL','Rise'],['PUT','Fall']
+]);
+const OLD_TYPES={MATCH_DIFF:'DIGITMATCH',OVER_UNDER:'DIGITOVER',EVEN_ODD:'DIGITEVEN',RISE_FALL:'CALL'};
+// The simplified standalone page cannot revive hidden continuous/risk settings
+// from an old saved configuration. The engine and other consumers stay intact.
+export function singleBatchConfig(input){
+    const tradeType=OLD_TYPES[input?.tradeType]||input?.tradeType;
+    return {...input,tradeType:BULK_CONTRACTS.some(([type])=>type===tradeType)?tradeType:'DIGITMATCH',
+        batchMode:'single',maxTrades:input.quantity,maxOpen:String(SINGLE_BATCH_OPEN_LIMIT),
+        stopLossEnabled:false,takeProfitEnabled:false,stopLoss:'',takeProfit:''};
+}
+export function validBulkDigit(type,digit){
+    return !['DIGITMATCH','DIGITDIFF','DIGITOVER','DIGITUNDER'].includes(type)||
+        (Number.isInteger(digit)&&digit>=0&&digit<=9&&!(type==='DIGITOVER'&&digit===9)&&!(type==='DIGITUNDER'&&digit===0));
+}
 export const DEFAULT_BULK_CONFIG = Object.freeze({
     "market": "R_100",
     "tradeType": "MATCH_DIFF",
@@ -24,7 +42,7 @@ export function sanitizeBulkConfig(input){
     const value={...DEFAULT_BULK_CONFIG};
     if(!input||typeof input!=='object'||Array.isArray(input))return value;
     if(typeof input.market==='string'&&/^[a-zA-Z0-9_]{1,64}$/.test(input.market))value.market=input.market;
-    if(['MATCH_DIFF','OVER_UNDER','EVEN_ODD','RISE_FALL'].includes(input.tradeType))value.tradeType=input.tradeType;
+    if(['MATCH_DIFF','OVER_UNDER','EVEN_ODD','RISE_FALL',...BULK_CONTRACTS.map(([type])=>type)].includes(input.tradeType))value.tradeType=input.tradeType;
     for(const [field,min,max] of [['prediction',0,9],['sampleSize',10,5000],['duration',1,10],['quantity',1,LIMIT],['maxTrades',1,LIMIT],['maxOpen',1,LIMIT]])if(isIntegerIn(input[field],min,max))value[field]=String(input[field]);
     for(const field of ['stake','stopLoss','takeProfit'])if(positiveAmount(input[field]))value[field]=String(input[field]);
     if(['single','continuous'].includes(input.batchMode))value.batchMode=input.batchMode;

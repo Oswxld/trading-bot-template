@@ -1,5 +1,5 @@
 import { DEFAULT_BULK_CONFIG as defaults, sanitizeBulkConfig, validateBulkConfig,
-    validateBatchBalance, makeBulkSessionConfig } from '../bulk-config';
+    validateBatchBalance, makeBulkSessionConfig, singleBatchConfig, validBulkDigit } from '../bulk-config';
 
 describe('Bulk Trader configuration', () => {
     it('validates all new limits independently of the old execution engine', () => {
@@ -37,3 +37,5 @@ describe('Bulk Trader configuration', () => {
         expect(session).toMatchObject({stake:.5,digit:4,batchSize:1,requestedStake:.5});
     });
 });
+
+test('legacy saved automation settings cannot revive hidden continuous execution',()=>{const cfg=singleBatchConfig({...defaults,tradeType:'OVER_UNDER',quantity:'60',batchMode:'continuous',maxTrades:'2000',maxOpen:'2000',stopLossEnabled:true,takeProfitEnabled:true});expect(cfg).toMatchObject({tradeType:'DIGITOVER',batchMode:'single',maxTrades:'60',maxOpen:'50',stopLossEnabled:false,takeProfitEnabled:false});expect(makeBulkSessionConfig(cfg,{accountId:'VRTC1',currency:'USD',contractType:'DIGITOVER'})).toMatchObject({batchSize:60,maxTrades:60,maxOpen:50,stopLoss:null,takeProfit:null});expect(validBulkDigit('DIGITOVER',9)).toBe(false);expect(validBulkDigit('DIGITUNDER',0)).toBe(false);});

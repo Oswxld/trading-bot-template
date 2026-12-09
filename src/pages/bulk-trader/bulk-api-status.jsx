@@ -3,7 +3,7 @@ import { describeCapacity, capacityStatus } from './bulk-cooldown';
 
 // Poll the actual rolling windows rather than decrementing a guessed timer.
 // Only this compact strip rerenders on the countdown interval.
-export default function BulkApiStatus({ readBudget, isConnected, running, waiting, open, reserved, maxOpen, simulated, compact = false }) {
+export default function BulkApiStatus({ readBudget, isConnected, running, waiting, open, reserved, maxOpen, simulated, compact = false, simple = false }) {
     const [sample, setSample] = useState(() => ({ budget: readBudget(), connected: isConnected() }));
     useEffect(() => {
         const refresh = () => setSample({ budget: readBudget(), connected: isConnected() });
@@ -16,6 +16,15 @@ export default function BulkApiStatus({ readBudget, isConnected, running, waitin
     const diagnostic = state.lastRateLimit;
     const settlementText = open>0 ? (state.settlementWaitMs>0 ? ' Live settlement updates remain active; direct status checks resume when shared API capacity returns.' : ' Existing contracts: settlement checks have priority and can continue within the shared allowance.') : '';
     const diagnosticText = diagnostic && ['broker','both'].includes(state.reason) ? ' · Last rate-limit code: '+diagnostic.code+' · Request: '+diagnostic.requestType+' · '+(diagnostic.source==='broker-response'?'Broker response':'API/SDK error') : '';
+    if(simple)return <div className='bulk-trader__simple-api' aria-label='Bulk Trader API status'>
+        <span>Open: <b>{open}/{maxOpen}</b></span>
+        <details><summary>{simulated?'SIMULATED · ':''}{!state.ready?title+' '+(state.waitMs>0?state.countdown:''):'API details'}</summary>
+            <small>{next}{settlementText}{diagnosticText}</small>
+            <small>Requests/min: {sample.budget.minuteUsed}/{sample.budget.minuteLimit} · Unresolved: {reserved}</small>
+            <small>Requests/hour: {sample.budget.hourUsed}/{sample.budget.hourLimit}</small>
+        </details>
+        {reserved>0&&<span title='Includes pending or unconfirmed requests'>Pending: {reserved}</span>}
+    </div>;
     return <div className={'bulk-trader__api-status ' + (state.ready && waiting !== 'open' ? 'is-ready' : 'is-waiting')}
         aria-label='Bulk Trader API status'>
         <div className='bulk-trader__api-status-heading'>

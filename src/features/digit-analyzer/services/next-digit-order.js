@@ -13,7 +13,7 @@ export const nextDigitRequest = (api, payload, canSend, timeout = 15000) =>
 
 /** Verify contract availability and a broker-reported account balance. */
 export const preflightNextDigitAccount = async ({
-    api, symbol, accountId, currency, stake, maxTrades, canSend, contractMode = 'matches',
+    api, symbol, accountId, currency, stake, maxTrades, canSend, contractMode = 'matches', onContracts = /** @type {((types:string[])=>void)|null} */ (null),
 }) => {
     const required = nextDigitTypes(contractMode);
     if (!required.length) throw new Error('Invalid next-digit contract mode.');
@@ -22,6 +22,8 @@ export const preflightNextDigitAccount = async ({
         !required.every(type => contracts.contracts_for.available.some(item => item.contract_type === type))) {
         throw new Error('Deriv does not offer all selected next-digit contracts on this market (' + required.map(nextDigitLabel).join(' / ') + ').');
     }
+    if(!canSend())throw Error('Account changed during contract verification.');
+    onContracts?.(contracts.contracts_for.available.map(item=>item.contract_type));
     const reply = await nextDigitRequest(api, { balance: 1 }, canSend);
     const balance = reply?.balance;
     const reportedId = balance?.loginid || balance?.account_id;

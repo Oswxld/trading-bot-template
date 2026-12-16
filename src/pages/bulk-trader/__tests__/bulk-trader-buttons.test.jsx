@@ -551,4 +551,47 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         }
     });
 
+    it('desktop report opens on an eligible run and stays closed when manually hidden during execution',async()=>{
+        const previousWidth=window.innerWidth;
+        Object.defineProperty(window,'innerWidth',{configurable:true,value:1440});
+        try{
+            init({id:'VRTC7001'});
+            const normal=requestBulkApi.getMockImplementation();
+            let verifyBalance;
+            let firstBalance=true;
+            // Hold only the first preflight response. The capacity scheduler
+            // independently verifies funds again before dispatch; answer that
+            // request normally instead of leaving a second promise unresolved.
+            requestBulkApi.mockImplementation(options=>{
+                if(options.payload.balance&&firstBalance){
+                    firstBalance=false;
+                    return new Promise(resolve=>{verifyBalance=resolve;});
+                }
+                return normal(options);
+            });
+            render(<BulkTrader/>);
+            const root=screen.getByLabelText('Bulk Trader');
+            const config=screen.getByLabelText('Trading configuration');
+            const market=screen.getByLabelText('Live digit analysis');
+            const slot=root.querySelector('.bt-desktop-report-slot');
+            const toggle=root.querySelector('.bulk-trader__report-toggle');
+            expect(slot.parentElement).toBe(config.parentElement);
+            expect(market.parentElement.parentElement).toBe(slot.parentElement);
+            expect(toggle).toHaveAttribute('aria-expanded','false');
+            fireEvent.click(toggle);
+            expect(toggle).toHaveAttribute('aria-expanded','true');
+            fireEvent.click(toggle);
+            fireEvent.click(screen.getByRole('button',{name:/Execute ×/}));
+            await waitFor(()=>expect(typeof verifyBalance).toBe('function'));
+            expect(toggle).toHaveAttribute('aria-expanded','true');
+            expect(BulkReports.mock.calls.at(-1)[0]).toMatchObject({desktopSummaryRequest:1,reportsOpen:true});
+            fireEvent.click(toggle);
+            await act(async()=>verifyBalance({balance:{loginid:'VRTC7001',currency:'USD',balance:100}}));
+            await waitFor(()=>expect(requestBulkApi.mock.calls.some(([{payload}])=>payload.buy)).toBe(true));
+            expect(requestBulkApi.mock.calls.filter(([{payload}])=>payload.balance).length).toBeGreaterThanOrEqual(2);
+            expect(toggle).toHaveAttribute('aria-expanded','false');
+            expect(screen.getByLabelText('Live digit analysis')).toBe(market);
+        }finally{Object.defineProperty(window,'innerWidth',{configurable:true,value:previousWidth});}
+    });
+
 });

@@ -1,3 +1,4 @@
+import { notifyTradingExecutionError } from '@/services/trading-execution-errors';
 import { action, computed, makeObservable, observable, reaction, runInAction } from 'mobx';
 import { botNotification } from '@/components/bot-notification/bot-notification';
 import { notification_message } from '@/components/bot-notification/bot-notification-utils';
@@ -203,6 +204,7 @@ export default class RunPanelStore {
                 return;
             }
         } else if (!client.is_logged_in) {
+            notifyTradingExecutionError('Bot Builder', 'Sign in to your Deriv account before running the bot.');
             this.showLoginDialog();
             return;
         }
@@ -222,6 +224,7 @@ export default class RunPanelStore {
         if (!is_simulated) this.registerBotListeners();
 
         if (!this.dbot.shouldRunBot()) {
+            notifyTradingExecutionError('Bot Builder', 'Bot validation did not pass. Check the highlighted blocks and required trade settings before running.');
             if (!is_simulated) this.unregisterBotListeners();
             return;
         }
@@ -790,6 +793,7 @@ export default class RunPanelStore {
 
         const { journal } = this.root_store;
         const { ui } = this.core;
+        notifyTradingExecutionError('Bot Builder', processedMessage);
         journal.onError(processedMessage);
         if (journal.journal_filters.some(filter => filter === MessageTypes.ERROR)) {
             this.toggleDrawer(true);

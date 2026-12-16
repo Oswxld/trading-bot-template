@@ -10,14 +10,12 @@ export const AppLogo = () => {
     const { isDesktop } = useDevice();
     const logoUrl = brandConfig.platform.logo.link_url || '/';
 
-    if (!isDesktop) return null;
-
     return (
         <div className='app-header__brand'>
             <a href={logoUrl} className='app-header__logo' aria-label={localize('Home')}>
-                <BrandLogo width={210} height={36} />
+                <BrandLogo width={isDesktop ? 210 : 126} height={isDesktop ? 36 : 24} />
             </a>
-            {isAdminTestActive() && (
+            {isDesktop && isAdminTestActive() && (
                 <button
                     type='button'
                     className='app-header__admin-mode-shortcut'

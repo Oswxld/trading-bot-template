@@ -1,10 +1,7 @@
 {
     "$schema": "https://openapi.vercel.sh/vercel.json",
-
     "git": {
-        "deploymentEnabled": {
-            "test/oswaldtest-genuine-identity": false
-        }
+        "deploymentEnabled": false
     },
     "buildCommand": "npm run build",
     "outputDirectory": "dist",

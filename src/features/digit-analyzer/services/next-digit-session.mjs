@@ -20,7 +20,7 @@ export function stopReason(r){
  if(r.profit<=-r.stopLoss+1e-8)return 'Stop-loss trigger reached';
  if(r.takeProfit!==null&&r.profit>=r.takeProfit-1e-8)return 'Take-profit trigger reached';
  if(r.lossLimit>0&&r.losses>=r.lossLimit)return 'Consecutive-loss limit reached';
- if(!r.bulk&&r.execution==='sequential'&&r.profit-r.stake < -r.stopLoss-1e-8)return 'Next stake would exceed sequential stop loss';
+ if(!r.sizing&&!r.bulk&&r.execution==='sequential'&&r.profit-r.stake < -r.stopLoss-1e-8)return 'Next stake would exceed sequential stop loss';
  return '';
 }
 export const funds = r => Math.max(0,Math.min(r.balance,r.brokerBalance)-r.pending*r.stake);

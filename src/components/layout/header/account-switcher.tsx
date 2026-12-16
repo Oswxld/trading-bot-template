@@ -113,6 +113,7 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
 
     const { currency, isVirtual, balance } = activeAccount;
     const showChevron = hasAccounts && !is_bot_running;
+    const simulated = isAdminTestActive();
 
     return (
         <div className='acc-info__wrapper' ref={wrapperRef}>
@@ -124,8 +125,10 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                     tabIndex={showChevron ? 0 : -1}
                     aria-expanded={showChevron ? isOpen : undefined}
                     aria-haspopup={showChevron ? 'listbox' : undefined}
+                    aria-label={simulated ? 'Simulated ' + (isVirtual ? 'demo account' : 'real account') : (isVirtual ? 'Demo account' : 'Real account')}
                     className={classNames('acc-info', {
                         'acc-info--is-virtual': isVirtual,
+                        'acc-info--simulated': simulated,
                         'acc-info--interactive': showChevron,
                     })}
                     onClick={toggleDropdown}
@@ -140,12 +143,9 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                     <div className='acc-info__content'>
                         <div className='acc-info__account-type-header'>
                             <Text as='p' size='xs' className='acc-info__account-type'>
-                                {isVirtual ? (
-                                    <Localize i18n_default_text='Demo account' />
-                                ) : (
-                                    <Localize i18n_default_text='Real account' />
-                                )}
+                                {isVirtual ? <Localize i18n_default_text='Demo' /> : <Localize i18n_default_text='Real' />}
                             </Text>
+                            {simulated && <span className='acc-info__simulation-badge'>SIMULATED</span>}
                             {showChevron && (
                                 <span
                                     className={classNames('acc-info__select-arrow', {
@@ -194,6 +194,7 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                             className={classNames('acc-dropdown__account', {
                                 'acc-dropdown__account--selected': account.isActive,
                                 'acc-dropdown__account--virtual': account.isVirtual,
+                                'acc-dropdown__account--simulated': simulated,
                             })}
                             onClick={() => !account.isActive && handleAccountSelect(account.loginid)}
                             onKeyDown={e => {
@@ -215,6 +216,7 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                                     <Localize i18n_default_text='Real account' />
                                 )}
                             </Text>
+                            {simulated && <span className='acc-info__simulation-badge'>SIMULATED</span>}
                             <Text size='xs' weight='bold' className='acc-dropdown__balance'>
                                 {account.currency ? (
                                     `${account.balance} ${getCurrencyDisplayCode(account.currency)}`

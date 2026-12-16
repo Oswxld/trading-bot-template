@@ -42,6 +42,10 @@ export default defineConfig({
             'process.env.PUBLIC_SUPABASE_ANON_KEY': JSON.stringify(process.env.PUBLIC_SUPABASE_ANON_KEY ?? ''),
             // Stable UUID unique per client deployment, for idempotent sync cursors.
             'process.env.PUBLIC_SIM_CLIENT_ID': JSON.stringify(process.env.PUBLIC_SIM_CLIENT_ID ?? ''),
+            // Public per-deployment community links; no credentials.
+            'process.env.PUBLIC_COMMUNITY_INSTAGRAM_URL': JSON.stringify(process.env.PUBLIC_COMMUNITY_INSTAGRAM_URL ?? ''),
+            'process.env.PUBLIC_COMMUNITY_TELEGRAM_URL': JSON.stringify(process.env.PUBLIC_COMMUNITY_TELEGRAM_URL ?? ''),
+            'process.env.PUBLIC_COMMUNITY_WHATSAPP_CHANNEL_URL': JSON.stringify(process.env.PUBLIC_COMMUNITY_WHATSAPP_CHANNEL_URL ?? ''),
             // Public partner tracking parameters are embedded only in Deriv's Sign Up redirect.
             'process.env.AFFILIATE_TOKEN': JSON.stringify(process.env.AFFILIATE_TOKEN ?? ''),
             'process.env.AFFILIATE_TOKEN_PARAM': JSON.stringify(process.env.AFFILIATE_TOKEN_PARAM ?? 't'),

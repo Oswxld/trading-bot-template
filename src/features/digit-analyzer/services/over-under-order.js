@@ -2,6 +2,7 @@ import { nextDigitRequest } from './next-digit-order';
 import {prepareDistinctQuotes} from './bulk-execution.mjs';
 import {overUnderRequest} from './over-under-rate-limit';
 import { CONTRACTS,validStake,makeBrokerClock } from './over-under-model';
+import { EXPLORER_FAMILIES } from './contract-intelligence';
 import { createSettlementObserver } from './analysis-live-settlement';
 import { classifyBulkFailure } from '@/pages/bulk-trader/bulk-request-safety';
 export const skip=message=>Object.assign(Error(message),{staleSignal:true});
@@ -24,18 +25,21 @@ export async function readBrokerBalance({api,accountId,currency,canSend}){
  if(!b||(id&&String(id)!==accountId)||b.currency!==currency||!Number.isFinite(balance)||balance<0)throw Error('Broker balance or identity could not be verified');
  return balance;
 }
-export async function preflight({api,symbol,accountId,currency,stake,canSend}){
+export async function preflight({api,symbol,accountId,currency,stake,canSend,onContracts}){
  if(!canSend()||!validStake(stake))throw Error('Invalid account or stake');
  const reply=await nextDigitRequest(api,{contracts_for:symbol},canSend);
  if(!reply?.contracts_for?.available?.some(c=>['DIGITOVER','DIGITUNDER'].includes(c.contract_type)))throw Error('Over/Under unavailable on this market');
  if(!canSend())throw Error('Account changed');
+ onContracts?.(reply.contracts_for.available.map(c=>c.contract_type));
  const balance=await readBrokerBalance({api,accountId,currency,canSend});
  if(balance<stake)throw Error('Insufficient broker balance');
  return balance;
 }
-export async function quote({api,symbol,currency,stake,contract,canSend,kind='purchase'}){
- if(!/^[A-Za-z0-9_]{2,30}$/.test(symbol)||!validStake(stake)||!currency||!CONTRACTS.some(c=>c.key===contract.key&&c.type===contract.type&&c.barrier===contract.barrier)||!canSend())throw skip('Quote cancelled');
- const p=(await overUnderRequest(api,{proposal:1,amount:stake,basis:'stake',contract_type:contract.type,currency,duration:1,duration_unit:'t',underlying_symbol:symbol,barrier:String(contract.barrier)},canSend,15000,kind))?.proposal;
+export async function quote(args){return quoteFromCatalog(args,CONTRACTS);}
+export async function quoteRecovery(args){return quoteFromCatalog(args,Object.values(EXPLORER_FAMILIES).flat());}
+async function quoteFromCatalog({api,symbol,currency,stake,contract,canSend,kind='purchase'},catalog){
+ if(!/^[A-Za-z0-9_]{2,30}$/.test(symbol)||!validStake(stake)||!currency||!catalog.some(c=>c.key===contract.key&&c.type===contract.type&&c.barrier===contract.barrier)||!canSend())throw skip('Quote cancelled');
+ const p=(await overUnderRequest(api,{proposal:1,amount:stake,basis:'stake',contract_type:contract.type,currency,duration:1,duration_unit:'t',underlying_symbol:symbol,...(contract.barrier===null?{}:{barrier:String(contract.barrier)})},canSend,15000,kind))?.proposal;
  const ask=Number(p?.ask_price),payout=Number(p?.payout);
  if(!canSend())throw skip('Quote cancelled after response');
  if(!p?.id||!Number.isFinite(ask)||ask<=0||ask>stake||!Number.isFinite(payout)||payout<=ask)throw Error('No valid stake-bounded payout quote');

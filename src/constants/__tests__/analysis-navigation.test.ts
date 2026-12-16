@@ -10,6 +10,7 @@ describe('Analysis navigation configuration', () => {
             ['BULK_TRADER', 4, 'bulk_trader', 'id-bulk-trader'],
             ['TRADING_BOTS', 5, 'trading_bots', 'id-trading-bots'],
             ['TUTORIAL', 6, 'tutorial', 'id-tutorials'],
+            ['CUSTOM_TRADER', 7, 'custom_trader', 'id-custom-trader'],
         ] as const;
 
         expect(TAB_HASHES).toHaveLength(expected.length);
@@ -30,6 +31,7 @@ describe('Analysis navigation configuration', () => {
             'bulk_trader',
             'trading_bots',
             'tutorial',
+            'custom_trader',
         ]);
     });
 });

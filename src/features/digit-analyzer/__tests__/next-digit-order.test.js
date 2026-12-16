@@ -217,3 +217,22 @@ describe('prepared same-tick batch quotes',()=>{
   expect(send).not.toHaveBeenCalled();
  });
 });
+
+describe('Recovery contract availability from verified next-digit preflight',()=>{
+    beforeEach(()=>jest.clearAllMocks());
+    it('exposes the full offered contract list without changing normal preflight requests',async()=>{
+        const onContracts=jest.fn();
+        request.mockResolvedValueOnce({contracts_for:{available:['DIGITMATCH','DIGITDIFF','DIGITUNDER','DIGITEVEN'].map(contract_type=>({contract_type}))}})
+            .mockResolvedValueOnce({balance:{loginid:'VRT123',currency:'USD',balance:10}});
+        await expect(preflightNextDigitAccount({api,symbol:'R_100',accountId:'VRT123',currency:'USD',stake:.5,maxTrades:5,contractMode:'matches',canSend:always,onContracts})).resolves.toBe(10);
+        expect(onContracts).toHaveBeenCalledWith(['DIGITMATCH','DIGITDIFF','DIGITUNDER','DIGITEVEN']);
+        expect(request).toHaveBeenCalledTimes(2);
+    });
+    it('does not publish availability when the original contract is absent',async()=>{
+        const onContracts=jest.fn();
+        request.mockResolvedValueOnce({contracts_for:{available:[{contract_type:'DIGITUNDER'}]}});
+        await expect(preflightNextDigitAccount({api,symbol:'R_100',accountId:'VRT123',currency:'USD',stake:.5,maxTrades:5,canSend:always,onContracts})).rejects.toThrow('Deriv does not offer');
+        expect(onContracts).not.toHaveBeenCalled();
+        expect(request).toHaveBeenCalledTimes(1);
+    });
+});

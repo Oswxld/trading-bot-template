@@ -1,4 +1,5 @@
 export const unrecoverable_errors = [
+    'CopyMasterOrderBlocked',
     'InsufficientBalance',
     'CustomLimitsReached',
     'OfferingsValidationError',
@@ -41,3 +42,4 @@ export enum LogTypes {
     WELCOME_BACK = 'welcome_back',
     WELCOME = 'welcome',
 }
+

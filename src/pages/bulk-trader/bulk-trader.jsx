@@ -1,3 +1,4 @@
+import { notifyTradingExecutionError } from '@/services/trading-execution-errors';
 import { useEffect, useRef, useState } from 'react';
 import { observer } from 'mobx-react-lite';
 import { api_base } from '@/external/bot-skeleton';
@@ -27,9 +28,18 @@ import { useBulkMarketAnalysis } from './use-bulk-market-analysis';
 import { SINGLE_BATCH_LIMIT, validateStandaloneBulkConfig, validateBatchBalance, makeBulkSessionConfig, BULK_CONTRACTS, validBulkDigit } from './bulk-config';
 import { useBulkConfig } from './use-bulk-config';
 import { shortcuts, makeProposal, makeDirectBuy } from './bulk-dispatch';
+import { requiresManualMasterRoute, resolveManualPurchaseRoute } from '../manual-trader/manual-master-transport.mjs';
+import { BULK_MASTER_MAX_WAVE, blocksAnotherBulkBatch, validateBulkPurchaseRoute, prepareBulkRoutedPurchase } from './bulk-master-routing.mjs';
 import { useBulkPayoutQuotes } from './use-bulk-payout-quotes';
 import BulkApiStatus from './bulk-api-status';
-import BulkSessionStatus from './bulk-session-status';
+import BulkPerformance, {BulkFinancialHeadlines} from './bulk-performance';
+import BulkMobileDock from './bulk-mobile-dock';
+import {overallBulkMetrics} from './bulk-performance-model.mjs';
+import BatchPreview from './batch-preview';
+import {describeBatchPreview, compactBatchPreview} from './batch-preview-model.mjs';
+import BulkTradeSetup from './bulk-trade-setup';
+import BulkLiveDigits from './bulk-live-digits';
+import {QuickDigitTrading,QuickOverUnder} from './bulk-quick-trades';
 import { getSessionMetrics, createRiskLatch } from './bulk-session-risk';
 import './bulk-trader.scss';
 
@@ -91,12 +101,8 @@ const BulkTrader = observer(() => {
     const { config, update } = useBulkConfig(configScope);
     const { market, tradeType, prediction, sampleSize, duration, stake, quantity, maxOpen } = config;
     const setMarket = value => update('market', value);
-    const setTradeType = value => update('tradeType', value);
     const setPrediction = value => update('prediction', value);
     const setSampleSize = value => update('sampleSize', value);
-    const setDuration = value => update('duration', value);
-    const setStake = value => update('stake', value);
-    const setQuantity = value => update('quantity', value);
     const [markets, setMarkets] = useState(DEFAULT_MARKETS);
     const [availableContracts, setAvailableContracts] = useState(null);
     const [customAnalysis, setCustomAnalysis] = useState(!ANALYSIS_PRESETS.includes(Number(sampleSize)));
@@ -107,18 +113,29 @@ const BulkTrader = observer(() => {
     }, [configScope, sampleSize]);
     const [marketError, setMarketError] = useState('');
     const [status, setStatus] = useState('idle');
-    // Show reports by default on larger screens; keep the entire trade form
-    // visible initially on phones. The visible button toggles either way.
-    const [reportsOpen, setReportsOpen] = useState(() => window.innerWidth >= 1024);
+    // Desktop starts with a wide market view; opening reports reserves a third column.
+    // The mobile fullscreen report retains its existing behavior.
+    const [reportsOpen, setReportsOpen] = useState(false);
+    const [desktopSummaryRequest, setDesktopSummaryRequest] = useState(0);
     const [mobileReportSection, setMobileReportSection] = useState(0);
     const [mobileLayout, setMobileLayout] = useState(() => window.innerWidth < 1024);
     useEffect(() => {
-        const resize = () => setMobileLayout(window.innerWidth < 1024);
+        let wasMobile=window.innerWidth<1024;
+        const resize = () => {
+            const nextMobile=window.innerWidth<1024;
+            if(nextMobile!==wasMobile){
+                wasMobile=nextMobile;
+                setMobileLayout(nextMobile);
+                // A breakpoint change must not unexpectedly open a fullscreen report.
+                setReportsOpen(false);
+            }
+        };
         window.addEventListener('resize', resize);
         return () => window.removeEventListener('resize', resize);
     }, []);
     const [message, setMessage] = useState('');
     const [isPreflighting, setIsPreflighting] = useState(false);
+    const [preflightPreview,setPreflightPreview]=useState(null);
     const [refreshedAccounts, setRefreshedAccounts] = useState(null);
     const [progress, setProgress] = useState(0);
     const [inFlight, setInFlight] = useState(0);
@@ -204,6 +221,9 @@ const BulkTrader = observer(() => {
             setStatus('stopped');
             setMessage('Account changed. No new bulk orders will be submitted; earlier requests may still confirm on the previous account.');
             setInFlight(0);
+        } else {
+            setStatus('idle');
+            setMessage('');
         }
         recordsRef.current = fromStorage(activeAccountId, 'records', true);
         setRecords(recordsRef.current);
@@ -474,8 +494,7 @@ const BulkTrader = observer(() => {
 
     const analysis = useBulkMarketAnalysis({ getApi: getBulkApi, nextId: nextBulkAnalysisId,
         market, size: sampleSize, accountId: activeAccountId });
-    const { counts, sampleCount, topThree, lowest, lastDigit, currentPrice, recent } = analysis;
-    const percentage = count => sampleCount ? (100 * count / sampleCount).toFixed(1) + '%' : '—';
+    const { sampleCount, currentPrice } = analysis;
 
     const stakeValue = Number(stake);
     const numberTrades = Number(quantity);
@@ -526,51 +545,53 @@ const BulkTrader = observer(() => {
         setMessage('Stopping new operations. Already submitted buys may still confirm; check the Deriv statement if any confirmation is missing.');
     };
 
+    const showExecutionError = reason => { setMessage(reason); notifyTradingExecutionError('Bulk Trader', reason); };
     const begin = async (contractType, buttonLabel, dispatchDigit = Number(prediction)) => {
         if (runRef.current) {
             // Keep the action interactive so a second tap explains why the
             // previous batch has not finished, instead of silently doing nothing.
             if(!mobileLayout)setReportsOpen(true);
-            setMessage('The previous batch is still processing its outstanding requests. Wait for its completion summary before starting another batch, or press Stop.');
+            showExecutionError('The previous batch is still processing its outstanding requests. Wait for its completion summary before starting another batch, or press Stop.');
             return;
         }
         if (preflightRef.current) {
-            setMessage('The previous batch is still checking the selected account. No new orders have been sent.');
+            showExecutionError('The previous batch is still checking the selected account. No new orders have been sent.');
             return;
         }
         if (!valid) {
-            setMessage(validation.errors.join(' '));
+            showExecutionError(validation.errors.join(' '));
             return;
         }
         // A simulated account is never allowed to borrow a real Deriv socket.
         if (isSimulated && !isAdminTestTransportReady(api_base)) {
-            setMessage('Selected account is not connected. Reconnect and retry.');
+            showExecutionError('Selected account is not connected. Reconnect and retry.');
             return;
         }
         if (isSimulated && !isAdminTestSessionReady(api_base)) {
-            await api_base.authorizeAndSubscribe();
+            try { await api_base.authorizeAndSubscribe(); }
+            catch (error) { showExecutionError('Selected account could not initialize: '+messageFor(error)); return; }
             if (!isAdminTestSessionReady(api_base)) {
-                setMessage('Selected account could not initialize. Retry the trade.');
+                showExecutionError('Selected account could not initialize. Retry the trade.');
                 return;
             }
         }
         if (accountMode === 'unavailable') {
-            setMessage('Select a verified authenticated Deriv account before trading.');
+            showExecutionError('Select a verified authenticated Deriv account before trading.');
             return;
         }
         if (availableContracts && !availableContracts.has(contractType)) {
-            setMessage('Deriv does not offer this contract type on the selected market. Choose another trade type or market.');
+            showExecutionError('Deriv does not offer this contract type on the selected market. Choose another trade type or market.');
             return;
         }
         if (chosenMarket?.isOpen === false) {
-            setMessage('The chosen market is closed or suspended.');
+            showExecutionError('The chosen market is closed or suspended.');
             return;
         }
         if (NEEDS_DIGIT.has(contractType) && (!Number.isInteger(dispatchDigit) ||
             dispatchDigit < 0 || dispatchDigit > 9 ||
             (contractType === 'DIGITOVER' && dispatchDigit === 9) ||
             (contractType === 'DIGITUNDER' && dispatchDigit === 0))) {
-            setMessage('This contract is not available for the selected digit.');
+            showExecutionError('This contract is not available for the selected digit.');
             return;
         }
         const sessionConfig = makeBulkSessionConfig({ ...config, prediction: String(dispatchDigit) }, {
@@ -579,23 +600,24 @@ const BulkTrader = observer(() => {
         const api = api_base.api;
         const executionSocket = api?.connection;
         if (!api || !api_base.is_authorized || executionSocket?.readyState !== 1 || api_base.account_id !== sessionConfig.accountId) {
-            setMessage('Wait for the selected account WebSocket to connect.');
+            showExecutionError('Wait for the selected account WebSocket to connect.');
             return;
         }
         if (api_base.is_running) {
-            setMessage('Stop your running Deriv bot before bulk trading on the same account.');
+            showExecutionError('Stop your running Deriv bot before bulk trading on the same account.');
             return;
         }
         const previousUnconfirmed = recordsRef.current.some(item => item.status === 'unconfirmed');
+        const routeRequired = requiresManualMasterRoute({enabled:process.env.PUBLIC_MANUAL_MASTER_ROUTING_ENABLED,realEnabled:process.env.PUBLIC_MANUAL_REAL_MASTER_ROUTING_ENABLED,simulated:isSimulated,mode:accountMode});
         // Unconfirmed records are never retried. A live demo trader can submit
         // an entirely NEW batch once the old operations have finished, without
         // having to erase their journal. Real-money accounts must reconcile
         // ambiguous buys first; keep simulation mode's existing safeguards.
-        if (previousUnconfirmed && (isReal || isSimulated)) {
-            setMessage('An earlier purchase has no confirmation. Check the Deriv account statement before starting another batch. Only reset this local report after reconciling those purchases.');
+        if (blocksAnotherBulkBatch(recordsRef.current,isReal||isSimulated)) {
+            showExecutionError('An earlier purchase has no confirmation. Check the Deriv account statement before starting another batch. Only reset this local report after reconciling those purchases.');
             return;
         }
-        if (previousUnconfirmed) {
+        if (previousUnconfirmed && !routeRequired) {
             log('A previous demo purchase is still unconfirmed. Beginning a separate new batch; previous purchases will NOT be retried automatically.');
         }
         // Recheck after asynchronous simulation initialization; a second tap must not start another session.
@@ -627,42 +649,61 @@ const BulkTrader = observer(() => {
         preflightRef.current = true;
         const intent = ++preflightIntentRef.current;
         const intentSafe = () => preflightIntentRef.current === intent && identitySafe();
+        let canDispatch = intentSafe;
+        let purchaseRoute;
         // Confirmed open contracts are not an ambiguous purchase. They
         // continue settling independently while a fresh, explicit batch may
         // use available slots. The capacity scheduler enforces the combined
         // open/pending ceiling; unknown real-money buys remain blocked.
+        setPreflightPreview(sessionConfig);
         setIsPreflighting(true);
+        // Open desktop reports as soon as an eligible explicit run enters preflight.
+        // Settlements never reopen a panel the user has subsequently hidden.
+        if(!mobileLayout){setDesktopSummaryRequest(n=>n+1);setReportsOpen(true);}
         try {
             if(recordsRef.current.some(row=>row.status==='open'))void reconciliationRef.current?.();
             if (!intentSafe()) return;
+            if(routeRequired){
+                setMessage('Verifying '+(isReal?'real':'demo')+' purchase route…');
+                try{
+                    purchaseRoute=validateBulkPurchaseRoute(await resolveManualPurchaseRoute({
+                        accountId:activeAccountId,mode:accountMode,getSessionToken:()=>OAuthTokenExchangeService.getAccessToken(),
+                        canSend:()=>canDispatch(),canReceive:identitySafe,
+                    }));
+                }catch(error){if(intentSafe())showExecutionError(messageFor(error));return;}
+                if(!intentSafe())return;
+                if(purchaseRoute.kind==='server'&&blocksAnotherBulkBatch(recordsRef.current,true)){
+                    showExecutionError('An earlier purchase has no confirmation. Check the Deriv account statement before starting another master batch.');return;
+                }
+            }
             setMessage('Verifying selected account balance and batch exposure…');
-            const funds = await verifyFunds(sessionConfig.batchSize);
+            const funds = await verifyFunds(purchaseRoute?.kind==='server'?Math.min(sessionConfig.batchSize,BULK_MASTER_MAX_WAVE):sessionConfig.batchSize);
             if (!intentSafe()) return;
-            if (!funds.allowed) { setMessage(funds.message); return; }
+            if (!funds.allowed) { showExecutionError(funds.message); return; }
         } finally {
             preflightRef.current = false;
-            if (mountedRef.current) setIsPreflighting(false);
+            if (mountedRef.current) { setIsPreflighting(false); setPreflightPreview(null); }
         }
         if (!intentSafe()) {
-            setMessage('Account or connection changed before submission. No batch started.');
+            showExecutionError('Account or connection changed before submission. No batch started.');
             return;
         }
-        if((isReal||isSimulated)&&recordsRef.current.some(row=>row.status==='unconfirmed')){
-            setMessage('An earlier purchase has no confirmation. Check the Deriv account statement before starting another batch.');return;
+        if(blocksAnotherBulkBatch(recordsRef.current,isReal||isSimulated||purchaseRoute?.kind==='server')){
+            showExecutionError('An earlier purchase has no confirmation. Check the Deriv account statement before starting another batch.');return;
         }
         // Prevent overlapping batches across Bulk Trader component remounts
         // within THIS browser page (other tabs/devices remain independent).
         if (!acquireBulkRun(activeAccountId)) {
-            setMessage('Another Bulk Trader batch is still processing on this account. Wait for its outstanding confirmations or check the Deriv statement.');
+            showExecutionError('Another Bulk Trader batch is still processing on this account. Wait for its outstanding confirmations or check the Deriv statement.');
             return;
         }
 
         runRef.current = true;
         stopRef.current = false;
-        // Desktop still opens reports on execution. Mobile keeps the live
-        // workspace and persistent batch summary accessible instead of opening
-        // a full-screen modal over the controls; detailed reports are on demand.
-        if(!mobileLayout)setReportsOpen(true);
+        // Preserve the existing mobile behavior: open the fullscreen report
+        // only once the batch is accepted. Desktop already opened at preflight.
+        setMobileReportSection(0);
+        if(window.innerWidth<1024)setReportsOpen(true);
         setStatus('running');
         setProgress(0);
         setInFlight(0);
@@ -685,6 +726,9 @@ const BulkTrader = observer(() => {
         let unconfirmed = 0;
         let firstFailureReason = '';
         const isSafe = () => identitySafe() && !stopRef.current && !checkActiveRisk();
+        canDispatch=isSafe;
+        const runCanContinue=()=>isSafe()&&(!purchaseRoute||purchaseRoute.isCurrent());
+        if(purchaseRoute?.kind==='server')log((isReal?'Real':'Demo')+' master server route · up to '+BULK_MASTER_MAX_WAVE+' orders per click; remaining orders expire with this click.');
         const usedProposalIds = new Set();
         const confirmedContractIds = new Set(recordsRef.current.filter(row => row.contractId).map(row => String(row.contractId)));
 
@@ -730,8 +774,8 @@ const BulkTrader = observer(() => {
             } catch { if(required)throw Object.assign(Error('Cannot persist purchase safety record; no buy sent.'),{bulkRequest:{kind:'dispatch_error',dispatched:false}}); }
         };
         const executePurchase = async (i, batchNumber) => {
-                if (!isSafe()) return false;
-                const pendingRecord = {
+                if (!runCanContinue()) return false;
+                let pendingRecord = {
                     ...makePendingBulkRecord({
                         localId: runId + ':' + i,
                         number: i + 1,
@@ -760,15 +804,18 @@ const BulkTrader = observer(() => {
                     }else{
                         payload=makeDirectBuy(sessionConfig);
                     }
-                    if(!isSafe()){
+                    if(!runCanContinue()){
                         skipped++;upsertRunRecord({...pendingRecord,status:'skipped',reason:'Stopped before purchase.'});return false;
                     }
+                    const prepared=prepareBulkRoutedPurchase({route:purchaseRoute,payload,
+                        directBuy:()=>request(api,payload,15000,runCanContinue,undefined,true)});
+                    if(prepared.operationId)pendingRecord={...pendingRecord,operationId:prepared.operationId};
                     phase='buy';
                     // Direct buys are not idempotent: persist intent BEFORE send;
                     // never fall back to a second buy if acknowledgement is lost.
                     upsertRunRecord({...pendingRecord,status:'buying',price},true);
-                    const result=await request(api,payload,15000,isSafe,undefined,true);
-                    if (!/^\d+$/.test(String(result?.buy?.contract_id??'')) || !Number.isSafeInteger(Number(result?.buy?.contract_id))) {
+                    const result=await prepared.send();
+                    if (!/^\d+$/.test(String(result?.buy?.contract_id??'')) || !Number.isSafeInteger(Number(result?.buy?.contract_id)) || Number(result?.buy?.contract_id)<=0) {
                         throw new Error('The purchase was not confirmed. Check the Deriv account statement before trying again.');
                     }
                     const contractId = String(result.buy.contract_id);
@@ -809,6 +856,7 @@ const BulkTrader = observer(() => {
                     }
                     failures++;
                     if (outcome.status === 'unconfirmed') unconfirmed++;
+                    if (failures===1 || (outcome.status==='unconfirmed' && unconfirmed===1)) notifyTradingExecutionError('Bulk Trader', reason+(outcome.status==='unconfirmed'?' — check your account statement before restarting.':''));
                     upsertRunRecord({
                         ...pendingRecord,
                         status: outcome.status,
@@ -821,7 +869,7 @@ const BulkTrader = observer(() => {
                     // Ordinary live broker rejections fail only that operation.
                     // Always halt on an ambiguous buy or lost connection. Keep
                     // the local Admin Test Kit's existing two-error behavior.
-                    if (outcome.stop || (isSimulated && failures >= 2)) {
+                    if (outcome.stop || (purchaseRoute && phase==='proposal') || (isSimulated && failures >= 2)) {
                         stopRef.current = true;
                         const halt = riskRef.current?.id === runId ? riskRef.current.latch.stop(
                             outcome.status === 'unconfirmed' ? 'Purchase reconciliation required' : 'Execution safety stop') : 'Execution safety stop';
@@ -840,7 +888,8 @@ const BulkTrader = observer(() => {
                 config: sessionConfig,
                 requestsPerOperation:isSimulated?2:1,
                 oneShot:true,
-                shouldContinue: isSafe,
+                maxWaveSize:purchaseRoute?.kind==='server'?BULK_MASTER_MAX_WAVE:undefined,
+                shouldContinue: runCanContinue,
                 getOpenCount: () => countOutstanding(recordsRef.current),
                 getBudget: tradingBudgetSnapshot,
                 verifyFunds,
@@ -862,7 +911,7 @@ const BulkTrader = observer(() => {
                     }
                 },
             });
-            const stopped = stopRef.current || !isSafe() || !!stats.reason;
+            const stopped = stopRef.current || !runCanContinue() || !!stats.reason;
             const finalReason = (riskRef.current?.id === runId && riskRef.current.latch.reason()) || stats.reason ||
                 (stopped ? 'Execution stopped or account connection changed' : sessionConfig.batchMode === 'single' ? 'Single batch closed; remaining orders will not be retried' : 'Maximum operations reached');
             const elapsedSeconds = (stats.elapsedMs / 1000).toFixed(1);
@@ -875,6 +924,8 @@ const BulkTrader = observer(() => {
                 stats.batches + '. Peak concurrent operations: ' + stats.peakInFlight + '.' +
                 (finalReason ? ' ' + finalReason + '.' : '') + (firstFailureReason ? ' First failure: ' + firstFailureReason + '.' : '') + reconcileWarning;
             if (mountedRef.current && activeAccountRef.current === activeAccountId) {
+                if (!failures && successes===0 && firstFailureReason && !stopRef.current) notifyTradingExecutionError('Bulk Trader', firstFailureReason);
+                else if (!runCanContinue() && !stopRef.current) notifyTradingExecutionError('Bulk Trader', 'Account connection changed. Check outstanding purchases before restarting.');
                 setSessionReason(finalReason);
                 setNotDispatched(stats.notDispatched);
                 setStatus(stopped ? 'stopped' : 'finished');
@@ -886,7 +937,7 @@ const BulkTrader = observer(() => {
             if (mountedRef.current && activeAccountRef.current === activeAccountId) {
                 setSessionReason(riskRef.current?.id === runId ? riskRef.current.latch.stop('Execution error') : 'Execution error');
                 setStatus('stopped');
-                setMessage(`Bulk execution stopped unexpectedly: ${messageFor(error)}. Check the Deriv account statement for outstanding purchases.`);
+                showExecutionError(`Bulk execution stopped unexpectedly: ${messageFor(error)}. Check the Deriv account statement for outstanding purchases.`);
             }
             logRun(`Bulk execution stopped unexpectedly: ${messageFor(error)}.`);
         } finally {
@@ -923,60 +974,34 @@ const BulkTrader = observer(() => {
         setStatus('idle');
     };
 
-    const sessionPanel = (
-        <BulkSessionStatus metrics={sessionMetrics} session={sessionDetails}
-                    progress={{ ...sessionProgress, completed: progress, notDispatched }} inFlight={inFlight}
-                    status={status} waiting={capacityWait} reason={sessionReason} preflight={isPreflighting}
-                    currency={sessionDetails?.currency || currency} balance={walletBalance} simulated={isSimulated} showIdle={false} simple />
-    );
+    const reportReady=reportAccount===activeAccountId;
+    const overallMetrics=overallBulkMetrics(records);
+    const financialHeadlines=<BulkFinancialHeadlines sessionPnl={sessionId?sessionMetrics.netProfit:null} overallPnl={overallMetrics.netProfit}
+        sessionCurrency={sessionDetails?.currency||currency} currency={currency} simulated={isSimulated}/>;
+    const sessionPanel=<BulkPerformance metrics={sessionMetrics} overall={overallMetrics} session={sessionDetails}
+        progress={{...sessionProgress,completed:progress,notDispatched}} inFlight={inFlight}
+        status={status} waiting={capacityWait} reason={sessionReason} preflight={isPreflighting}
+        currency={sessionDetails?.currency||currency} overallCurrency={currency} simulated={isSimulated} message={message}/>;
 
-    const marketControl = (
-        <label className='bulk-trader__market-control'>Volatility index
-            <select value={market} disabled={configLocked} onChange={e=>setMarket(e.target.value)}>
-                {markets.map(item=><option key={item.value} value={item.value} disabled={item.isOpen===false}>{item.label}{item.isOpen===false?' (closed)':''}</option>)}
-            </select>
-        </label>
-    );
+    const explainBlockedOrder=(type,digit)=>{
+        if(configLocked)return;
+        if(!valid)showExecutionError(validation.errors.join(' '));
+        else if(availableContracts&&!availableContracts.has(type))showExecutionError('Deriv does not offer this contract type on the selected market.');
+        else if(!validBulkDigit(type,Number(digit)))showExecutionError('This contract is not available for the selected digit.');
+        else showExecutionError('The selected trade is not available. Check the trade settings.');
+    };
     const dispatchDigitNow=n=>{
         if(configLocked||!requiresDigit||!validBulkDigit(tradeType,n)||!valid||availableContracts&&!availableContracts.has(tradeType))return;
         setPrediction(String(n));
         void begin(tradeType,selectedLabel,n);
     };
-    const typeControl = (<label>Trade type
-                        <select aria-label='Trade type' value={tradeType} disabled={configLocked} onChange={e=>setTradeType(e.target.value)}>
-                            {BULK_CONTRACTS.map(([type,label])=><option key={type} value={type} disabled={availableContracts&&!availableContracts.has(type)}>{label}</option>)}
-                        </select>
-                    </label>);
-    const digitControl = (requiresDigit&&<label>Digit
-                        <select aria-label='Digit' value={prediction} disabled={configLocked} onChange={e=>setPrediction(e.target.value)}>
-                            {Array.from({length:10},(_,n)=><option key={n} value={n} disabled={!validBulkDigit(tradeType,n)}>{n}</option>)}
-                        </select>
-                    </label>);
-    const stakeControl = (<label>Stake per execution
-                        <input aria-label='Stake per execution' type='number' min='0.01' step='0.01' value={stake} disabled={configLocked} onChange={e=>setStake(e.target.value)}/>
-                    </label>);
-    const quantityControl = (<label>Number of runs at once
-                        <input aria-label='Number of runs at once' type='number' min='1' max={SINGLE_BATCH_LIMIT} step='1' value={quantity} disabled={configLocked} onChange={e=>setQuantity(e.target.value)}/>
-                    </label>);
-    const durationControl = (<details className='bulk-trader__duration-option'><summary>Duration · {duration} {Number(duration)===1?'tick':'ticks'}</summary>
-                        <label>Duration (ticks)<input type='number' min='1' max='10' step='1' disabled={configLocked} value={duration} onChange={e=>setDuration(e.target.value)}/></label>
-                    </details>);
-    const totalControl = (<div className='bulk-trader__simple-total'><span>Total stake</span><strong>{valid?exposure.toFixed(2):'—'} {currency}</strong></div>);
-    const realNotice = (isReal&&!isSimulated&&<p className='bulk-trader__real-dispatch-warning' role='note'>Real money — Execute and quick buttons place orders immediately.</p>);
-    const executeControl = (<button className='bulk-trader__execute' type='button' disabled={!canExecute||isPreflighting} onClick={()=>begin(tradeType,selectedLabel)}>
-                        Execute ×{valid?numberTrades:'—'}
-                    </button>);
-    const quickDigits = (requiresDigit&&<>
-                        <span className='bulk-trader__quick-label'>{mobileLayout?'Quick digits · tap to execute '+selectedLabel:'Quick digit · select & execute'}</span>
-                        <div className='bulk-trader__digit-choices' aria-label='Quick digit execution'>
-                            {Array.from({length:10},(_,n)=><button key={n} type='button' aria-label={'Execute '+selectedLabel+' '+n}
-                                aria-pressed={Number(prediction)===n} disabled={configLocked||!valid||!validBulkDigit(tradeType,n)||availableContracts&&!availableContracts.has(tradeType)}
-                                onClick={()=>dispatchDigitNow(n)}>{n}</button>)}
-                        </div>
-                    </>);
+    const tradeSetup=<BulkTradeSetup config={config} markets={markets} availableContracts={availableContracts} marketError={marketError}
+        currency={currency} disabled={configLocked} onChange={update}/>;
+    const quickDigits = requiresDigit&&<QuickDigitTrading type={tradeType} label={selectedLabel} prediction={prediction}
+        locked={configLocked} valid={valid} availableContracts={availableContracts} onExecute={dispatchDigitNow} onBlocked={digit=>explainBlockedOrder(tradeType,digit)} realMoney={isReal&&!isSimulated}/>;
     const validationNotice = (!valid&&<p className='bulk-trader__notice' role='status'>{validation.errors.join(' ')}</p>);
     const liveControl = (<div className='bulk-trader__live'>
-                    <h2>Digit circles</h2><span className='bulk-trader__market-name'>{chosenMarket?.label || market}</span>
+                    <h2>Live Digit Analysis</h2><span className='bulk-trader__market-name'>{chosenMarket?.label || market}</span>
                     <strong>{currentPrice}</strong>
                     <span role='status' className='bulk-trader__analysis-status'>
                         {sampleCount}/{sampleSize} ticks · {analysis.status}
@@ -1003,200 +1028,110 @@ const BulkTrader = observer(() => {
                     </label>
 
                         </div>);
-    const analysisBody = (<div className='bulk-trader__analysis-body'>
-                <div className='bulk-trader__digits'>
-                    {counts.map((count, digit) => {
-                        const rank = topThree[0] === digit ? 'top' : topThree[1] === digit ? 'second' :
-                            topThree[2] === digit ? 'third' : lowest === digit ? 'least' : '';
-                        const latest = digit === lastDigit;
-                        const rankLabel = {top:'1st',second:'2nd',third:'3rd',least:'Least frequent'}[rank];
-                        return <div key={digit} className='bulk-trader__digit-cell'>
-                            <span className='bulk-trader__tick-indicator' aria-hidden='true'>
-                                {latest && <svg viewBox='0 0 28 20' focusable='false'><path d='M1 1H27L14 19Z' fill='currentColor'/></svg>}
-                            </span>
-                            <div className={`bulk-trader__digit${rank ? ' bulk-trader__digit--'+rank : ''}`}
-                                role='img' aria-label={`Digit ${digit}: ${percentage(count)}${rankLabel?', '+rankLabel:''}${latest?', latest tick':''}`}
-                                title={count+' of '+sampleCount+' ticks'+(rankLabel?' · '+rankLabel:'')+(latest?' · Latest tick':'')}>
-                                <svg className='bulk-trader__digit-ring' viewBox='0 0 100 100' aria-hidden='true' focusable='false'>
-                                    <circle className='bulk-trader__ring-track' cx='50' cy='50' r='44' fill='none' strokeWidth='5'/>
-                                    <path className='bulk-trader__mobile-arc-track' d='M 6 50 A 44 44 0 0 1 94 50' fill='none' strokeWidth='5' strokeLinecap='round'/>
-                                    {rank && <path className='bulk-trader__ring-arc' d='M 6 50 A 44 44 0 0 1 94 50'
-                                        fill='none' strokeWidth='5' strokeLinecap='round'/>}
-                                </svg>
-                                <b>{digit}</b>
-                                <small>{percentage(count)}</small>
-                            </div>
-                        </div>;
-                    })}
-                </div>
-                <div className='bulk-trader__rank-legend' aria-label='Historical frequency rankings'>
-                    <span className='rank-first'>● 1st</span><span className='rank-second'>● 2nd</span>
-                    <span className='rank-third'>● 3rd</span><span className='rank-least'>● Least</span>
-                </div>
+    const analysisBody = <BulkLiveDigits analysis={analysis} compact={mobileLayout}/>;
 
-                <div className='bulk-trader__recent' aria-label='Recent market digits'>
-                    {recent.map((digit, index) => (
-                        <span key={index} className={index === recent.length - 1 ? 'bulk-trader__recent-latest' : ''}
-                            aria-label={index === recent.length - 1 ? 'Latest digit ' + digit : 'Digit ' + digit}>
-                            {digit}
-                        </span>
-                    ))}
-                </div>
-                <div className='bulk-trader__analysis-stats'>
-                    <span>Even <b>{percentage(analysis.even)}</b></span>
-                    <span>Odd <b>{percentage(analysis.odd)}</b></span>
-                    <span>0–4 <b>{percentage(analysis.low)}</b></span>
-                    <span>5–9 <b>{percentage(analysis.high)}</b></span>
-                </div>
-                <span className='bulk-trader__frequency-note'>Past ticks · not a prediction</span>
-
-                    </div>);
-    const mobileDurationControl = <label>Duration (ticks)<input aria-label='Duration (ticks)' type='number' min='1' max='10' step='1' disabled={configLocked} value={duration} onChange={e=>setDuration(e.target.value)}/></label>;
     const apiStatus = (<BulkApiStatus readBudget={tradingBudgetSnapshot}
                 isConnected={()=>!!activeAccountId&&api_base.account_id===activeAccountId&&api_base.is_authorized&&api_base.api?.connection?.readyState===1&&isAdminTestActive()===isSimulated&&(!isSimulated||isAdminTestTransportReady(api_base))}
                 running={isRunning} waiting={capacityWait} open={records.filter(row=>row.status==='open').length}
                 reserved={records.filter(row=>['quoting','buying','unconfirmed'].includes(row.status)).length}
-                maxOpen={maxOpen} simulated={isSimulated} simple />);
-    const executionDock=(
-        <div className='bulk-trader__execution-dock' aria-label='Trading execution controls'>
-            {!mobileLayout&&apiStatus}
-            <section className='bulk-trader__instant-dispatch' aria-label='1-Click Instant Dispatch'>
-                <h2>{mobileLayout?'Quick trades · Over / Under':'Quick trades'}</h2>
-                <div className='bulk-trader__dispatch-grid'>
-                    {instantShortcuts.map(item=>{
-                        const offered=!availableContracts||availableContracts.has(item.type),quote=payoutQuotes[item.key];
-                        return <button key={item.id} type='button' aria-label={item.label}
-                            className='bulk-trader__dispatch-button' data-contract-type={item.type} disabled={configLocked||!valid||!item.valid||!offered}
-                            title={item.label+' · '+(quote?'Indicative gross payout multiplier; final payout may differ.':'Submit one batch')}
-                            onClick={()=>begin(item.type,item.label,item.digit)}>
-                            <span>{mobileLayout?(item.type==='DIGITOVER'?'O':'U')+item.digit:item.label}</span><small>{quote?quote.multiplier.toFixed(2)+'×':'—'}</small>
-                        </button>;
-                    })}
-                </div>
-            </section>
-            {mobileLayout&&apiStatus}
-            {!mobileLayout&&isPreflighting&&!isRunning&&<button className='bulk-trader__stop' type='button' onClick={stop}>Cancel queued trade</button>}
-            {!mobileLayout&&isRunning&&<button className='bulk-trader__stop' type='button' onClick={stop}>Stop · {progress}/{sessionProgress.total}</button>}
-            {!mobileLayout&&message&&<p className='bulk-trader__feedback' role='status' aria-live='polite'>{message}</p>}
-        </div>
-    );
+                pending={records.filter(row=>['quoting','buying'].includes(row.status)).length}
+                unconfirmed={records.filter(row=>row.status==='unconfirmed').length} sessionReason={sessionReason}
+                maxOpen={maxOpen} simulated={isSimulated} clay />);
+    const quickOverUnder=<QuickOverUnder items={instantShortcuts} quotes={payoutQuotes} locked={configLocked} valid={valid}
+        availableContracts={availableContracts} onExecute={(type,label,digit)=>begin(type,label,digit)} onBlocked={(type,digit)=>explainBlockedOrder(type,digit)} realMoney={isReal&&!isSimulated}/>;
+    const executionDock=<>{quickOverUnder}{apiStatus}</>;
 
     const openMobileReport = index => {
         setMobileReportSection(index);
         setReportsOpen(true);
     };
-    const overallMobileMetrics = mobileLayout ? getSessionMetrics(records.map(row=>({...row,sessionId:'overall-report'})), 'overall-report') : null;
-    const mobileReportsStrip = mobileLayout&&(
-        <section className='bulk-trader__mobile-reports-strip' aria-label='Mobile trading reports'>
-            <nav aria-label='Quick report access'>
-                {['Summary','Transactions','Journal'].map((label,index)=><button key={label} type='button'
-                    aria-label={'Open '+label+' report'} aria-controls={reportsOpen?'bulk-reports-panel':undefined}
-                    aria-expanded={reportsOpen&&mobileReportSection===index} onClick={()=>openMobileReport(index)}>{label}</button>)}
-            </nav>
-            <div className='bulk-trader__mobile-report-stats' aria-label='Overall recorded trades and win rate'>
-                <span>{overallMobileMetrics.winRate===null?'—':overallMobileMetrics.winRate.toFixed(1)+'%'} WR</span>
-                <span>{overallMobileMetrics.confirmed} runs</span>
-            </div>
-        </section>
-    );
-    const requestedBatch = sessionDetails?.total || 0;
-    const confirmedBatch = sessionMetrics.confirmed;
-    const batchProfit = sessionMetrics.netProfit;
-    const batchCurrency = sessionDetails?.currency || currency;
-    const mobileExecutionDock = (
-        <section className='bulk-trader__mobile-bottom-dock' aria-label='Mobile execution dock'>
-            <div className='bulk-trader__mobile-batch-metrics'>
-                <div><small>Batch P/L</small><strong className={batchProfit>0?'is-positive':batchProfit<0?'is-negative':''}>{sessionId?(batchProfit>0?'+':'')+batchProfit.toFixed(2)+' '+batchCurrency:'—'}</strong></div>
-                <div><small>Purchased / requested</small><strong className='bulk-trader__mobile-purchase-count' data-testid='mobile-purchase-count'>{confirmedBatch}/{requestedBatch||'—'}</strong></div>
-                <div><small>{sessionId?'Batch requested stake':'Requested stake'}</small><strong>{sessionId?(sessionDetails.stake*requestedBatch).toFixed(2)+' '+batchCurrency:valid?exposure.toFixed(2)+' '+currency:'—'}</strong></div>
-            </div>
-            {requestedBatch>0&&<progress className='bulk-trader__mobile-purchase-progress' aria-label='Confirmed purchases out of requested' max={requestedBatch} value={Math.min(confirmedBatch,requestedBatch)}/>}
-            {sessionId&&!isRunning&&!isPreflighting&&confirmedBatch<requestedBatch&&<small className='bulk-trader__mobile-partial-note'>{sessionMetrics.unconfirmed>0?'Unconfirmed purchases — check account statement.':'Batch closed. Remaining orders not queued.'}</small>}
-            {sessionId&&sessionMetrics.unconfirmed>0&&(isRunning||isPreflighting)&&<small className='bulk-trader__mobile-partial-note'>Unconfirmed purchases — check account statement.</small>}
-            {message&&<p className='bulk-trader__feedback bulk-trader__mobile-feedback' role='status' aria-live='polite'>{message}</p>}
-            <div className='bulk-trader__mobile-dock-actions'>
-                <button className='bulk-trader__execute' type='button' disabled={!canExecute||configLocked} onClick={()=>begin(tradeType,selectedLabel)}>
-                    <span>Execute ×{valid?numberTrades:'—'}</span><small>{valid?exposure.toFixed(2)+' '+currency:'—'}{isReal&&!isSimulated?' · REAL':''}</small>
-                </button>
-                <button className='bulk-trader__mobile-dock-stop' type='button' disabled={!configLocked} onClick={stop}
-                    aria-label={isPreflighting&&!isRunning?'Cancel queued trade':isRunning?'Stop · '+progress+'/'+requestedBatch:'Stop'}>
-                    {isPreflighting&&!isRunning?'Cancel':'Stop'}{isRunning&&<small>{progress}/{requestedBatch}</small>}
-                </button>
-            </div>
-        </section>
-    );
-    return (
-        <section className={`bulk-trader bulk-trader--terminal bulk-trader--friendly${mobileLayout ? ' bulk-trader--mobile-terminal' : ''}${reportsOpen ? ' bulk-trader--reports-open' : ''}`} aria-label='Bulk Trader'>
-                <div className='bulk-trader__report-toolbar'>
-                    <div className='bulk-trader__report-title'>
-                        <strong>Bulk Trader</strong>
-                    </div>
-                    <button
-                        type='button'
-                        className='bulk-trader__report-toggle'
-                        onClick={() => { if(mobileLayout&&!reportsOpen)openMobileReport(0);else setReportsOpen(previous => !previous); }}
-                        aria-controls='bulk-reports-panel'
-                        aria-expanded={reportsOpen}
-                    >
-                        <span aria-hidden='true'>▤</span>
-                        {reportsOpen ? 'Hide reports' : mobileLayout ? 'Reports' : 'View Summary / Transactions / Journal'}
-                        <span aria-hidden='true'>{reportsOpen ? '›' : '‹'}</span>
-                    </button>
-                </div>
-
-            {mobileLayout ? <div className='bulk-trader__workspace bulk-trader__mobile-workspace'>
-                <section className='bulk-trader__mobile-top' aria-label='Mobile market and contract controls'>
-                    <div className='bulk-trader__mobile-market-row'>{marketControl}{sampleControl}</div>
-                    <div className='bulk-trader__mobile-contract-row'>{typeControl}{mobileDurationControl}</div>
-                    {marketError&&<p className='bulk-trader__market-error' role='status'>{marketError}</p>}
-                </section>
-                <section className='bulk-trader__market-panel' aria-label='Live digit analysis and execution'>
-                    {liveControl}
-                    {analysisBody}
-                </section>
-                <section className='bulk-trader__configuration' aria-label='Trading configuration'>
-                    <div className='bulk-trader__mobile-config-grid'>{digitControl}{stakeControl}{quantityControl}{totalControl}</div>
-                    {realNotice}
-                    {quickDigits}
-                    {validationNotice}
-                    {executionDock}
-                </section>
-            </div> : <div className='bulk-trader__workspace'>
-                <section className='bulk-trader__configuration' aria-label='Trading configuration'>
-                    <header className='bulk-trader__panel-heading'><h2>Bulk Trader</h2></header>
-                    {marketControl}
-                    {marketError&&<p className='bulk-trader__market-error' role='status'>{marketError}</p>}
-                    {typeControl}
-                    {digitControl}
-                    {stakeControl}
-                    {quantityControl}
-                    {durationControl}
-                    {totalControl}
-                    {realNotice}
-                    {executeControl}
-                    {quickDigits}
-                    {validationNotice}
-                    {!reportsOpen&&!mobileLayout&&sessionId&&sessionPanel}
-                </section>
-                <section className='bulk-trader__market-panel' aria-label='Live digit analysis and execution'>
-                    <div className='bulk-trader__analysis-header'>
-                {liveControl}
-                    {sampleControl}
-                    </div>
-                    {analysisBody}
-                    {executionDock}
-                </section>
-            </div>}
-            {mobileReportsStrip}
-            {mobileLayout&&mobileExecutionDock}
-            <BulkReports reportTitle='Trading reports' records={records} journal={journal} accountId={activeAccountId}
+    const reportPanel = (
+        <BulkReports reportTitle='Trading reports' records={records} journal={journal} accountId={activeAccountId}
                 currency={currency} balance={walletBalance} isRunning={isRunning || isPreflighting || sessionSettling}
                 onReset={resetReport} reportsOpen={reportsOpen} onReportsToggle={setReportsOpen} simulated={isSimulated}
-                terminalSessionPanel={sessionPanel} terminalLayout terminalMobile={mobileLayout} simpleLayout softTraderTheme mobileInitialSection={mobileReportSection}
+                terminalSessionPanel={sessionPanel} bulkClayReports bulkRun={{id:sessionId,status:isPreflighting?'Checking order':isRunning?(sessionReason?'Stopping':capacityWait?'Waiting':'Executing'):sessionSettling?'Settling':status==='finished'?'Completed':status==='stopped'?'Stopped':'Idle',checking:isPreflighting&&!isRunning,canStop:configLocked,onStop:stop}} bulkClayPerformance bulkFinancialHeadlines={financialHeadlines} desktopSummaryRequest={desktopSummaryRequest} terminalLayout terminalMobile={mobileLayout} simpleLayout softTraderTheme mobileInitialSection={mobileReportSection}
                 onStop={stop} stopLabel={isPreflighting&&!isRunning?'Cancel queued trade':isRunning?'Stop · '+progress+'/'+sessionProgress.total:''}
                 terminalSessionKey={sessionId} terminalMobileSummary={{profit:sessionMetrics.netProfit,
                     confirmed:sessionMetrics.confirmed, settled:sessionMetrics.settled, open:sessionMetrics.open,
                     total:sessionProgress.total, completed:progress, running:isRunning, reason:sessionReason}} />
+    );
+    const workspaceStatus = isPreflighting ? 'Checking order' : isRunning ? (sessionReason?'Stopping':capacityWait==='open'?'Waiting for settlement':capacityWait?'Waiting for capacity':'Executing') : sessionSettling ? 'Settling previous batch' : status==='finished' ? 'Completed' : status==='stopped' ? 'Stopped' : 'Ready';
+    const mobileExecutionDock = <BulkMobileDock reportsOpen={reportsOpen} onReports={()=>openMobileReport(0)}
+        canExecute={canExecute} locked={configLocked} checking={isPreflighting} running={isRunning} settling={sessionSettling}
+        session={sessionDetails} metrics={sessionMetrics} valid={valid} quantity={numberTrades} exposure={exposure} currency={currency}
+        realMoney={isReal&&!isSimulated} onExecute={()=>begin(tradeType,selectedLabel)} onBlocked={()=>explainBlockedOrder(tradeType,prediction)} onStop={stop} message={message} status={workspaceStatus} executionStatus={status}/>;
+    // Both previews use the same active/preflight snapshot and validated amounts.
+    const previewInput={config,valid,session:sessionDetails,preflight:preflightPreview?.accountId===activeAccountId?preflightPreview:null,
+        running:isRunning,checking:isPreflighting,currency,marketLabel:symbol=>markets.find(item=>item.value===symbol)?.label||symbol,metrics:sessionMetrics};
+    const headerPreview=compactBatchPreview(describeBatchPreview(previewInput));
+    const batchPreview=<BatchPreview {...previewInput} mobile={mobileLayout} canExecute={canExecute&&!configLocked} onExecute={()=>begin(tradeType,selectedLabel)} onBlocked={()=>explainBlockedOrder(tradeType,prediction)} onStop={stop}
+        status={workspaceStatus} reason={sessionReason} message={message} realMoney={isReal&&!isSimulated} simulated={isSimulated}/>;
+    // Do not display old account records under the new account identity.
+    // All hooks remain mounted while the account-switch effect loads records.
+    if(!reportReady)return <section className='bulk-trader bulk-trader--terminal bulk-trader--friendly bulk-trader--clay' aria-busy='true'><p role='status'>Loading account reports…</p></section>;
+    return (
+        <section className={`bulk-trader bulk-trader--terminal bulk-trader--friendly bulk-trader--clay${mobileLayout ? ' bulk-trader--mobile-terminal' : ''}${reportsOpen ? ' bulk-trader--reports-open' : ''}`} aria-label='Bulk Trader'>
+                <div className='bulk-trader__report-toolbar'>
+                    <div className='bulk-trader__report-title'>
+                        <h1>Bulk Trader</h1>
+                        {!mobileLayout&&<span>Configure your batch. Execute with precision.</span>}
+                    </div>
+                    <div className='bt-header-preview' aria-label={headerPreview.description} title={headerPreview.description}>
+                        <span>{headerPreview.contractMarket}</span>
+                        <span>{headerPreview.amounts}</span>
+                    </div>
+                    <span className='bt-workspace-status bt-clay-pill' role='status' data-state={isPreflighting||capacityWait?'waiting':isRunning?'active':sessionSettling?'settling':'idle'}><i aria-hidden='true'/>{workspaceStatus}</span>
+                    {!mobileLayout&&<button
+                        type='button'
+                        className='bulk-trader__report-toggle'
+                        onClick={() => setReportsOpen(previous => !previous)}
+                        aria-controls='bulk-reports-panel'
+                        aria-expanded={reportsOpen}
+                    >
+                        <span aria-hidden='true'>▤</span>
+                        {reportsOpen ? 'Hide reports' : 'View Summary / Transactions / Journal'}
+                        <span aria-hidden='true'>{reportsOpen ? '›' : '‹'}</span>
+                    </button>}
+                </div>
+
+            {mobileLayout ? <div className='bulk-trader__workspace bulk-trader__mobile-workspace' aria-label='Trading workspace'>
+                {financialHeadlines}
+                {batchPreview}
+                {tradeSetup}
+                {validationNotice}
+                <section className='bt-mobile-quick-workspace' aria-label='Live market and immediate execution'>
+                    <section className='bulk-trader__market-panel' aria-label='Live digit analysis'>
+                        <div className='bulk-trader__analysis-header'>{liveControl}{sampleControl}</div>
+                        {analysisBody}
+                    </section>
+                    {quickDigits}
+                    {quickOverUnder}
+                </section>
+                {apiStatus}
+            </div> : <div className='bulk-trader__workspace'>
+                <section className='bulk-trader__configuration' aria-label='Trading configuration'>
+                    {batchPreview}
+                    {tradeSetup}
+                    {quickDigits}
+                    {validationNotice}
+                    {executionDock}
+                </section>
+                <div className='bt-desktop-monitor'>
+                    <section className='bulk-trader__market-panel bt-pinned-analysis' aria-label='Live digit analysis'>
+                        <div className='bulk-trader__analysis-header'>
+                            {liveControl}
+                            {sampleControl}
+                        </div>
+                        {analysisBody}
+                    </section>
+                    {!reportsOpen&&financialHeadlines}
+                </div>
+                <div className='bt-desktop-report-slot' data-open={reportsOpen} aria-hidden={!reportsOpen}>
+                    {reportPanel}
+                </div>
+            </div>}
+            {mobileLayout&&mobileExecutionDock}
+            {mobileLayout&&reportPanel}
 
         </section>
     );

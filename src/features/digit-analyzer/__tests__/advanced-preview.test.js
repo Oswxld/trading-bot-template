@@ -1,0 +1,12 @@
+import {describeAdvancedPreview} from '../services/advanced-preview';
+import {defaultRecoveryConfig} from '../services/recovery-config';
+import {createRecoveryState,reserveRecoveryTrade,settleRecoveryTrade,haltRecovery} from '../services/recovery-state';
+import {createSizingState,defaultStakeSizing} from '../services/stake-sizing';
+const normal=()=>createRecoveryState({...defaultRecoveryConfig(),enabled:true});
+const active=()=>settleRecoveryTrade(reserveRecoveryTrade(normal(),'a'),{ticketId:'a',contractId:'1',verified:true,status:'lost',profit:-.5});
+const args={original:{family:'over-under',mode:'smart'},currency:'USD',stake:.5,decision:null,pending:false,running:true,model:null,quotes:{},symbol:'R_100',tickId:'tick',min:0,roiFilter:'off',minRoi:0,availableTypes:new Set(['DIGITUNDER']),marketReady:false};
+test('disabled advanced features preserve existing preview',()=>expect(describeAdvancedPreview({...args,recovery:null,sizing:null})).toBeNull());
+test('configured recovery contract is not an eligible estimate',()=>{const s=active();expect(describeAdvancedPreview({...args,recovery:s,sizing:null})).toMatchObject({contract:'Under 7',probability:null,roi:null,attempt:'1 / 5',cycleNet:'-0.50 USD',status:'Recovery active'});expect(s.attempts).toBe(0);});
+test('outstanding trade suppresses next contract and estimates',()=>expect(describeAdvancedPreview({...args,recovery:reserveRecoveryTrade(active(),'b'),sizing:null})).toMatchObject({contract:'Awaiting verified settlement',probability:null,roi:null,outstanding:true}));
+test('blocked stake and stopped session cannot look like a ready order',()=>{const sizing=createSizingState({...defaultStakeSizing(),method:'increment'},true);expect(describeAdvancedPreview({...args,recovery:active(),sizing,decision:{allowed:false,stake:null,reason:'Risk budget exceeded'}})).toMatchObject({contract:'Stake blocked',stake:'',detail:'Risk budget exceeded'});expect(describeAdvancedPreview({...args,recovery:haltRecovery(active(),'Stop-loss trigger reached'),sizing:null,running:false})).toMatchObject({contract:'Session stopped',status:'Stopped'});});
+test('normal armed state preserves normal contract preview',()=>expect(describeAdvancedPreview({...args,recovery:normal(),sizing:null})).toMatchObject({contract:null,trigger:'0 / 1 losses',status:'Recovery armed'}));

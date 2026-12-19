@@ -2,7 +2,8 @@ import { api_base } from '@/external/bot-skeleton/services/api/api-base';
 import { getAdminAuthUser } from '@/services/admin-supabase-auth';
 import { isAdminTestSessionReady, getAdminTestBalances, TEST_DEMO_ID, TEST_REAL_ID } from '@/services/admin-test-kit';
 import { isVerifiedSettlement } from '@/pages/bulk-trader/bulk-contract-monitor';
-import { CONTRACTS, MATCH_CONTRACTS } from './over-under-model';
+import { CONTRACTS, MATCH_CONTRACTS, validStake } from './over-under-model';
+import { EXPLORER_FAMILIES } from './contract-intelligence';
 
 // The only execution destination is the authenticated local mock. No OAuth
 // token, real WebSocket, genuine account or live fallback is accepted.
@@ -20,12 +21,14 @@ export async function paperRequest(a,payload,allowed=()=>true){
  if(reply?.error)throw Error(reply.error.message||'Simulated request rejected');
  return reply;
 }
-export async function paperQuote(a,symbol,stake,c,allowed){
- if(![...CONTRACTS,...MATCH_CONTRACTS].some(x=>x.key===c.key&&x.type===c.type&&x.barrier===c.barrier)||!Number.isFinite(stake)||stake<=0)throw Error('Invalid paper quote');
- const p=(await paperRequest(a,{proposal:1,amount:stake,basis:'stake',contract_type:c.type,currency:'USD',duration:1,duration_unit:'t',underlying_symbol:symbol,barrier:String(c.barrier)},allowed))?.proposal;
+export async function paperQuote(a,symbol,stake,c,allowed){return quotePaperCatalog(a,symbol,stake,c,allowed,[...CONTRACTS,...MATCH_CONTRACTS]);}
+export async function paperRecoveryQuote(a,symbol,stake,c,allowed){return quotePaperCatalog(a,symbol,stake,c,allowed,Object.values(EXPLORER_FAMILIES).flat());}
+async function quotePaperCatalog(a,symbol,stake,c,allowed,catalog){
+ if(!/^[A-Za-z0-9_]{2,30}$/.test(symbol)||!catalog.some(x=>x.key===c?.key&&x.type===c.type&&x.barrier===c.barrier)||!validStake(stake))throw Error('Invalid paper quote');
+ const p=(await paperRequest(a,{proposal:1,amount:stake,basis:'stake',contract_type:c.type,currency:'USD',duration:1,duration_unit:'t',underlying_symbol:symbol,...(c.barrier===null?{}:{barrier:String(c.barrier)})},allowed))?.proposal;
  const ask=Number(p?.ask_price),payout=Number(p?.payout);
  if(!p?.id||!Number.isFinite(ask)||ask<=0||ask>stake||!Number.isFinite(payout)||payout<=ask)throw Error('No valid simulated payout');
- return {key:c.key,symbol,stake,ask,payout,id:String(p.id),at:Date.now()};
+ return {key:c.key,symbol,currency:'USD',stake,ask,payout,id:String(p.id),at:Date.now()};
 }
 export const paperSettlement=(a,id,reply)=>{
  if(!samePaperAccount(a,paperAccount()))return null;
@@ -34,4 +37,4 @@ export const paperSettlement=(a,id,reply)=>{
  return {status:Number(c.profit)>=0?'won':'lost',profit:Number(c.profit),entrySpot:c.entry_spot??null,exitSpot:c.exit_spot??null};
 };
 export const paperCapacity=(r,balance)=>!Number.isFinite(balance)||!Number.isFinite(r.stake)||r.stake<=0?0:Math.max(0,Math.min(r.limit-r.purchased-(r.pending?1:0),(r.execution==='sequential'?1:r.cap)-r.open.size-(r.pending?1:0),Math.floor((Math.max(0,balance)-(r.pending?r.stake:0)+1e-9)/r.stake)));
-export const paperStopReason=r=>r.purchased>=r.limit?'Maximum purchases reached':r.profit>=r.target?'Take-profit trigger reached':r.profit<=-r.loss?'Stop-loss trigger reached':r.streakLimit>0&&r.streak>=r.streakLimit?'Consecutive-loss limit reached':r.execution==='sequential'&&r.profit-r.stake < -r.loss-1e-8?'Next stake would exceed sequential stop loss':'';
+export const paperStopReason=r=>r.purchased>=r.limit?'Maximum purchases reached':r.profit>=r.target?'Take-profit trigger reached':r.profit<=-r.loss?'Stop-loss trigger reached':r.streakLimit>0&&r.streak>=r.streakLimit?'Consecutive-loss limit reached':!r.sizing&&r.execution==='sequential'&&r.profit-r.stake < -r.loss-1e-8?'Next stake would exceed sequential stop loss':'';

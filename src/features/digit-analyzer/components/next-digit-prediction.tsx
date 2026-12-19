@@ -15,13 +15,13 @@ const NextDigitPredictionPanel = ({ prediction }: { prediction: NextDigitPredict
             </div>
             {!ready ? (
                 <div className='digit-analyzer__next-empty'>
-                    {prediction?.reason ?? 'Connecting to real Deriv tick history. No simulated predictions are displayed.'}
+                    {prediction?.reason ?? 'Connecting to Deriv tick history.'}
                 </div>
             ) : (
                 <>
                     <div className='digit-analyzer__next-duo'>
                         <div className='digit-analyzer__next-entry'>
-                            <span>ENTRY DIGIT · LATEST REAL TICK</span>
+                            <span>ENTRY DIGIT · LATEST TICK</span>
                             <strong>{prediction.entryDigit}</strong>
                             <p>Observed trigger number</p>
                         </div>
@@ -32,7 +32,7 @@ const NextDigitPredictionPanel = ({ prediction }: { prediction: NextDigitPredict
                         </div>
                     </div>
                     <p className='digit-analyzer__next-context'>
-                        In {prediction.sampleSize.toLocaleString()} genuine ticks, digit <b>{prediction.entryDigit}</b> was followed by
+                        In {prediction.sampleSize.toLocaleString()} ticks, digit <b>{prediction.entryDigit}</b> was followed by
                         digit <b>{prediction.nextDigit}</b> more frequently than other successors.
                         {backup && <> Second: <b>{backup.digit}</b> ({backup.count} occurrences).</>}
                     </p>

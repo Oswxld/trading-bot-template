@@ -1,31 +1,35 @@
-import { useContext, useMemo, useState } from 'react';
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { IDLE_WORKSPACE_SESSION, type WorkspaceSession } from './analysis-workspace-session';
 import { AnalysisSimulationContext } from './analysis-simulation-access';
 import PaperAnalysisTrader from './paper-analysis-trader';
+import RecoverySettings from './recovery-settings';
+import StakeSizingSettings from './stake-sizing-settings';
+import {defaultStakeSizing} from '../services/stake-sizing';
+import type {AdvancedSettings} from '../services/advanced-session-settings';
+import {defaultAdvancedSettings} from '../services/advanced-session-settings';
+import {defaultRecoveryConfig} from '../services/recovery-config';
 import { countDigitFrequencies } from '../services/digit-frequency';
 import { calculateDigitPercentages } from '../services/digit-percentages';
 import { calculateDigitParity } from '../services/digit-parity';
 import { calculateDigitOverUnder } from '../services/digit-over-under';
 import { calculateDigitMatchesDiffers } from '../services/digit-matches-differs';
-import { calculateDigitPatternScores } from '../services/digit-pattern-score';
-import { detectDigitPatternLeaders } from '../services/digit-pattern-leaders';
 import { calculateNextDigitPrediction } from '../services/next-digit-transition';
 import { useMarketCatalog } from '../hooks/use-market-catalog';
 import { useLiveTicks } from '../hooks/use-live-ticks';
 import { useMarketRecovery } from '../hooks/use-market-recovery';
 import type { AnalyzerSampleSize } from '../types/digit-analyzer.types';
-import AnalyzerControls from './analyzer-controls';
-import AnalyzerHeader from './analyzer-header';
-import CurrentTick from './current-tick';
-import DigitDistribution from './digit-distribution';
-import DigitPatternScores from './digit-pattern-scores';
-import NextDigitPredictionPanel from './next-digit-prediction';
+import AnalysisMarketHeader from './analysis-market-header';
+import MarketSelector from './market-selector';
+import MarketOverviewCards from './market-overview-cards';
+import { useContractIntelligence } from '../hooks/use-contract-intelligence';
+import ContractExplorer from './contract-explorer';
+import { validExplorerTransfer, type ExplorerTransfer } from './explorer-transfer';
 import NextDigitTrader from './next-digit-trader';
 import {isSameTickMarket} from '../services/next-digit-session.mjs';
 import OverUnderTrader from './over-under-trader';
-import OutcomeStatistics from './outcome-statistics';
-import RecentTicks from './recent-ticks';
 import '../styles/digit-analyzer.scss';
 import '../styles/quant-terminal.scss';
+import '../styles/analysis-clay.scss';
 
 /**
  * Chunk 5.6: derive every displayed distribution and outcome from the SAME
@@ -34,6 +38,16 @@ import '../styles/quant-terminal.scss';
  */
 const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
     const paperOnly = useContext(AnalysisSimulationContext);
+    const [workspace, setWorkspace] = useState<'market' | 'trader'>('market');
+    const workspaceHost=useRef<HTMLElement>(null);
+    useLayoutEffect(()=>{if(workspaceHost.current)workspaceHost.current.scrollTop=0;},[workspace]);
+    const [session, setSession] = useState<WorkspaceSession>(IDLE_WORKSPACE_SESSION);
+    const [recoveryConfig,setRecoveryConfig]=useState(defaultRecoveryConfig);
+    const [stakeSizing,setStakeSizing]=useState(defaultStakeSizing);
+    const restoreAdvanced=(settings:AdvancedSettings)=>{if(!session.locked){setRecoveryConfig(settings.recoveryConfig);setStakeSizing(settings.stakeSizing);}};
+    const resetAdvanced=()=>restoreAdvanced(defaultAdvancedSettings());
+    const marketVisible = readOnly || workspace === 'market';
+    const traderVisible = !readOnly && workspace === 'trader';
     const {
         markets,
         selectedSymbol,
@@ -47,7 +61,6 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
     const [sampleSize, setSampleSize] = useState<AnalyzerSampleSize>(1000);
     const {
         latestTick: rawLatestTick,
-        recentTicks,
         sampleCount,
         rollingTicks,
         status: rawTickStatus,
@@ -65,6 +78,8 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
     const tickStatus=marketRecovering&&rawTickStatus==='streaming'?'subscribing':rawTickStatus;
     const latestTick=marketRecovering?null:rawLatestTick;
     const [analysisMode, setAnalysisMode] = useState<'matches' | 'over-under'>('matches');
+    const sizingSetup=readOnly?null:<StakeSizingSettings value={stakeSizing} onChange={setStakeSizing} locked={session.locked} recoveryEnabled={recoveryConfig.enabled} executionReady={true}/>;
+    const recoverySetup=readOnly?null:<RecoverySettings value={recoveryConfig} onChange={setRecoveryConfig} locked={session.locked} executionReady={true} matchesMode={!paperOnly&&analysisMode==='matches'}/>;
     const [sameTickRestricted,setSameTickRestricted]=useState(false);
     const restrictMarkets=!paperOnly&&!readOnly&&sameTickRestricted;
     const selectableMarkets=restrictMarkets?markets.filter(market=>isSameTickMarket(market.symbol)):markets;
@@ -95,28 +110,7 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
         };
     }, [rollingTicks, selectedDigit, threshold]);
 
-    // All ten scores and the top digit(s) come from the SAME live/history
-    // sample as the distribution. No additional subscription, timer or
-    // trading endpoint. While history is loading, do not signal a leader.
-    // The market-aware engine refuses stale/wrong-symbol tick observations.
-    const patternsLoading = phase === 'loading' ||
-        (phase === 'ready' && historyPhase === 'loading');
-    const patterns = useMemo(() => {
-        if (phase !== 'ready' || connectionState !== 'live' ||
-            !selectedSymbol || historyPhase === 'loading' || tickStatus === 'error') {
-            return { scores: null, leaders: null };
-        }
-        try {
-            const scores = calculateDigitPatternScores({ symbol: selectedSymbol, ticks: rollingTicks });
-            return { scores, leaders: detectDigitPatternLeaders(scores) };
-        } catch {
-            // Invalid market observations must never produce a green winner.
-            // The tick stream owns transport errors and their diagnostics.
-            return { scores: null, leaders: null };
-        }
-    }, [connectionState, historyPhase, phase, rollingTicks, selectedSymbol, tickStatus]);
-
-    // The next-digit panel derives its signal solely from the same verified,
+    // Auto Trader still derives its next-digit input from the same verified,
     // single-market Deriv tick window as the existing digit statistics.
     const nextPrediction = useMemo(() => {
         if (phase !== 'ready' || connectionState !== 'live' || !selectedSymbol ||
@@ -129,120 +123,98 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
     }, [connectionState, historyPhase, phase, rollingTicks, selectedSymbol, tickStatus]);
 
     const selectedMarket = markets.find(market => market.symbol === selectedSymbol);
-    const loadedCount = markets.filter(market => market.isOpen !== false).length;
+    const [explorerFamily, setExplorerFamily] = useState<'parity' | 'over-under' | 'matches'>('over-under');
+    const [transfer, setTransfer] = useState<ExplorerTransfer | null>(null);
+    const configureContract = (selection: ExplorerTransfer) => {
+        if (readOnly || session.locked || !validExplorerTransfer(selection, selection.family, selectedSymbol)) return;
+        setTransfer(selection);
+        setAnalysisMode(selection.family);
+        setWorkspace('trader');
+    };
+    const feedReady=phase === 'ready' && connectionState === 'live' && tickStatus === 'streaming' && historyPhase !== 'loading';
+    const intelligence = useContractIntelligence({
+        family: explorerFamily, symbol: selectedSymbol, ticks: rollingTicks,
+        enabled: marketVisible && !readOnly, paused: session.locked, paperOnly,
+        feedReady,
+    });
 
+    const marketSetup = !readOnly ? <div className='ac-setup-market-controls'>
+        <fieldset disabled={session.locked} className='ac-market-controls-lock'><MarketSelector markets={selectableMarkets} selectedSymbol={selectedSymbol} onSelect={symbol=>{if(!session.locked&&(!restrictMarkets||isSameTickMarket(symbol)))selectMarket(symbol);}} isLoading={phase==='loading'} hasError={phase==='error'}/></fieldset>
+        <span className='digit-analyzer__field-label'>Trading category</span>
+        <div className='digit-analyzer__mode-switch ac-setup-category' role='group' aria-label='Trading contract category'><button type='button' disabled={session.locked} aria-pressed={analysisMode==='matches'} onClick={()=>{if(!session.locked)setAnalysisMode('matches');}}>Matches &amp; Differs</button><button type='button' disabled={session.locked} aria-pressed={analysisMode==='over-under'} onClick={()=>{if(!session.locked)setAnalysisMode('over-under');}}>Over &amp; Under</button></div>
+    </div> : null;
     return (
-        <section className='digit-analyzer' aria-labelledby='digit-analyzer-title'>
+        <section ref={workspaceHost} className={'digit-analyzer'+(traderVisible?' ac-mobile-trading':'')} aria-labelledby='digit-analyzer-title'>
             <div className='digit-analyzer__content'>
-                <AnalyzerHeader connectionState={marketRecovering?'reconnecting':connectionState} />
-
-                <div className={`digit-analyzer__notice digit-analyzer__notice--${phase}`} role='note'>
-                    <div className='digit-analyzer__notice-copy'>
-                        {marketRecovering && <p role='status'>Reconnecting public market data automatically. New purchases wait for fresh verified ticks.</p>}
-                        {phase === 'loading' && (
-                            <p>Connecting to Deriv and loading available synthetic markets. Live ticks are not streaming yet.</p>
-                        )}
-                        {phase === 'ready' && (
-                            <p>
-                                {loadedCount} synthetic {loadedCount === 1 ? 'market' : 'markets'} available.
-                                {selectedMarket ? ` Selected: ${selectedMarket.displayName}.` : ''}
-                                {' '}
-                                {tickStatus === 'streaming'
-                                    ? 'Receiving live ticks.'
-                                    : tickStatus === 'subscribing'
-                                        ? 'Subscribing to live ticks...'
-                                        : tickStatus === 'error'
-                                            ? 'Tick stream unavailable; automatic reconnect is enabled.'
-                                            : 'Preparing live market stream.'}
-                            </p>
-                        )}
-                        {phase === 'ready' && tickStatus === 'error' && (
-                            <p role='alert'>Live tick error: {tickError ?? 'Subscription failed.'}</p>
-                        )}
-                        {phase === 'ready' && historyPhase === 'loading' && (
-                            <p>Loading the latest {sampleSize.toLocaleString()} historical ticks.</p>
-                        )}
-                        {phase === 'ready' && historyPhase === 'ready' && (
-                            <p>Historical and live observations are synchronized into the rolling sample.</p>
-                        )}
-                        {phase === 'ready' && historyPhase === 'error' && (
-                            <p role='alert'>
-                                Historical ticks unavailable: {historyError ?? 'History request failed.'}
-                                {' '}Live observations can still continue.
-                            </p>
-                        )}
-                        {phase === 'empty' && (
-                            <p>Deriv returned no currently selectable synthetic markets. Live tick streaming has not started.</p>
-                        )}
-                        {phase === 'error' && (
-                            <p role='alert'>
-                                Unable to load the Deriv market catalog: {error ?? 'Connection unavailable.'}
-                            </p>
-                        )}
-                    </div>
-                    {phase !== 'loading' && (
-                        <button
-                            type='button'
-                            className='digit-analyzer__reload-markets'
-                            onClick={reloadMarkets}
-                        >
-                            {phase === 'error' ? 'Retry markets' : 'Reload markets'}
+                {!readOnly && <div className='ac-workspace-switchbar'>
+                    <div className='ac-workspace-switch ac-inset' role='group' aria-label='Analysis workspace'>
+                        <button type='button' aria-pressed={workspace === 'market'} aria-controls='ac-market-workspace' onClick={() => setWorkspace('market')}>
+                            <svg viewBox='0 0 24 24' aria-hidden='true' fill='none' stroke='currentColor' strokeWidth='1.7' strokeLinecap='round' strokeLinejoin='round'><path d='M3 19h18M5 15l5-5 4 3 5-8'/><path d='M15 5h4v4'/></svg>Market Analysis
                         </button>
-                    )}
-                </div>
-
-                <AnalyzerControls
+                        <button type='button' aria-pressed={workspace === 'trader'} aria-controls='ac-trader-workspace' onClick={() => setWorkspace('trader')}>
+                            <svg viewBox='0 0 24 24' aria-hidden='true' fill='none' stroke='currentColor' strokeWidth='1.7' strokeLinecap='round' strokeLinejoin='round'><rect x='4' y='7' width='16' height='13' rx='4'/><path d='M12 7V3m-3 10h.01m6 0h.01m-6 4h6M2 12v3m20-3v3'/></svg>Auto Trader
+                        </button>
+                    </div>
+                    {session.locked && <div className='ac-workspace-session' role='status'>
+                        <span className='ac-session-dot' aria-hidden='true'/>
+                        <span>{session.running ? 'Trading session running' : session.canStop ? 'Preparing / settling session' : 'Settling submitted orders'}</span>
+                        {session.canStop && <button type='button' className='ac-button ac-button--stop' onClick={session.stop}>Stop</button>}
+                    </div>}
+                </div>}
+                <AnalysisMarketHeader
+                    marketVisible={marketVisible}
                     markets={selectableMarkets}
                     selectedSymbol={selectedSymbol}
-                    onMarketChange={symbol=>{if(!restrictMarkets||isSameTickMarket(symbol))selectMarket(symbol);}}
-                    isMarketLoading={phase === 'loading'}
-                    hasMarketError={phase === 'error'}
+                    onMarketChange={symbol=>{if(!session.locked&&(!restrictMarkets||isSameTickMarket(symbol)))selectMarket(symbol);}}
                     sampleSize={sampleSize}
-                    onSampleSizeChange={setSampleSize}
-                    isPaused={false}
+                    onSampleSizeChange={size=>{if(!session.locked)setSampleSize(size);}}
+                    phase={phase}
+                    connectionState={connectionState}
+                    tickStatus={tickStatus}
+                    marketRecovering={marketRecovering}
+                    historyPhase={historyPhase}
+                    catalogError={error}
+                    tickError={tickError}
+                    historyError={historyError}
+                    latestTick={latestTick}
+                    sampleCount={sampleCount}
+                    locked={session.locked}
+                    onReload={reloadMarkets}
                 />
 
-                <div className='digit-analyzer__mode-switch' role='group' aria-label='Analysis mode'>
-                    <button type='button' aria-pressed={analysisMode === 'matches'} onClick={() => setAnalysisMode('matches')}>Matches &amp; Differs</button>
-                    <button type='button' aria-pressed={analysisMode === 'over-under'} onClick={() => setAnalysisMode('over-under')}>Over &amp; Under</button>
-                </div>
-                <div className={'quant-workspace'+(readOnly && analysisMode === 'matches'?' quant-workspace--read-only':'')}>
-                <div className='quant-market'>
-                <CurrentTick tick={latestTick} sampleCount={sampleCount} sampleSize={sampleSize} />
-                <div className='digit-analyzer__grid'>
-                    <DigitDistribution
-                        counts={statistics.distribution.counts}
-                        percentages={statistics.distribution.percentages}
-                        totalTicks={statistics.distribution.totalTicks}
-                        latestDigit={latestTick?.digit ?? null}
-                    />
-                    <RecentTicks ticks={recentTicks} />
-                    {analysisMode === 'matches' && <>
-                    <DigitPatternScores
-                        scores={patterns.scores}
-                        leaders={patterns.leaders}
-                        isLoading={patternsLoading}
-                    />
-                    <OutcomeStatistics
-                        outcomes={statistics.outcomes}
-                        totalTicks={statistics.distribution.totalTicks}
+                <div id='ac-market-workspace' className='ac-workspace-pane ac-market-workspace' hidden={!marketVisible}>
+                    <MarketOverviewCards
+                        outcomes={feedReady ? statistics.outcomes : null}
+                        totalTicks={feedReady ? statistics.distribution.totalTicks : 0}
+                        sampleSize={sampleSize}
                         threshold={threshold}
                         onThresholdChange={setThreshold}
                         selectedDigit={selectedDigit}
                         onSelectedDigitChange={setSelectedDigit}
                     />
-                    </>}
+                    <ContractExplorer family={explorerFamily} onFamilyChange={setExplorerFamily} intelligence={intelligence}
+                        symbol={selectedSymbol} locked={session.locked} readOnly={readOnly} onConfigure={configureContract}/>
                 </div>
-                {analysisMode === 'matches' && <NextDigitPredictionPanel prediction={nextPrediction} />}
-                </div>
+                <div id='ac-trader-workspace' className='ac-workspace-pane ac-trader-workspace' hidden={!traderVisible && !readOnly}>
+                {readOnly && <div className='digit-analyzer__mode-switch' role='group' aria-label='Trading contract category'>
+                    <button type='button' disabled={session.locked} aria-pressed={analysisMode === 'matches'} onClick={() => {if(!session.locked)setAnalysisMode('matches');}}>Matches &amp; Differs</button>
+                    <button type='button' disabled={session.locked} aria-pressed={analysisMode === 'over-under'} onClick={() => {if(!session.locked)setAnalysisMode('over-under');}}>Over &amp; Under</button>
+                </div>}
+                <div className={'quant-workspace ac-trader-grid'+(readOnly?' quant-workspace--read-only':'')}>
                 {analysisMode === 'matches' ? <>
                 {!readOnly && (paperOnly ? (
-                    <PaperAnalysisTrader key='paper-matches' family='matches' symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} marketRecovering={marketRecovering} onRunMarketCheck={checkMarketOnRun} prediction={nextPrediction} />
+                    <PaperAnalysisTrader workspaceVisible={traderVisible} onWorkspaceSession={setSession} marketSetup={marketSetup} recoverySetup={recoverySetup} recoveryConfig={recoveryConfig} sizingSetup={sizingSetup} stakeSizing={stakeSizing} onRestoreAdvanced={restoreAdvanced} onResetAdvanced={resetAdvanced} explorerTransfer={transfer} onTransferApplied={setTransfer} key='paper-matches' family='matches' symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} marketRecovering={marketRecovering} onRunMarketCheck={checkMarketOnRun} prediction={nextPrediction} />
                 ) : (
                 <NextDigitTrader
+                    workspaceVisible={traderVisible}
+                    onWorkspaceSession={setSession}
+                    marketSetup={marketSetup} recoverySetup={recoverySetup} recoveryConfig={recoveryConfig} sizingSetup={sizingSetup} stakeSizing={stakeSizing} onRestoreAdvanced={restoreAdvanced} onResetAdvanced={resetAdvanced}
+                    explorerTransfer={transfer}
+                    onTransferApplied={setTransfer}
                     symbol={selectedSymbol}
                     marketName={selectedMarket?.displayName ?? selectedSymbol}
                     prediction={nextPrediction}
+                    ticks={rollingTicks}
                     latestTick={latestTick}
                     tickStatus={tickStatus}
                     marketRecovering={marketRecovering}
@@ -251,7 +223,8 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
                 />
                 ))}
 
-                </> : paperOnly && !readOnly ? <PaperAnalysisTrader key='paper-over-under' family='over-under' symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} marketRecovering={marketRecovering} onRunMarketCheck={checkMarketOnRun} prediction={nextPrediction} /> : <OverUnderTrader symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} marketRecovering={marketRecovering} onRunMarketCheck={checkMarketOnRun} readOnly={readOnly} onSameTickMarketRestriction={setSameTickRestricted} />}
+                </> : paperOnly && !readOnly ? <PaperAnalysisTrader workspaceVisible={traderVisible} onWorkspaceSession={setSession} marketSetup={marketSetup} recoverySetup={recoverySetup} recoveryConfig={recoveryConfig} sizingSetup={sizingSetup} stakeSizing={stakeSizing} onRestoreAdvanced={restoreAdvanced} onResetAdvanced={resetAdvanced} explorerTransfer={transfer} onTransferApplied={setTransfer} key='paper-over-under' family='over-under' symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} marketRecovering={marketRecovering} onRunMarketCheck={checkMarketOnRun} prediction={nextPrediction} /> : <OverUnderTrader workspaceVisible={traderVisible || readOnly} onWorkspaceSession={setSession} marketSetup={marketSetup} recoverySetup={recoverySetup} recoveryConfig={recoveryConfig} sizingSetup={sizingSetup} stakeSizing={stakeSizing} onRestoreAdvanced={restoreAdvanced} onResetAdvanced={resetAdvanced} explorerTransfer={transfer} onTransferApplied={setTransfer} symbol={selectedSymbol} marketName={selectedMarket?.displayName ?? selectedSymbol} ticks={rollingTicks} latestTick={latestTick} tickStatus={tickStatus} marketRecovering={marketRecovering} onRunMarketCheck={checkMarketOnRun} readOnly={readOnly} onSameTickMarketRestriction={setSameTickRestricted} />}
+                </div>
                 </div>
                 <p className='digit-analyzer__disclaimer'>
                     Historical digit frequencies describe past ticks and do not guarantee future outcomes.

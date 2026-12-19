@@ -6,7 +6,7 @@ type TToggleButton = {
 };
 
 const ToggleButton = ({ onClick }: TToggleButton) => (
-    <button onClick={onClick}>
+    <button type='button' aria-label='Open menu' onClick={onClick}>
         <LegacyMenuHamburger1pxIcon iconSize='xs' fill='var(--text-general)' />
     </button>
 );

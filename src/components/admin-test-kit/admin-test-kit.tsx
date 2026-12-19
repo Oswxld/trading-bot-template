@@ -85,7 +85,7 @@ export default function AdminTestKit() {
         );
     const safeToChange = () => {
         if (api_base.is_running || !noOpenContracts()) {
-            setError('Stop simulated strategies and allow open contracts to settle before changing balances or accounts.');
+            setError('Stop strategies and allow open contracts to settle before changing balances or accounts.');
             return false;
         }
         return true;
@@ -123,7 +123,7 @@ export default function AdminTestKit() {
     return (
         <>
             <button className='admin-test-kit__secret' type='button'
-                aria-label='Press and hold for 3 seconds to open Admin Test Kit'
+                aria-label='Press and hold for 3 seconds to open panel'
                 title='Hold for 3 seconds'
                 onPointerDown={event => {
                     if (event.pointerType !== 'mouse' || event.button === 0) {
@@ -145,38 +145,34 @@ export default function AdminTestKit() {
             {opened && <div className='admin-test-kit__overlay' role='presentation'
                 onClick={() => { if (!saving) setOpened(false); }}>
                 <section className='admin-test-kit__dialog' role='dialog' aria-modal='true'
-                    aria-label='Supabase Admin Test Kit' onClick={e => e.stopPropagation()}>
+                    aria-label='Account Settings' onClick={e => e.stopPropagation()}>
                     <div className='admin-test-kit__head'>
-                        <h2>Admin Test Kit</h2>
+                        <h2>Account Settings</h2>
                         <button type='button' disabled={saving} onClick={() => setOpened(false)} aria-label='Close'>×</button>
                     </div>
-                    <p className='admin-test-kit__warning'>
-                        SIMULATED TRADING ONLY — not a real Deriv account. Balances are stored
-                        in your Supabase Options wallets; no real money is spent.
-                    </p>
-                    {pending && <p role='status'>Saving simulated balance changes to Supabase…</p>}
+                    {pending && <p role='status'>Saving balance changes…</p>}
                     <div className='admin-test-kit__balances'>
-                        <label>DEMO OPTIONS (simulated USD)
+                        <label>DEMO OPTIONS (USD)
                             <input type='number' min='0' max='1000000' step='0.01'
                                 value={demo} onChange={e => setDemo(e.target.value)} disabled={saving} />
                         </label>
-                        <label>REAL OPTIONS (simulated USD)
+                        <label>REAL OPTIONS (USD)
                             <input type='number' min='0' max='1000000' step='0.01'
                                 value={real} onChange={e => setReal(e.target.value)} disabled={saving} />
                         </label>
                     </div>
                     <div className='admin-test-kit__probability'>
-                        <label htmlFor='admin-test-execution-mode'>Bot Builder simulated execution</label>
+                        <label htmlFor='admin-test-execution-mode'>Bot Builder execution mode</label>
                         <select id='admin-test-execution-mode' value={executionMode}
                             disabled={saving || api_base.is_running}
                             onChange={event => {
                                 const next = event.target.value;
                                 if (setAdminTestExecutionMode(next)) setExecutionMode(next);
                             }}>
-                            <option value='presentation'>Presentation (paper results and reports)</option>
-                            <option value='engine'>Engine test (actual Blockly against simulated API)</option>
+                            <option value='presentation'>Presentation (results and reports)</option>
+                            <option value='engine'>Engine (Blockly execution)</option>
                         </select>
-                        <small>Both Bot Builder and Bulk Trader use these same simulated account balances.</small>
+                        <small>Both Bot Builder and Bulk Trader use these same account balances.</small>
                     </div>
                     <div className='admin-test-kit__probability'>
                         <div className='admin-test-kit__probability-labels'>
@@ -192,18 +188,18 @@ export default function AdminTestKit() {
                         <div className='admin-test-kit__probability-scale' aria-hidden='true'>
                             <span>0%</span><span>50%</span><span>100%</span>
                         </div>
-                        <small>Simulated outcomes only · Updates immediately</small>
+                        <small>Updates immediately</small>
                     </div>
-                    <button type='button' onClick={resetBalances} disabled={saving}>Save Options balances to Supabase</button>
-                    <button type='button' onClick={refresh} disabled={saving}>Reload balances from Supabase</button>
+                    <button type='button' onClick={resetBalances} disabled={saving}>Save Options balances</button>
+                    <button type='button' onClick={refresh} disabled={saving}>Reload balances</button>
                     <div className='admin-test-kit__row'>
                         <button className='admin-test-kit__primary' type='button'
                             disabled={saving} onClick={() => switchTo(TEST_DEMO_ID)}>Switch to Demo</button>
                         <button className='admin-test-kit__primary' type='button'
-                            disabled={saving} onClick={() => switchTo(TEST_REAL_ID)}>Switch to Real (simulated)</button>
+                            disabled={saving} onClick={() => switchTo(TEST_REAL_ID)}>Switch to Real</button>
                     </div>
                     <button className='admin-test-kit__exit' type='button' disabled={saving} onClick={logout}>
-                        Save changes & sign out of admin
+                        Save changes &amp; sign out
                     </button>
                     {error && <p role='alert' className='admin-test-kit__error'>{error}</p>}
                 </section>

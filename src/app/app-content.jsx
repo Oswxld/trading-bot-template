@@ -20,6 +20,7 @@ import BlocklyLoading from '../components/blockly-loading';
 import BotStopped from '../components/bot-stopped';
 import BotBuilder from '../pages/bot-builder';
 import Main from '../pages/main';
+import ExecutionErrorNotifications from '@/components/execution-error-notifications/execution-error-notifications';
 import './app.scss';
 import 'react-toastify/dist/ReactToastify.css';
 import '../components/bot-notification/bot-notification.scss';
@@ -175,6 +176,7 @@ const AppContent = observer(() => {
                     <BotStopped />
                     <TransactionDetailsModal />
                     <ToastContainer limit={3} draggable={false} />
+                    <ExecutionErrorNotifications dark={is_dark_mode_on} />
                 </div>
             </ThemeProvider>
         </AuthLoadingWrapper>

@@ -1,0 +1,12 @@
+# Broker-backed copy dashboards and master controls
+
+Review and apply `sql/broker-copy-management.sql` after the credential/settings and Demo/Real order migrations. The migration introduces append-only master broadcast state and independent follower balance-sharing consent, with forced tenant RLS. It does not enable purchases or deploy anything.
+
+Server configuration:
+- `COPY_TRADING_DASHBOARD_ENABLED=true`: exposes the authenticated same-origin dashboard API for the selected account mode. Master can view registered followers, current permission status, actual verified copy orders and settlements, filter and page results. Followers see only their own ledger. Amounts and P/L represent verified USD copy ledger history, not the master's trading history or broker statement.
+- `COPY_TRADING_MASTER_BROADCAST_CONTROLS=true`: requires an explicit mode-specific master Start Broadcasting before any new broker follower copy; Pause/Stop prevent unsent copies and Resume authorises future copies only. The server checks the same broadcast revision before reserving and immediately before sending each follower order. Contracts already sent are not cancelled. With the flag unset the preexisting dispatch configuration is unchanged; management buttons are disabled. Set the legacy demo pilot flag false when using recurring Demo. Enabling management alone does not enable any broker order route.
+- Existing Demo and Real route/dispatch flags, verified master IDs, encrypted follower enrollment, and risk/consent controls are still required.
+
+The balance action sends only a read-only balance request on an independently owned and authenticated Deriv account. The follower can opt in or revoke master balance checks separately; no balance sharing is implied by trading consent. Master requests are individually checked against the current pending enrollment and sharing revision before and after broker lookup. No PAT or envelope is exposed to the browser, and no live balance is fabricated.
+
+Reports are refreshed on demand; timestamps identify loaded ledger and balance data. Unconfirmed reservations are shown separately, never reported as failed purchases or realized losses. Skipped copies are not yet individually persisted. A true master-only trading performance history is not inferred from follower copies. No deployment, real orders or production migration is performed by this change. Genuine Deriv connectivity, latency and execution capacity still require authorised testing. Signal Trader's broker release gate remains disabled pending that verification.

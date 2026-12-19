@@ -1,3 +1,12 @@
+import { DerivWSAccountsService } from '@/services/derivws-accounts.service';
+import { OAuthTokenExchangeService } from '@/services/oauth-token-exchange.service';
+import { isAdminTestActive } from '@/services/admin-test-kit';
+import { reserveExternalTradingRequests } from '@/services/trading-request-budget';
+import { requestBulkApi } from '@/pages/bulk-trader/bulk-api-request';
+import {
+    beginBotMasterPurchase, botMasterError, clearBotMasterSettlement, clearBotMasterUnsent, normalizeBotMasterPayload, prepareBotMasterQuote,
+    readBotMasterPending, recordBotMasterReceipt, resolveBotMasterRoute,
+} from './bot-master-routing.mjs';
 import { LogTypes } from '../../../constants/messages';
 import { api_base } from '../../api/api-base';
 import { contractStatus, info, log } from '../utils/broadcast';
@@ -7,42 +16,176 @@ import { BEFORE_PURCHASE } from './state/constants';
 
 let delayIndex = 0;
 let purchase_reference;
+let nextStatusRequest = 90000000 + Math.floor(Math.random() * 1000000);
+const statusRequest = (api, contractId, canSend) => requestBulkApi({
+    api, payload: { proposal_open_contract: 1, contract_id: contractId },
+    reqId: ++nextStatusRequest, canSend,
+});
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 export default Engine =>
     class Purchase extends Engine {
         purchase(contract_type) {
-            // Prevent calling purchase twice
-            if (this.store.getState().scope !== BEFORE_PURCHASE) {
-                return Promise.resolve();
+            if (this.store.getState().scope !== BEFORE_PURCHASE) return Promise.resolve();
+            // No role lookup or live credentials for the existing Admin Test Kit.
+            if (api_base.api?.isAdminSimulation === true) return this.purchaseLegacy(contract_type);
+            const enabled = process.env.PUBLIC_MANUAL_MASTER_ROUTING_ENABLED;
+            const realEnabled = process.env.PUBLIC_MANUAL_REAL_MASTER_ROUTING_ENABLED;
+            const accountId = this.accountInfo?.loginid;
+            let pending;
+            try {
+                if (accountId) pending = readBotMasterPending(localStorage, accountId);
+            } catch (error) {
+                return Promise.reject(error);
             }
+            if (enabled !== 'true' && realEnabled !== 'true' && !pending) return this.purchaseLegacy(contract_type);
+            if (this.masterPurchaseInFlight) return this.masterPurchaseInFlight;
+            const task = this.purchaseWithMasterRoute(contract_type, enabled, realEnabled, pending)
+                .finally(() => { if (this.masterPurchaseInFlight === task) this.masterPurchaseInFlight = null; });
+            this.masterPurchaseInFlight = task;
+            return task;
+        }
 
-            const onSuccess = response => {
-                // Don't unnecessarily send a forget request for a purchased contract.
-                const { buy } = response;
-
-                contractStatus({
-                    id: 'contract.purchase_received',
-                    data: buy.transaction_id,
-                    buy,
-                });
-
-                this.contractId = buy.contract_id;
-                this.store.dispatch(purchaseSuccessful());
-
-                if (this.is_proposal_subscription_required) {
-                    this.renewProposalsOnPurchase();
+        async purchaseWithMasterRoute(contract_type, enabled, realEnabled, pending) {
+            try {
+                const api = api_base.api, socket = api?.connection;
+                const accountId = this.accountInfo?.loginid, currency = this.accountInfo?.currency;
+                const options = this.tradeOptions;
+                const getSessionToken = () => OAuthTokenExchangeService.getAccessToken();
+                const token = getSessionToken();
+                const identity = () => Boolean(token && getSessionToken() === token && accountId && currency &&
+                    api_base.api === api && api?.connection === socket && socket?.readyState === 1 &&
+                    api_base.is_authorized && api_base.account_id === accountId && api_base.account_info?.loginid === accountId &&
+                    api_base.account_info?.currency === currency && localStorage.getItem('active_loginid') === accountId &&
+                    !isAdminTestActive() && !api?.isAdminSimulation);
+                const running = () => identity() && api_base.is_running && !api_base.is_stopping && !this.$scope.stopped;
+                const canSend = () => running() && this.store.getState().scope === BEFORE_PURCHASE && this.tradeOptions === options;
+                if (!canSend()) throw botMasterError('Master bot session changed. No purchase sent.');
+                if (pending) {
+                    if (pending.status === 'open') {
+                        // A prior Run may have been stopped after its buy was acknowledged.
+                        // Reconcile the exact receipt read-only, then require a fresh Run.
+                        const response = await statusRequest(api, pending.contractId, canSend);
+                        if (canSend() && clearBotMasterSettlement(localStorage, pending, response?.proposal_open_contract))
+                            throw botMasterError('Previous master bot contract settled and was reconciled. Press Run again to start a new session.');
+                    }
+                    throw botMasterError('Previous master bot order is unresolved. Check the Deriv account statement before trading again.');
                 }
-
-                delayIndex = 0;
-                log(LogTypes.PURCHASE, { transaction_id: buy.transaction_id });
-                info({
-                    accountID: this.accountInfo.loginid,
-                    totalRuns: this.updateAndReturnTotalRuns(),
-                    transaction_ids: { buy: buy.transaction_id },
-                    contract_type,
-                    buy_price: buy.buy_price,
+                // Freeze the exact proposal and market tick at the strategy's
+                // decision. A new tick during asynchronous role lookup must
+                // not silently become a different trading signal.
+                const quoteRequired = this.is_proposal_subscription_required;
+                let observedQuote;
+                if (quoteRequired) {
+                    try { observedQuote = this.selectMasterProposal(contract_type); } catch { /* Only master route needs this evidence. */ }
+                }
+                const dispatchTick = this.masterDispatchTick;
+                const route = await resolveBotMasterRoute({ enabled, realEnabled, accountId, currency, getSessionToken,
+                    fetchAccounts: token => DerivWSAccountsService.fetchAccountsList(token), canSend, canReceive: identity });
+                if (!route.isCurrent()) throw botMasterError('Master bot account changed. No purchase sent.');
+                if (route.kind === 'direct') return Promise.resolve().then(() => {
+                    if (!route.isCurrent()) throw botMasterError('Bot account changed. No purchase sent.');
+                    return this.purchaseLegacy(contract_type);
                 });
-            };
+                if (route.kind !== 'server') throw botMasterError('Master bot route is unavailable. No purchase sent.');
+                if (quoteRequired !== this.is_proposal_subscription_required)
+                    throw botMasterError('Master bot proposal mode changed. No purchase sent.');
+                const originalOrder = tradeOptionToBuy(contract_type, options);
+                const sameTick = () => {
+                    const current = this.masterDispatchTick;
+                    return !!dispatchTick && current?.api === dispatchTick.api && current?.socket === dispatchTick.socket &&
+                        current?.symbol === dispatchTick.symbol && current?.epoch === dispatchTick.epoch &&
+                        current?.quote === dispatchTick.quote;
+                };
+                const quotePlan = () => {
+                    if (!quoteRequired) return { payload:normalizeBotMasterPayload(originalOrder), quote:undefined };
+                    if (!route.quoteEnabled || !sameTick() || this.selectMasterProposal(contract_type) !== observedQuote)
+                        throw botMasterError('Master bot quote route unavailable or dispatch tick changed. No purchase sent.');
+                    return prepareBotMasterQuote({ observation:observedQuote, tick:dispatchTick, currentOrder:originalOrder,
+                        accountId, currency, api, socket });
+                };
+                const { payload, quote } = quotePlan();
+                if (payload.parameters.currency !== currency) throw botMasterError('Master bot currency mismatch. No purchase sent.');
+                const operationId = crypto.randomUUID();
+                const send = route.prepare(payload, operationId, quote, { botReceipt: true });
+                if (!route.isCurrent() || !reserveExternalTradingRequests(api, quote ? 3 : 2))
+                    throw botMasterError('Master bot purchase capacity unavailable. No purchase sent.');
+                // Repeat the quote and tick checks immediately before persisting.
+                if (quote) quotePlan();
+                const record = beginBotMasterPurchase(localStorage, accountId, operationId, payload);
+                this.isSold = false;
+                contractStatus({ id: 'contract.purchase_sent', data: payload.price });
+                // Exactly one HTTP purchase. Never invoke legacy retries or the
+                // direct socket if the master receipt is missing or uncertain.
+                let response;
+                try {
+                    if (quote) {
+                        try { quotePlan(); }
+                        catch (error) {
+                            if (!clearBotMasterUnsent(localStorage, record)) throw botMasterError('Master bot purchase state could not be cleared. Check the Deriv statement.');
+                            throw error;
+                        }
+                    }
+                    response = await send();
+                } catch (error) {
+                    // The transport exposes staleSignal only for an exact
+                    // correlated no-purchase server reply. Unknown state stays locked.
+                    if (quote && error?.staleSignal === true &&
+                        !clearBotMasterUnsent(localStorage, record))
+                        throw botMasterError('Master bot purchase state could not be cleared. Check the Deriv statement.');
+                    throw error;
+                }
+                const confirmed = recordBotMasterReceipt(localStorage, record, response?.buy);
+                if (!running()) return; // Receipt survives Stop/account navigation.
+                this.masterReceipt = confirmed;
+                this.masterIdentity = identity;
+                this.handlePurchaseSuccess(response, contract_type);
+                void this.monitorMasterContract(api, confirmed, running);
+            } catch (error) {
+                throw botMasterError(error?.message || 'Master bot purchase not confirmed. Check the Deriv statement.');
+            }
+        }
+
+        async monitorMasterContract(api, record, running) {
+            // Server-owned buys may settle before the browser receives the
+            // purchase ack. Explicit authenticated status reads recover that
+            // event and remain read-only if any response is lost.
+            const deadline = Date.now() + 120000;
+            const active = () => running() && this.masterReceipt === record && this.contractId === record.contractId;
+            try {
+                while (active() && Date.now() < deadline) {
+                    try {
+                        const response = await statusRequest(api, record.contractId, () => active() && Date.now() < deadline);
+                        if (active()) this.acceptOpenContract(response?.proposal_open_contract);
+                    } catch { /* Only status reads can be repeated. */ }
+                    if (active()) await sleep(3000);
+                }
+                if (this.masterReceipt === record && !this.$scope.stopped && api_base.is_running)
+                    this.observer.emit('Error', botMasterError('Master bot contract settlement could not be verified. Check the Deriv statement.'));
+            } catch {
+                if (!this.$scope.stopped) this.observer.emit('Error', botMasterError('Master bot settlement is unresolved. Check the Deriv statement.'));
+            }
+        }
+
+        handlePurchaseSuccess(response, contract_type) {
+            const { buy } = response;
+            contractStatus({ id: 'contract.purchase_received', data: buy.transaction_id, buy });
+            this.contractId = buy.contract_id;
+            this.store.dispatch(purchaseSuccessful());
+            if (this.is_proposal_subscription_required) this.renewProposalsOnPurchase();
+            delayIndex = 0;
+            log(LogTypes.PURCHASE, { transaction_id: buy.transaction_id });
+            info({
+                accountID: this.accountInfo.loginid,
+                totalRuns: this.updateAndReturnTotalRuns(),
+                transaction_ids: { buy: buy.transaction_id },
+                contract_type,
+                buy_price: buy.buy_price,
+            });
+        }
+
+        purchaseLegacy(contract_type) {
+            const onSuccess = response => this.handlePurchaseSuccess(response, contract_type);
 
             if (this.is_proposal_subscription_required) {
                 const { id, askPrice } = this.selectProposal(contract_type);
@@ -119,3 +262,4 @@ export default Engine =>
             purchase_reference = getUUID();
         };
     };
+

@@ -44,116 +44,95 @@ const mockFeed = (ticks: AnalyzerTick[], phase: 'ready' | 'loading' = 'ready') =
     });
 };
 
-const chartDigit = (digit: number) =>
-    screen.getByRole('region', { name: 'Digit distribution' })
-        .querySelectorAll('.digit-analyzer__bar-column')[digit] as HTMLElement;
+const overview = () => screen.getByRole('region', { name: 'Observed historical frequencies' });
+const metric = (name: 'Even & Odd' | 'Over & Under' | 'Matches & Differs', label: string) =>
+    within(within(overview()).getByRole('article', { name })).getByText(label, { exact: true }).parentElement;
+const snapshot = () => screen.getByLabelText('Live market snapshot');
+const barrier = () => screen.getByRole('combobox', { name: 'Over and Under barrier' });
+const digit = () => screen.getByRole('combobox', { name: 'Matches and Differs digit' });
 
-const metric = (region: 'Even / Odd' | 'Over / Under' | 'Matches / Differs', label: string) => {
-    const panel = screen.getByRole('region', { name: region });
-    const text = within(panel).getByText(label);
-    return text.closest('.digit-analyzer__metric-row') as HTMLElement;
-};
-
-describe('Digit Analyzer: live statistical dashboard integration (Chunk 5.6)', () => {
+describe('Digit Analyzer: current market overview integration', () => {
     beforeEach(() => {
         jest.clearAllMocks();
         mockCatalog();
         mockFeed([]);
     });
 
-    it('displays all five statistical engines from the same six observed ticks', () => {
-        mockFeed(mkTicks([0, 0, 2, 5, 7, 9]), 'loading');
+    it('shows synchronized observed frequencies from the same six ticks', () => {
+        mockFeed(mkTicks([0, 0, 2, 5, 7, 9]));
         render(<DigitAnalyzer />);
-
-        expect(screen.getByRole('region', { name: 'Latest tick' })).toHaveTextContent('6 / 1,000');
-        expect(chartDigit(0)).toHaveAttribute('aria-label', 'Digit 0: 2 of 6 ticks (33.3%)');
-        expect(chartDigit(2)).toHaveAttribute('aria-label', 'Digit 2: 1 of 6 ticks (16.7%)');
-        expect(chartDigit(1)).toHaveAttribute('aria-label', 'Digit 1: 0 of 6 ticks (0.0%)');
-        expect(chartDigit(9)).toHaveClass('digit-analyzer__bar-column');
-        expect(within(chartDigit(9)).getByText('16.7%')).toBeInTheDocument();
-
-        expect(metric('Even / Odd', 'Even')).toHaveTextContent('350.0%');
-        expect(metric('Even / Odd', 'Odd')).toHaveTextContent('350.0%');
-        expect(metric('Over / Under', 'Over 5')).toHaveTextContent('233.3%');
-        expect(metric('Over / Under', 'Under 5')).toHaveTextContent('350.0%');
-        expect(metric('Over / Under', 'Equal to 5')).toHaveTextContent('116.7%');
-        expect(metric('Matches / Differs', 'Matches 5')).toHaveTextContent('116.7%');
-        expect(metric('Matches / Differs', 'Differs')).toHaveTextContent('583.3%');
-
-        expect(screen.queryByText('Awaiting market data')).not.toBeInTheDocument();
-        expect(screen.getByRole('note')).toHaveTextContent('Loading the latest 1,000 historical ticks.');
+        expect(snapshot()).toHaveTextContent('6 / 1,000 ticks analyzed');
+        expect(snapshot()).toHaveTextContent('123.459');
+        expect(metric('Even & Odd', 'Even')).toHaveTextContent('50.0%');
+        expect(metric('Even & Odd', 'Odd')).toHaveTextContent('50.0%');
+        expect(metric('Over & Under', 'Over 5')).toHaveTextContent('33.3%');
+        expect(metric('Over & Under', 'Under 5')).toHaveTextContent('50.0%');
+        expect(within(overview()).getByRole('img', { name: 'Over 5 33.3%, Under 5 50.0%, Equal to 5 16.7%' })).toBeInTheDocument();
+        expect(metric('Matches & Differs', 'Matches 5')).toHaveTextContent('16.7%');
+        expect(metric('Matches & Differs', 'Differs 5')).toHaveTextContent('83.3%');
     });
 
-    it('updates frequencies, parity, over/under and matches/differs after new real ticks', () => {
+    it('does not publish synchronized frequencies while history is still loading', () => {
+        mockFeed(mkTicks([0, 0, 2, 5, 7, 9]), 'loading');
+        const { rerender } = render(<DigitAnalyzer />);
+        expect(screen.getByText('Loading 1,000 historical ticks…')).toBeInTheDocument();
+        expect(overview()).toHaveTextContent('Awaiting market data');
+        expect(within(overview()).getAllByRole('img', { name: 'No observations available' })).toHaveLength(3);
+        mockFeed(mkTicks([0, 0, 2, 5, 7, 9]));
+        rerender(<DigitAnalyzer />);
+        expect(metric('Even & Odd', 'Even')).toHaveTextContent('50.0%');
+    });
+
+    it('updates parity, over/under and matches/differs after new real ticks', () => {
         mockFeed(mkTicks([0, 0, 2, 5, 7, 9]));
         const { rerender } = render(<DigitAnalyzer />);
-        expect(chartDigit(9)).toHaveAttribute('aria-label', 'Digit 9: 1 of 6 ticks (16.7%)');
-        expect(metric('Matches / Differs', 'Matches 5')).toHaveTextContent('116.7%');
-
+        expect(metric('Matches & Differs', 'Matches 5')).toHaveTextContent('16.7%');
         mockFeed(mkTicks([0, 0, 2, 5, 7, 9, 9, 9]));
         rerender(<DigitAnalyzer />);
-        expect(chartDigit(9)).toHaveAttribute('aria-label', 'Digit 9: 3 of 8 ticks (37.5%)');
-        expect(metric('Even / Odd', 'Even')).toHaveTextContent('337.5%');
-        expect(metric('Even / Odd', 'Odd')).toHaveTextContent('562.5%');
-        expect(metric('Over / Under', 'Over 5')).toHaveTextContent('450.0%');
-        expect(metric('Matches / Differs', 'Matches 5')).toHaveTextContent('112.5%');
-        expect(screen.getByRole('region', { name: 'Latest tick' })).toHaveTextContent('8 / 1,000');
+        expect(metric('Even & Odd', 'Even')).toHaveTextContent('37.5%');
+        expect(metric('Even & Odd', 'Odd')).toHaveTextContent('62.5%');
+        expect(metric('Over & Under', 'Over 5')).toHaveTextContent('50.0%');
+        expect(metric('Matches & Differs', 'Matches 5')).toHaveTextContent('12.5%');
+        expect(snapshot()).toHaveTextContent('8 / 1,000');
     });
 
-    it('recalculates threshold and digit selection without requesting a new market stream', () => {
+    it('recalculates barrier and digit locally without changing the feed subscription arguments', () => {
         mockFeed(mkTicks([0, 0, 2, 5, 7, 9]));
         render(<DigitAnalyzer />);
-        fireEvent.change(screen.getByRole('combobox', { name: 'Over/Under threshold' }), {
-            target: { value: '7' },
-        });
-        fireEvent.change(screen.getByRole('combobox', { name: 'Matches/Differs digit' }), {
-            target: { value: '0' },
-        });
-
-        expect(metric('Over / Under', 'Over 7')).toHaveTextContent('116.7%');
-        expect(metric('Over / Under', 'Under 7')).toHaveTextContent('466.7%');
-        expect(metric('Over / Under', 'Equal to 7')).toHaveTextContent('116.7%');
-        expect(metric('Matches / Differs', 'Matches 0')).toHaveTextContent('233.3%');
-        expect(metric('Matches / Differs', 'Differs')).toHaveTextContent('466.7%');
-        expect(chartDigit(0)).toHaveAttribute('aria-label', 'Digit 0: 2 of 6 ticks (33.3%)');
-        // useLiveTicks continues receiving the same selected market/window; a
-        // threshold change is local computation, not a resubscription.
-        expect(jest.mocked(useLiveTicks).mock.calls.every(args => args[1] === 'R_10' && args[3] === 1000))
-            .toBe(true);
+        fireEvent.change(barrier(), { target: { value: '7' } });
+        fireEvent.change(digit(), { target: { value: '0' } });
+        expect(metric('Over & Under', 'Over 7')).toHaveTextContent('16.7%');
+        expect(metric('Over & Under', 'Under 7')).toHaveTextContent('66.7%');
+        expect(within(overview()).getByRole('img', { name: 'Over 7 16.7%, Under 7 66.7%, Equal to 7 16.7%' })).toBeInTheDocument();
+        expect(metric('Matches & Differs', 'Matches 0')).toHaveTextContent('33.3%');
+        expect(metric('Matches & Differs', 'Differs 0')).toHaveTextContent('66.7%');
+        expect(jest.mocked(useLiveTicks).mock.calls.every(args => args[1] === 'R_10' && args[3] === 1000)).toBe(true);
     });
 
-    it('uses the new instrument’s observations and never displays the previous market’s counts', () => {
+    it('updates observations on market switch and clears them when the new feed is empty', () => {
         mockFeed(mkTicks([0, 0, 2, 5, 7, 9]));
         const { rerender } = render(<DigitAnalyzer />);
-        expect(chartDigit(0)).toHaveAttribute('aria-label', 'Digit 0: 2 of 6 ticks (33.3%)');
-
+        expect(metric('Even & Odd', 'Even')).toHaveTextContent('50.0%');
         mockCatalog('R_75');
         mockFeed(mkTicks([5, 5, 5], 'R_75'));
         rerender(<DigitAnalyzer />);
-        expect(chartDigit(0)).toHaveAttribute('aria-label', 'Digit 0: 0 of 3 ticks (0.0%)');
-        expect(chartDigit(5)).toHaveAttribute('aria-label', 'Digit 5: 3 of 3 ticks (100.0%)');
-        expect(metric('Even / Odd', 'Even')).toHaveTextContent('00.0%');
-        expect(metric('Even / Odd', 'Odd')).toHaveTextContent('3100.0%');
-        expect(metric('Matches / Differs', 'Matches 5')).toHaveTextContent('3100.0%');
-        expect(screen.getByRole('region', { name: 'Latest tick' })).toHaveTextContent('3 / 1,000');
-
+        expect(metric('Even & Odd', 'Even')).toHaveTextContent('0.0%');
+        expect(metric('Even & Odd', 'Odd')).toHaveTextContent('100.0%');
+        expect(metric('Matches & Differs', 'Matches 5')).toHaveTextContent('100.0%');
+        expect(snapshot()).toHaveTextContent('3 / 1,000');
         mockFeed([]);
         rerender(<DigitAnalyzer />);
-        expect(screen.getAllByText('Awaiting market data')).toHaveLength(5);
-        expect(chartDigit(5)).toHaveAttribute('aria-label', 'Digit 5: awaiting market data');
-        expect(metric('Matches / Differs', 'Matches 5')).toHaveTextContent('—');
+        expect(overview()).toHaveTextContent('Awaiting market data');
+        expect(metric('Matches & Differs', 'Matches 5')).toHaveTextContent('—');
     });
 
-    it('does not fabricate a full 500-tick sample when the feed has only 17 observations', () => {
-        const ticks = mkTicks(Array.from({ length: 17 }, (_, i) => i % 10));
-        mockFeed(ticks);
+    it('does not fabricate a full 500-tick sample when only 17 observations exist', () => {
+        mockFeed(mkTicks(Array.from({ length: 17 }, (_, i) => i % 10)));
         render(<DigitAnalyzer />);
-        fireEvent.change(screen.getByRole('combobox', { name: 'Sample size' }), {
-            target: { value: '500' },
-        });
-        expect(screen.getByRole('region', { name: 'Latest tick' })).toHaveTextContent('17 / 500');
-        expect(chartDigit(0)).toHaveAttribute('aria-label', 'Digit 0: 2 of 17 ticks (11.8%)');
-        expect(metric('Even / Odd', 'Even')).toHaveTextContent('952.9%');
-        expect(metric('Even / Odd', 'Odd')).toHaveTextContent('847.1%');
+        fireEvent.change(screen.getByRole('combobox', { name: 'Sample window' }), { target: { value: '500' } });
+        expect(snapshot()).toHaveTextContent('17 / 500');
+        expect(overview()).toHaveTextContent('Last 17 ticks of 500');
+        expect(metric('Even & Odd', 'Even')).toHaveTextContent('52.9%');
+        expect(metric('Even & Odd', 'Odd')).toHaveTextContent('47.1%');
     });
 });

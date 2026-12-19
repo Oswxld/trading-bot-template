@@ -4,6 +4,13 @@ on:
   push:
     branches:
       - feature/next-digit-auto-trader/develop
+      - feature/match-hunter/develop
+      - feature/match-hunter/direct-buy-balance-plan
+      - feature/match-hunter/latency-diagnostics
+      - feature/match-hunter/execution-comparison
+      - feature/match-hunter/local-demo-recovery
+      - feature/match-hunter/paired-demo-reports
+      - feature/manual-trader/workspace
   workflow_dispatch:
 
 permissions:
@@ -15,20 +22,576 @@ concurrency:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    # Pin the supported OS for the pinned Chromium/Playwright version.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22'
           cache: npm
       - name: Install
         run: npm install --no-audit --no-fund --legacy-peer-deps
-      - name: Check TypeScript (legacy repository has known global errors)
-        continue-on-error: true
-        run: npm run type-check
+      - name: Compare TypeScript against existing production baseline
+        env:
+          TYPECHECK_BASELINE_REF: '24e0e095bf76c4ad6229383e1e059490ac3e6e9b'
+        run: node scripts/verify-typecheck-regressions.cjs
       - name: Run all Digit Analyzer and next-digit tests
-        run: npm test -- --ci --runInBand --testPathPattern=digit-analyzer
+        if: always()
+        run: npm test -- --ci --runInBand --coverage=false --testPathPattern=digit-analyzer
+      - name: Verify Community URL and rendering tests
+        if: always()
+        run: npm test -- --ci --runInBand --coverage=false --testPathPattern=community-hub
+      - name: Verify Match Hunter engine, recovery, risk and observation tests
+        if: always() && (github.ref == 'refs/heads/feature/match-hunter/develop' || github.ref == 'refs/heads/feature/match-hunter/direct-buy-balance-plan' || github.ref == 'refs/heads/feature/match-hunter/latency-diagnostics' || github.ref == 'refs/heads/feature/match-hunter/execution-comparison' || github.ref == 'refs/heads/feature/match-hunter/local-demo-recovery' || github.ref == 'refs/heads/feature/match-hunter/paired-demo-reports')
+        run: npm test -- --ci --runInBand --coverage=false --testPathPattern=match-hunter
+      - name: Verify Signals statistical scoring (pure fixtures only)
+        if: always() && (github.ref == 'refs/heads/feature/match-hunter/develop' || github.ref == 'refs/heads/feature/match-hunter/direct-buy-balance-plan' || github.ref == 'refs/heads/feature/match-hunter/latency-diagnostics' || github.ref == 'refs/heads/feature/match-hunter/execution-comparison' || github.ref == 'refs/heads/feature/match-hunter/local-demo-recovery' || github.ref == 'refs/heads/feature/match-hunter/paired-demo-reports')
+        run: npm test -- --ci --runInBand --coverage=false --testPathPattern=src/pages/signals/
+      - name: Verify Bulk Trader desktop report behavior with mocked broker
+        if: always() && (github.ref == 'refs/heads/feature/match-hunter/develop' || github.ref == 'refs/heads/feature/match-hunter/direct-buy-balance-plan' || github.ref == 'refs/heads/feature/match-hunter/latency-diagnostics' || github.ref == 'refs/heads/feature/match-hunter/execution-comparison' || github.ref == 'refs/heads/feature/match-hunter/local-demo-recovery' || github.ref == 'refs/heads/feature/match-hunter/paired-demo-reports')
+        run: npm test -- --ci --runInBand --coverage=false --runTestsByPath src/pages/bulk-trader/__tests__/bulk-reports-live.test.jsx src/pages/bulk-trader/__tests__/bulk-trader-buttons.test.jsx --testNamePattern='Bulk desktop report selection|desktop report opens on an eligible run'
+      - name: Verify Manual Trader workspace
+        run: npm test -- --ci --runInBand --coverage=false --testPathPattern=src/pages/manual-trader/
+      - name: Verify Custom Trader public market connection
+        if: always()
+        run: npm test -- --ci --runInBand --coverage=false --testPathPattern=src/pages/custom-trader/
       - name: Compile production bundle WITHOUT deploying
+        if: always()
         run: npm run build
+      - name: Desktop and mobile browser smoke test (local fixtures only)
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/analysis-browser" --no-audit --no-fund playwright@1.51.1
+          "$RUNNER_TEMP/analysis-browser/node_modules/.bin/playwright" install --with-deps chromium
+          mkdir -p "$RUNNER_TEMP/analysis-browser-results"
+          python3 -m http.server 4173 --bind 127.0.0.1 --directory dist > "$RUNNER_TEMP/analysis-browser-results/server.log" 2>&1 &
+          SERVER=$!
+          trap 'kill "$SERVER" 2>/dev/null || true' EXIT
+          export NODE_PATH="$RUNNER_TEMP/analysis-browser/node_modules"
+          export BROWSER_RESULTS="$RUNNER_TEMP/analysis-browser-results"
+          node <<'JS'
+          const { chromium } = require('playwright');
+          const assert = require('node:assert/strict');
+          const origin = 'http://127.0.0.1:4173';
+          const results = process.env.BROWSER_RESULTS;
+          const markets = [10,25,50,75,100].map(n => ({
+            symbol: 'R_'+n, underlying_symbol: 'R_'+n, display_name: 'Volatility '+n+' Index',
+            underlying_symbol_name: 'Volatility '+n+' Index', market: 'synthetic_index',
+            market_display_name: 'Derived', submarket: 'random_index', submarket_display_name: 'Continuous Indices',
+            subgroup: 'synthetics', pip: 0.01, pip_size: 0.01, exchange_is_open: 1, is_trading_suspended: 0
+          }));
+          const timings = { markets: [{ name:'Derived', submarkets:[{ name:'Continuous Indices', symbols: markets.map(m=>({...m,times:{open:['00:00:00'],close:['23:59:59']}})) }] }] };
+          (async () => {
+            const browser = await chromium.launch();
+            let failures = 0;
+            try {
+              for (const [name,options] of [
+                ['desktop',{viewport:{width:1440,height:900}}],
+                ['mobile',{viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1}]
+              ]) {
+                const context = await browser.newContext({...options,serviceWorkers:'block'});
+                const unsafe = [];
+                const messages = [];
+                let matchMode=false,matchStream=null,matchEpoch=0;
+                const emitMatchTick=digit=>{if(!matchStream)throw Error('No Match Hunter stream');matchEpoch+=2;matchStream.ws.send(JSON.stringify({msg_type:'tick',tick:{symbol:matchStream.symbol,epoch:matchEpoch,quote:1000+digit/100,pip_size:2},subscription:{id:'ticks-'+matchStream.symbol}}));};
+                // No real broker, payment, account or external HTTP requests can leave this browser.
+                await context.route('**/*', async route => {
+                  const request=route.request(), url=new URL(request.url());
+                  if(url.origin===origin) {
+                    // No translation CDN configured: English source strings are used.
+                    if(url.pathname==='/translations/en.json') return route.fulfill({status:200,contentType:'application/json',body:'{}'});
+                    return route.continue();
+                  }
+                  // Aborting an external CSS @import can reject the entire local async
+                  // stylesheet even when its response is HTTP 200. Stub only external
+                  // styles; preserve all compiled application CSS and block network I/O.
+                  if(request.resourceType()==='stylesheet') {
+                    messages.push('FIXTURE external stylesheet '+url.origin+url.pathname);
+                    return route.fulfill({status:200,contentType:'text/css',body:'/* offline external stylesheet */',headers:{'access-control-allow-origin':'*'}});
+                  }
+                  messages.push('BLOCKED '+request.resourceType()+' '+url.origin+url.pathname);
+                  return route.abort();
+                });
+                await context.routeWebSocket('**/*', ws => {
+                  ws.onMessage(raw => {
+                    let q; try { q=JSON.parse(raw.toString()); } catch { return; }
+                    messages.push('WS fixture '+Object.keys(q).filter(k=>!['req_id','passthrough','subscribe'].includes(k)).join(','));
+                    if (['buy','sell','authorize','withdrawal','paymentagent_transfer'].some(k=>k in q)) unsafe.push(q);
+                    const epoch=matchMode?(matchEpoch|| (matchEpoch=2*Math.floor(Date.now()/2000))):Math.floor(Date.now()/1000);
+                    const reply=(type,data)=>ws.send(JSON.stringify({msg_type:type,req_id:q.req_id,echo_req:q,...data}));
+                    if(q.active_symbols) reply('active_symbols',{active_symbols:markets});
+                    else if(q.trading_times) reply('trading_times',{trading_times:timings});
+                    else if(q.time) reply('time',{time:epoch});
+                    else if(q.ping) reply('ping',{ping:'pong'});
+                    else if(q.ticks_history) {
+                      const count=Math.min(Number(q.count)||100,5000);
+                      reply('history',{history:{prices:Array.from({length:count},(_,i)=>(1000+(i%10)/100).toFixed(2)),times:Array.from({length:count},(_,i)=>epoch-2*(count-i))},pip_size:2,...(!q.subscribe&&ws.url().includes('/trading/v1/options/ws/public')?{}:{subscription:{id:'history-'+q.ticks_history}})});
+                    } else if(q.ticks) {if(matchMode&&ws.url().includes('/trading/v1/options/ws/public'))matchStream={ws,symbol:q.ticks};reply('tick',{tick:{symbol:q.ticks,epoch,quote:1000.07,pip_size:2,id:'fixture-tick'},subscription:{id:'ticks-'+q.ticks}});}
+                    else if(q.forget) reply('forget',{forget:1});
+                    else if(q.forget_all) reply('forget_all',{forget_all:[]});
+                    else { const type=Object.keys(q).find(k=>!['req_id','passthrough','subscribe'].includes(k))||'unknown'; reply(type,{error:{code:'FixtureUnsupported',message:'Unsupported fixture operation: '+type}}); }
+                  });
+                });
+                const page=await context.newPage();
+                page.on('pageerror',e=>messages.push('PAGE ERROR '+e.message));
+                page.on('requestfailed',r=>messages.push('REQUEST FAILED '+r.url()+' '+r.failure()?.errorText));
+                page.on('response',r=>{if(r.status()>=400)messages.push('HTTP '+r.status()+' '+r.url());});
+                page.on('console',m=>{if(m.type()==='error'||m.type()==='warning')messages.push(m.type()+' '+m.text());});
+                try {
+                  await page.goto(origin+'/#analysis',{waitUntil:'domcontentloaded',timeout:60000});
+                  await page.getByRole('heading',{name:'Market Analysis',exact:true}).waitFor({timeout:90000});
+                  await page.getByRole('button',{name:'Auto Trader',exact:true}).click({timeout:15000});
+                  const workspace=page.locator('#ac-trader-workspace');
+                  const start=name==='mobile'?page.locator('.ac-mobile-start:visible'):workspace.locator('.ac-command-start:visible');
+                  await start.waitFor({state:'visible',timeout:15000});
+                  const rect=await start.boundingBox();
+                  const viewport=page.viewportSize();
+                  assert(rect && rect.x>=0 && rect.y>=0 && rect.x+rect.width<=viewport.width+1 && rect.y+rect.height<=viewport.height+1,'Start control must fit the initial viewport');
+                  const unobscured=await start.evaluate(el=>{const b=el.getBoundingClientRect();const hit=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);return hit===el||el.contains(hit);});
+                  assert(unobscured,'Start control is covered by another element');
+                  await page.screenshot({path:results+'/'+name+'-initial.png'});
+                  const recovery=workspace.locator('.ac-setting-card--recovery');
+                  await recovery.getByRole('switch',{name:'Enable Recovery Strategy'}).click();
+                  await recovery.getByLabel('Recovery method').selectOption('contract');
+                  await recovery.getByLabel('Selection behaviour').selectOption('specific');
+                  await recovery.getByRole('button',{name:'8',exact:true}).click();
+                  assert.equal(await recovery.getByRole('button',{name:'8',exact:true}).getAttribute('aria-pressed'),'true');
+                  await recovery.getByText('Under 8 · after 1 loss(es)',{exact:true}).waitFor();
+                  await recovery.getByLabel('Specific recovery behaviour').selectOption('sequence');
+                  await recovery.getByRole('button',{name:'+ Add recovery contract',exact:true}).click();
+                  const step=recovery.locator('.ac-recovery-step').nth(2);
+                  await step.getByLabel('Contract family').selectOption('matches');
+                  await step.getByRole('button',{name:'1',exact:true}).click();
+                  await recovery.getByRole('button',{name:'Move attempt 3 up'}).click();
+                  await recovery.getByText('Attempt 2 · Matches 1',{exact:true}).waitFor();
+                  await recovery.getByText('Attempt 3 · Over 2',{exact:true}).waitFor();
+                  await recovery.getByRole('button',{name:'Remove attempt 3'}).click();
+                  await recovery.getByLabel('Exit recovery when').selectOption('net-recovered');
+                  assert.equal(await recovery.getByLabel('Exit recovery when').inputValue(),'net-recovered');
+                  await page.screenshot({path:results+'/'+name+'-recovery.png'});
+                  await recovery.locator('summary').click();
+                  const sizing=workspace.locator('.ac-setting-card--sizing');
+                  await sizing.locator('summary').click();
+                  await sizing.getByRole('radio',{name:/Stake Multiplier/}).check();
+                  await sizing.getByLabel('Loss multiplier').fill('1.5');
+                  await sizing.getByLabel('Reset progression after').selectOption('recovery-exit');
+                  assert.equal(await sizing.getByLabel('Reset progression after').inputValue(),'recovery-exit');
+                  await page.screenshot({path:results+'/'+name+'-sizing.png'});
+                  if(['refs/heads/feature/match-hunter/develop','refs/heads/feature/match-hunter/direct-buy-balance-plan','refs/heads/feature/match-hunter/latency-diagnostics','refs/heads/feature/match-hunter/execution-comparison','refs/heads/feature/match-hunter/local-demo-recovery','refs/heads/feature/match-hunter/paired-demo-reports'].includes(process.env.GITHUB_REF)) {
+                    matchMode=true;
+                    await page.locator('#id-match-hunter').click();
+                    await page.waitForURL('**/#match_hunter');
+                    const hunter=page.getByRole('main',{name:'Match Hunter workspace'});
+                    await hunter.waitFor({timeout:30000});
+                    // Exercise back/forward hash navigation as well as the tab click.
+                    await page.goBack();
+                    await page.getByRole('heading',{name:'Market Analysis',exact:true}).waitFor({timeout:30000});
+                    await page.goForward();
+                    await hunter.waitFor({timeout:30000});
+                    await hunter.getByLabel('Latest observed quote').waitFor();
+                    await page.waitForFunction(()=>document.querySelector('.match-hunter .mh-market p')?.textContent?.includes('1,000 / 1,000'));
+                    assert.equal(await hunter.locator('.mh-digit').count(),10);
+                    assert.equal(await hunter.getByLabel('Scanned market').inputValue(),'R_100');
+                    await page.waitForFunction(()=>document.querySelector('.match-hunter .mh-market p')?.textContent?.includes('Streaming'));
+                    assert(matchStream,'Match Hunter public socket is available');
+                    emitMatchTick(3);
+                    await hunter.getByLabel('Upcoming predicted digits').waitFor({timeout:10000});
+                    assert.equal(await hunter.locator('.mh-setting-header .mh-setting-icon svg').count(),4);
+                    if(['refs/heads/feature/match-hunter/latency-diagnostics','refs/heads/feature/match-hunter/execution-comparison','refs/heads/feature/match-hunter/local-demo-recovery','refs/heads/feature/match-hunter/paired-demo-reports'].includes(process.env.GITHUB_REF)) {
+                      const diagnostics=hunter.locator('details').filter({has:page.getByText('Execution Diagnostics',{exact:true})});
+                      await diagnostics.locator('summary').click();
+                      assert(await diagnostics.getByRole('button',{name:'Run Latency Test (Demo)',exact:true}).isDisabled(),'Paper mode cannot initiate a demo broker diagnostic');
+                      await diagnostics.locator('summary').click();
+                      if(['refs/heads/feature/match-hunter/execution-comparison','refs/heads/feature/match-hunter/local-demo-recovery','refs/heads/feature/match-hunter/paired-demo-reports'].includes(process.env.GITHUB_REF)){
+                        const local=hunter.locator('details').filter({has:page.getByText('Engine B · execution diagnostics',{exact:true})});
+                        await local.locator('summary').click();
+                        assert(await local.getByRole('button',{name:'Run Local Latency Test (Demo)',exact:true}).isDisabled(),'Paper mode must not initiate independent broker purchases');
+                        if(['refs/heads/feature/match-hunter/local-demo-recovery','refs/heads/feature/match-hunter/paired-demo-reports'].includes(process.env.GITHUB_REF))assert(await local.getByRole('button',{name:'Run Local Recovery Test (Demo)',exact:true}).isDisabled(),'Paper mode must not initiate recovery purchases');
+                        await local.locator('summary').click();
+                      }
+                    }
+                    assert.equal(await hunter.locator('.mh-setting-prediction .mh-icon-prediction').count(),1);
+                    const recoverySettings=hunter.locator('.mh-recovery');
+                    await recoverySettings.locator('summary').click();
+                    const recoveryToggle=recoverySettings.getByRole('switch',{name:'Cumulative loss recovery',exact:true});
+                    const quickRecovery=hunter.getByRole('switch',{name:'Martingale recovery',exact:true});
+                    assert.equal(await recoveryToggle.getAttribute('aria-checked'),'true');
+                    assert.equal(await quickRecovery.getAttribute('aria-checked'),'true');
+                    await quickRecovery.click();
+                    assert.equal(await recoveryToggle.getAttribute('aria-checked'),'false');
+                    await recoveryToggle.click();
+                    assert.equal(await quickRecovery.getAttribute('aria-checked'),'true');
+                    const defaultUnlimited=recoverySettings.getByRole('switch',{name:'No recovery attempt limit',exact:true});
+                    assert.equal(await defaultUnlimited.getAttribute('aria-checked'),'true');
+                    assert.equal(await recoverySettings.getByLabel('Maximum recovery attempts (after initial miss)').count(),0);
+                    await defaultUnlimited.click();
+                    await recoverySettings.getByLabel('Maximum recovery attempts (after initial miss)').fill('7');
+                    await recoverySettings.getByLabel('Recovery profit target').selectOption('custom');
+                    await recoverySettings.getByLabel('Custom profit target (USD)').fill('2.50');
+                    await recoverySettings.getByLabel('Recovery cycle loss limit (optional)').fill('30');
+                    const unlimited=recoverySettings.getByRole('switch',{name:'No recovery attempt limit',exact:true});
+                    await unlimited.click();
+                    assert.equal(await unlimited.getAttribute('aria-checked'),'true');
+                    assert.equal(await recoverySettings.getByLabel('Maximum recovery attempts (after initial miss)').count(),0);
+                    await recoverySettings.getByLabel('Limit action').selectOption('pause');
+                    await unlimited.click();
+                    assert.equal(await recoverySettings.getByLabel('Maximum recovery attempts (after initial miss)').inputValue(),'7');
+                    assert.equal(await recoverySettings.getByLabel('Custom profit target (USD)').inputValue(),'2.50');
+                    await recoverySettings.getByLabel('Recovery profit target').selectOption('base');
+                    await recoveryToggle.click();
+                    assert.equal(await recoverySettings.getByLabel('Recovery profit target').count(),0);
+                    await recoveryToggle.click();
+                    assert.equal(await recoverySettings.getByLabel('Recovery profit target').inputValue(),'base');
+                    await page.screenshot({path:results+'/'+name+'-match-hunter-recovery.png'});
+                    await recoveryToggle.click();
+                    await recoverySettings.locator('summary').click();
+                    const settings=hunter.locator('.mh-risk');
+                    await settings.locator('summary').click();
+                    const takeToggle=settings.getByRole('switch',{name:'Enable take profit',exact:true});
+                    assert.equal(await takeToggle.getAttribute('aria-checked'),'false');
+                    await takeToggle.click();
+                    const manual=settings.getByRole('button',{name:/Manual Profit amount/});
+                    const wins=settings.getByRole('button',{name:/Round Wins Count wins/});
+                    assert.equal(await manual.getAttribute('aria-pressed'),'true');
+                    await settings.getByLabel('Target profit (USD)').fill('60');
+                    await wins.click();
+                    assert.equal(await manual.getAttribute('aria-pressed'),'false');
+                    assert.equal(await settings.getByLabel('Target profit (USD)').count(),0);
+                    await settings.getByLabel('Target winning rounds').fill('1');
+                    await manual.click();
+                    assert.equal(await settings.getByLabel('Target profit (USD)').inputValue(),'60');
+                    assert.equal(await settings.getByLabel('Target winning rounds').count(),0);
+                    await wins.click();
+                    assert.equal(await settings.getByLabel('Target winning rounds').inputValue(),'1');
+                    await takeToggle.click();
+                    assert.equal(await settings.getByLabel('Target winning rounds').count(),0);
+                    await takeToggle.click();
+                    await page.screenshot({path:results+'/'+name+'-match-hunter-take-profit.png'});
+                    await settings.getByRole('switch',{name:'Enable trailing profit stop'}).click();
+                    assert.equal(await settings.getByLabel('Activation profit (USD)').inputValue(),'10');
+                    assert.equal(await settings.getByLabel('Allowed drop (USD)').inputValue(),'3');
+                    const setup=hunter.locator('.mh-setting-setup');
+                    const balanceInput=setup.getByLabel('Virtual starting balance (USD)');
+                    await balanceInput.fill('100');
+                    assert.equal(await balanceInput.inputValue(),'100');
+                    const plan=setup.locator('.mh-paper-plan');
+                    await plan.getByLabel('Target consecutive misses').fill('5');
+                    await plan.getByRole('button',{name:'Use suggested stake'}).click();
+                    assert.equal(await setup.getByLabel('Base stake / digit').inputValue(),'1.66');
+                    await plan.getByLabel('Target consecutive misses').fill('10');
+                    await plan.getByRole('button',{name:'Use suggested stake'}).click();
+                    assert.equal(await setup.getByLabel('Base stake / digit').inputValue(),'0.83');
+                    await setup.getByLabel('Base stake / digit').fill('1');
+                    await hunter.getByLabel('Maximum rounds').fill('5');
+                    if(name==='mobile'){
+                      const dock=hunter.getByRole('group',{name:'Mobile execution controls'});
+                      const show=dock.getByRole('button',{name:/Show Reports/});
+                      const start=dock.locator('.mh-run');
+                      const assertDock=async()=>{
+                        const reportButton=dock.locator('.mh-open-reports');
+                        const a=await reportButton.boundingBox(),b=await start.boundingBox(),v=page.viewportSize();
+                        const diagnostics=JSON.stringify({reports:a,run:b,viewport:v});
+                        assert(a&&b&&a.x>=-1&&b.x>=-1&&a.y>=-1&&b.y>=-1&&a.x+a.width<=v.width+1&&b.x+b.width<=v.width+1&&a.y+a.height<=b.y+1&&b.y+b.height<=v.height+1,'Reports and Run must remain visible in order inside mobile viewport: '+diagnostics);
+                        for(const control of [reportButton,start]){
+                          assert(await control.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return hit===el||el.contains(hit);}), 'Mobile dock control is obscured: '+diagnostics);
+                        }
+                      };
+                      await assertDock();
+                      await hunter.locator('.mh-scroll-content').evaluate(el=>{el.scrollTop=el.scrollHeight;});
+                      await assertDock();
+                      await show.click();
+                      await hunter.getByRole('region',{name:'Match Hunter reports'}).waitFor();
+                      await assertDock();
+                      const footer=await dock.locator('.mh-report-footer').boundingBox();
+                      const reportButton=await dock.locator('.mh-open-reports').boundingBox();
+                      assert(footer&&reportButton&&footer.y+footer.height<=reportButton.y+1,'Report footer must appear above the navigation and execution buttons');
+                      await dock.getByRole('button',{name:/Back to Match Hunter/}).click();
+                      await hunter.getByLabel('Maximum rounds').waitFor();
+                      await assertDock();
+                    }
+                    const run=hunter.locator('.mh-run:visible');
+                    await run.click();
+                    emitMatchTick(4);
+                    await hunter.getByText('Running simulation · Waiting for next observed tick',{exact:true}).waitFor();
+                    const candidates=await hunter.getByLabel('Upcoming predicted digits').locator('span').allTextContents();
+                    emitMatchTick(Number(candidates[0]));
+                    await hunter.getByText('Simulation stopped · Winning rounds target reached',{exact:true}).waitFor();
+                    assert.equal(await hunter.locator('.mh-digit.predicted').count(),3);
+                    if(name==='mobile')await hunter.getByRole('button',{name:/Show Reports/}).click();
+                    const report=hunter.getByRole('region',{name:'Match Hunter reports'});
+                    const stopStatus=report.locator('.mh-run-status');
+                    assert.equal(await stopStatus.getAttribute('data-phase'),'stopped');
+                    await stopStatus.getByText('Bot stopped',{exact:true}).waitFor();
+                    await stopStatus.getByText('Winning rounds target reached',{exact:true}).waitFor();
+                    const goal=report.getByRole('region',{name:'Take profit progress'});
+                    await goal.getByText('1 / 1',{exact:true}).waitFor();
+                    await goal.getByText('Goal reached',{exact:true}).waitFor();
+                    assert.equal(await goal.getByRole('progressbar').getAttribute('value'),'1');
+                    await report.getByRole('button',{name:'Transactions',exact:true}).click();
+                    await report.getByText(/Balance after settlement:/).waitFor();
+                    await report.getByText(/Balance after settlement:.*106\.00/).waitFor();
+                    assert.equal(await report.locator('.mh-paper-legs small').count(),3);
+                    const headlines=report.locator('.mh-financial-headlines');
+                    assert.equal(await headlines.locator('article strong').first().textContent(),'+$6.00');
+                    assert.equal(await headlines.locator('article strong').last().textContent(),'+$6.00');
+                    assert.equal(await report.locator('.mh-transaction-leg[data-tone=positive]').count(),1);
+                    assert.equal(await report.locator('.mh-transaction-leg[data-tone=negative]').count(),2);
+                    await report.getByRole('button',{name:'Hide',exact:true}).click();
+                    assert.equal(await report.locator('.mh-transaction-leg').count(),0);
+                    await report.getByRole('button',{name:'Expand',exact:true}).click();
+                    assert.equal(await report.locator('.mh-transaction-leg').count(),3);
+
+                    await page.screenshot({path:results+'/'+name+'-match-hunter.png'});
+                    console.log('PASS '+name+' Match Hunter: public feed, prediction, trailing configuration, simulated settlement, reports');
+                  }
+                  if(name==='desktop' && ['refs/heads/feature/match-hunter/develop','refs/heads/feature/match-hunter/direct-buy-balance-plan','refs/heads/feature/match-hunter/latency-diagnostics','refs/heads/feature/match-hunter/execution-comparison','refs/heads/feature/match-hunter/local-demo-recovery','refs/heads/feature/match-hunter/paired-demo-reports'].includes(process.env.GITHUB_REF)){
+                    matchMode=false;
+                    await page.goto(origin+'/#bulk_trader',{waitUntil:'domcontentloaded'});
+                    const bulk=page.getByRole('region',{name:'Bulk Trader',exact:true});
+                    const toggle=bulk.locator('.bulk-trader__report-toggle');
+                    const market=bulk.locator('.bt-pinned-analysis');
+                    const config=bulk.locator('.bulk-trader__configuration');
+                    const slot=bulk.locator('.bt-desktop-report-slot');
+                    await toggle.waitFor({timeout:30000});
+                    for(const width of [1440,1024]){
+                      await page.setViewportSize({width,height:900});
+                      await page.waitForFunction(()=>document.querySelector('.bulk-trader__report-toggle')?.getAttribute('aria-expanded')==='false');
+                      const wide=await market.boundingBox();
+                      assert(wide,'Wide digit analysis is visible');
+                      await toggle.click();
+                      await page.waitForFunction(({wide})=>{
+                        const root=document.querySelector('.bulk-trader'),a=root?.querySelector('.bulk-trader__configuration')?.getBoundingClientRect(),b=root?.querySelector('.bt-pinned-analysis')?.getBoundingClientRect(),c=root?.querySelector('.bt-desktop-report-slot')?.getBoundingClientRect();
+                        return a&&b&&c&&a.right<=b.left+1&&b.right<=c.left+1&&c.width>=240&&b.width<wide-100&&c.right<=window.innerWidth+1;
+                      },{wide:wide.width});
+                      const panel=slot.locator('#bulk-reports-panel');
+                      await panel.getByRole('button',{name:'Transactions',exact:true}).click();
+                      await panel.getByRole('button',{name:'Journal',exact:true}).click();
+                      assert.equal(await panel.getByRole('button',{name:'Journal',exact:true}).getAttribute('aria-current'),'page');
+                      assert(await config.isVisible()&&await market.isVisible(),'Configuration and digits remain visible');
+                      assert.equal(await market.locator('.bt-live-digit').count(),10);
+                      await page.screenshot({path:results+'/bulk-desktop-'+width+'-reports.png'});
+                      await toggle.click();
+                      await page.waitForFunction(({wide})=>Math.abs(document.querySelector('.bt-pinned-analysis').getBoundingClientRect().width-wide)<3,{wide:wide.width});
+                      assert.equal(await panel.count(),0);
+                    }
+                    console.log('PASS desktop Bulk Trader: three columns, report tabs, expanded analysis at 1440 and 1024');
+                  }
+                  matchMode=false;
+                  if(name==='desktop')await page.setViewportSize({width:1440,height:900});
+                  // Custom Trader-specific visual regression: identical shared SVG and
+                  // computed circle styles, plus actual responsive workspace screenshots.
+                  await page.goto(origin+'/#bulk_trader',{waitUntil:'domcontentloaded'});
+                  const referenceDigits=page.locator('.bulk-trader .bt-live-digits:visible').first();
+                  await referenceDigits.waitFor({timeout:30000});
+                  const circleStyles=async digits=>digits.locator('.bt-live-digit').first().evaluate(el=>{
+                    const ring=el.querySelector('.bt-live-digit-ring'),track=el.querySelector('.bt-live-digit-track');
+                    const style=getComputedStyle(el),label=getComputedStyle(el.querySelector('b')),frequency=getComputedStyle(el.querySelector('small'));
+                    return {shape:style.borderRadius,aspect:style.aspectRatio,background:style.backgroundColor,
+                      shadow:style.boxShadow,ringViewBox:ring.getAttribute('viewBox'),
+                      trackRadius:track.getAttribute('r'),trackWidth:track.getAttribute('stroke-width'),
+                      trackStroke:getComputedStyle(track).stroke,labelFont:label.fontFamily,
+                      labelWeight:label.fontWeight,frequencyFont:frequency.fontFamily,
+                      frequencyWeight:frequency.fontWeight,width:el.getBoundingClientRect().width};
+                  });
+                  const reference=await circleStyles(referenceDigits);
+                  await referenceDigits.screenshot({path:results+'/'+name+'-bulk-digits-reference.png'});
+                  await page.goto(origin+'/#custom_trader',{waitUntil:'domcontentloaded'});
+                  const custom=page.getByRole('region',{name:'Custom Trader',exact:true});
+                  const customDigits=custom.locator('.ct-market-panel .bt-live-digits');
+                  await customDigits.waitFor({timeout:30000});
+                  assert.equal(await customDigits.locator('.bt-live-digit').count(),10);
+                  const actual=await circleStyles(customDigits);
+                  const {width:referenceWidth,...referenceStyle}=reference;
+                  const {width:actualWidth,...actualStyle}=actual;
+                  assert.deepEqual(actualStyle,referenceStyle,'Shared circle geometry, palette, shadow and typography must match Bulk Trader');
+                  if(name==='mobile')assert(Math.abs(referenceWidth-actualWidth)<1,'Mobile digit diameter differs: '+JSON.stringify({referenceWidth,actualWidth}));
+                  await customDigits.screenshot({path:results+'/'+name+'-custom-digits.png'});
+                  if(name==='desktop'){
+                    const a=await custom.locator('.custom-trader__configuration').boundingBox();
+                    const b=await custom.locator('.custom-trader__market-column').boundingBox();
+                    const c=await custom.locator('.custom-trader__activity').boundingBox();
+                    assert(a&&b&&c&&a.x+a.width<=b.x+1&&b.x+b.width<=c.x+1,'Custom Trader columns overlap');
+                  } else {
+                    const start=custom.locator('.ct-mobile-start:visible');
+                    const rect=await start.boundingBox(),v=page.viewportSize();
+                    assert(rect&&rect.y>=0&&rect.y+rect.height<=v.height+1,'Custom Trader Start is outside viewport');
+                    await custom.getByRole('button',{name:/Show Reports/}).click();
+                    const dialog=page.locator('.bulk-reports__fullscreen--custom-trader');
+                    await dialog.waitFor();
+                    for(const tab of ['Summary','Transactions','Journal']) {
+                      await dialog.getByRole('button',{name:tab,exact:true}).click();
+                      assert.equal(await dialog.getByRole('button',{name:tab,exact:true}).getAttribute('aria-current'),'page');
+                    }
+                    await page.screenshot({path:results+'/'+name+'-custom-reports.png'});
+                    await dialog.getByRole('button',{name:'Back to trading'}).click();
+                  }
+                  await page.screenshot({path:results+'/'+name+'-custom-workspace.png'});
+                  console.log('PASS '+name+' Custom Trader digit geometry and workspace: '+JSON.stringify({reference,actual}));
+                  if(process.env.GITHUB_REF==='refs/heads/feature/manual-trader/workspace'){
+                    await page.goto(origin+'/#manual_trader',{waitUntil:'domcontentloaded'});
+                    const manual=page.getByRole('main',{name:'Manual Trader',exact:true});
+                    await manual.waitFor({timeout:30000});
+                    const chart=manual.getByRole('region',{name:'Live market chart'});
+                    const digits=chart.locator('.bt-live-digits');
+                    await digits.waitFor({timeout:30000});
+                    assert.equal(await digits.locator('.bt-live-digit').count(),10);
+                    const manualCircle=await circleStyles(digits);
+                    const {width:manualWidth,...manualStyle}=manualCircle;
+                    assert.deepEqual(manualStyle,referenceStyle,'Manual Trader must reuse Bulk Trader circle geometry, colors, typography and shadows');
+                    if(name==='mobile')assert(Math.abs(referenceWidth-manualWidth)<1,'Manual Trader mobile circle diameter differs');
+                    const chartBox=await chart.locator('.mt-chart__viewport').boundingBox();
+                    const digitBox=await digits.boundingBox();
+                    assert(chartBox&&chartBox.height>=180&&digitBox&&digitBox.y>=chartBox.y+chartBox.height-1,'Digit circles must be below a usable chart viewport');
+                    await digits.screenshot({path:results+'/'+name+'-manual-digits.png'});
+                    const even=manual.getByRole('button',{name:'Even',exact:true}),odd=manual.getByRole('button',{name:'Odd',exact:true});
+                    assert(await even.isDisabled()&&await odd.isDisabled(),'Disconnected fixture must never enable purchases');
+                    const fits=async control=>{
+                      const b=await control.boundingBox(),v=page.viewportSize();
+                      assert(b&&b.x>=-1&&b.y>=0&&b.x+b.width<=v.width+1&&b.y+b.height<=v.height+1,'Manual Trader control outside viewport: '+JSON.stringify(b));
+                      assert(await control.evaluate(el=>{const b=el.getBoundingClientRect();const hit=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);return hit===el||el.contains(hit);}), 'Manual Trader control covered');
+                    };
+                    await fits(even);await fits(odd);
+                    if(name==='desktop'){
+                      for(const width of [1440,1024]){
+                        await page.setViewportSize({width,height:900});
+                        await page.waitForFunction(()=>{
+                          const root=document.querySelector('main.manual-trader');
+                          const a=root?.querySelector('.mt-chart')?.getBoundingClientRect(),b=root?.querySelector('.mt-controls')?.getBoundingClientRect(),c=root?.querySelector('.mt-reports')?.getBoundingClientRect();
+                          return a&&b&&c&&a.right<=b.left+1&&b.right<=c.left+1&&c.right<=window.innerWidth+1;
+                        });
+                        await fits(even);await fits(odd);
+                        await page.screenshot({path:results+'/manual-desktop-'+width+'.png'});
+                      }
+                      await page.setViewportSize({width:1440,height:900});
+                      const reports=manual.getByRole('complementary',{name:'Trading reports'});
+                      for(const tab of ['Transactions','Journal','Summary']){
+                        await reports.getByRole('button',{name:tab,exact:true}).click();
+                        assert.equal(await reports.getByRole('button',{name:tab,exact:true}).getAttribute('aria-current'),'page');
+                        assert(await reports.locator('.mt-report-footer').isVisible());
+                      }
+                    }else{
+                      const scroller=manual.locator('.mt-workspace-scroll');
+                      const show=manual.getByRole('button',{name:/Show Reports/});
+                      await fits(show);
+                      await scroller.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+                      await fits(even);await fits(odd);await fits(show);
+                      const stake=manual.getByRole('spinbutton',{name:'Stake amount'});
+                      await stake.fill('3.5');
+                      await show.click();
+                      const dialog=page.getByRole('dialog',{name:'Manual Trader reports'});
+                      await dialog.waitFor();
+                      for(const tab of ['Transactions','Journal','Summary']){
+                        await dialog.getByRole('button',{name:tab,exact:true}).click();
+                        assert.equal(await dialog.getByRole('button',{name:tab,exact:true}).getAttribute('aria-current'),'page');
+                        assert(await dialog.locator('.mt-report-footer').isVisible());
+                        await page.screenshot({path:results+'/manual-mobile-'+tab.toLowerCase()+'.png'});
+                      }
+                      await dialog.getByRole('button',{name:'Back to trading'}).click();
+                      assert.equal(await stake.inputValue(),'3.5','Report navigation must preserve stake');
+                      await fits(even);await fits(show);
+                    }
+                    await manual.getByRole('button',{name:'Contract type: Even / Odd'}).click();
+                    await manual.getByRole('searchbox',{name:'Search contract families'}).fill('over');
+                    await manual.getByRole('button',{name:'Over / Under',exact:true}).click();
+                    await manual.getByRole('button',{name:'Select digit 9'}).click();
+                    assert(await manual.getByText(/Over 9 is unavailable/).isVisible());
+                    assert(await manual.getByRole('button',{name:'Over',exact:true}).isDisabled());
+                    await page.screenshot({path:results+'/'+name+'-manual-over-under.png'});
+                    await page.evaluate(()=>document.body.classList.add('theme--dark'));
+                    await page.screenshot({path:results+'/'+name+'-manual-dark.png'});
+                    await page.evaluate(()=>document.body.classList.remove('theme--dark'));
+                    console.log('PASS '+name+' Manual Trader: chart geometry, shared digits, disabled anonymous purchases, responsive dock, report navigation and state preservation');
+                  }
+                  await page.goto(origin+'/#signals',{waitUntil:'domcontentloaded'});
+                  const signals=page.getByRole('main',{name:'Signals workspace'});
+                  await signals.getByRole('heading',{name:'Signal Hub',exact:true}).waitFor({timeout:30000});
+                  await page.screenshot({path:results+'/'+name+'-signal-hub.png'});
+                  await signals.getByRole('button',{name:'Signal Trader',exact:true}).click();
+                  const monitor=signals.locator('.st-monitor'),layout=signals.locator('.st-layout');
+                  await monitor.waitFor();
+                  const run=signals.locator('.st-execution:visible .sh-primary');
+                  const reports=signals.locator('.st-report-toggle:visible');
+                  const assertVisible=async(control)=>{
+                    const r=await control.boundingBox(),v=page.viewportSize();
+                    assert(r&&r.x>=-1&&r.y>=-1&&r.x+r.width<=v.width+1&&r.y+r.height<=v.height+1,'Control outside viewport '+JSON.stringify({r,v}));
+                    assert(await control.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return hit===el||el.contains(hit);}), 'Control obscured');
+                  };
+                  assert(await run.isDisabled(),'No real or paper run without a qualifying signal');
+                  await assertVisible(run);
+                  if(name==='mobile'){await layout.evaluate(el=>{el.scrollTop=el.scrollHeight;});await assertVisible(run);}
+                  await reports.click();
+                  const report=signals.getByRole('complementary',{name:'Trading reports'});
+                  await report.waitFor();
+                  for(const tab of ['Summary','Transactions','Journal']){
+                    await report.getByRole('button',{name:tab,exact:true}).click();
+                    assert(await report.getByRole('group',{name:'Persistent session metrics'}).isVisible());
+                  }
+                  await assertVisible(run);
+                  if(name==='desktop'){
+                    const a=await signals.locator('.st-config').boundingBox(),b=await monitor.boundingBox(),c=await report.boundingBox();
+                    assert(a&&b&&c&&a.x+a.width<=b.x+1&&b.x+b.width<=c.x+1,'Three desktop columns must not overlap');
+                  }else assert(!(await monitor.isVisible()),'Mobile reports must replace market workspace');
+                  await page.screenshot({path:results+'/'+name+'-signal-reports.png'});
+                  await signals.locator('.st-report-toggle:visible').click();
+                  await assertVisible(run);
+                  await page.screenshot({path:results+'/'+name+'-signal-trader.png'});
+                  // Exercise scoped dark palette independently of persisted app preferences.
+                  await signals.evaluate(el=>el.closest('main')?.parentElement?.classList.add('theme--dark'));
+                  assert.equal(await signals.evaluate(el=>getComputedStyle(el).getPropertyValue('--sh-canvas').trim()),'#0f172a');
+                  await page.screenshot({path:results+'/'+name+'-signal-trader-dark.png'});
+                  console.log('PASS '+name+' Signals: responsive dock, report navigation and dark palette');
+                  assert.equal(unsafe.length,0,'No authorization or trade operations may be requested');
+                  console.log('PASS '+name+' browser: initial Start visibility, fixed recovery, mixed sequence, exit and sizing');
+                } catch(e) {
+                  failures++;
+                  console.error('FAIL '+name+' browser: '+e.stack);
+                  console.error('Browser diagnostics:\n'+messages.slice(-40).join('\n'));
+                  console.error('Visible page: '+(await page.locator('body').innerText({timeout:5000}).catch(()=>'' )).slice(0,1500));
+                  await page.screenshot({path:results+'/'+name+'-failure.png'}).catch(()=>{});
+                } finally {
+                  require('node:fs').writeFileSync(results+'/'+name+'-browser.log',messages.join('\n'));
+                  await context.close();
+                }
+              }
+            } finally { await browser.close(); }
+            if(failures) process.exitCode=1;
+          })().catch(e=>{console.error(e);process.exitCode=1;});
+          JS
+      - name: Preserve browser screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: analysis-browser-smoke-results
+          path: ${{ runner.temp }}/analysis-browser-results
+          if-no-files-found: warn
+      # Historical baseline is evidence only; the current-branch tests above remain a hard gate.
+      - name: Compare five failing legacy suites against existing production baseline
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASELINE="$RUNNER_TEMP/analysis-production-baseline"
+          git worktree add --detach "$BASELINE" 24e0e095bf76c4ad6229383e1e059490ac3e6e9b
+          ln -s "$GITHUB_WORKSPACE/node_modules" "$BASELINE/node_modules"
+          trap 'git worktree remove --force "$BASELINE"' EXIT
+          cd "$BASELINE"
+          node "$GITHUB_WORKSPACE/node_modules/jest/bin/jest.js" --ci --runInBand --coverage=false --json --outputFile="$RUNNER_TEMP/baseline-tests.json" --runTestsByPath \
+            src/features/digit-analyzer/__tests__/digit-analyzer.test.tsx \
+            src/features/digit-analyzer/__tests__/digit-pattern-dashboard.test.tsx \
+            src/features/digit-analyzer/__tests__/dashboard-statistics-integration.test.tsx \
+            src/features/digit-analyzer/__tests__/next-digit-admin-ui.test.tsx \
+            src/features/digit-analyzer/__tests__/next-digit-admin-paper.test.js
+      - name: Preserve baseline results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-baseline-test-results
+          path: ${{ runner.temp }}/baseline-tests.json
+          if-no-files-found: warn

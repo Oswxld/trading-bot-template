@@ -1,3 +1,4 @@
+import { notifyTradingExecutionError } from '@/services/trading-execution-errors';
 import { action, computed, makeObservable, observable, reaction, runInAction } from 'mobx';
 import { botNotification } from '@/components/bot-notification/bot-notification';
 import { notification_message } from '@/components/bot-notification/bot-notification-utils';
@@ -190,7 +191,7 @@ export default class RunPanelStore {
             // Recreate it and wait for local authorization instead of
             // telling users to restart their Admin Test Kit session.
             if (!isAdminTestTransportReady(api_base) && !(await api_base.ensureAdminTestSession())) {
-                this.showErrorMessage('Simulated connection could not recover. Reload the page and retry.');
+                this.showErrorMessage('Connection could not recover. Reload the page and retry.');
                 return;
             }
             if (!isAdminTestSessionReady(api_base) ||
@@ -199,10 +200,11 @@ export default class RunPanelStore {
             }
             if (!isAdminTestSessionReady(api_base) ||
                 !client.is_logged_in || client.loginid !== api_base.account_id) {
-                this.showErrorMessage('Simulated account could not initialize. Re-enter Admin Test Mode.');
+                this.showErrorMessage('Account could not initialize. Please retry.');
                 return;
             }
         } else if (!client.is_logged_in) {
+            notifyTradingExecutionError('Bot Builder', 'Sign in to your Deriv account before running the bot.');
             this.showLoginDialog();
             return;
         }
@@ -222,6 +224,7 @@ export default class RunPanelStore {
         if (!is_simulated) this.registerBotListeners();
 
         if (!this.dbot.shouldRunBot()) {
+            notifyTradingExecutionError('Bot Builder', 'Bot validation did not pass. Check the highlighted blocks and required trade settings before running.');
             if (!is_simulated) this.unregisterBotListeners();
             return;
         }
@@ -247,7 +250,7 @@ export default class RunPanelStore {
             try {
                 await this.dbot.initializeInterpreter();
             } catch (error) {
-                this.showErrorMessage('Could not initialize simulated Bot Builder ticks. Retry Run.');
+                this.showErrorMessage('Could not initialize Bot Builder ticks. Retry Run.');
                 return;
             }
             this.registerBotListeners();
@@ -268,7 +271,7 @@ export default class RunPanelStore {
             this.setContractStage(contract_stages.STARTING);
             if (is_presentation) {
                 void this.demo_runner?.start().catch(error => {
-                    this.showErrorMessage((error as Error).message || 'Presentation simulation failed to start.');
+                    this.showErrorMessage((error as Error).message || 'Bot failed to start.');
                     this.demo_runner?.stop();
                 });
             } else {
@@ -790,6 +793,7 @@ export default class RunPanelStore {
 
         const { journal } = this.root_store;
         const { ui } = this.core;
+        notifyTradingExecutionError('Bot Builder', processedMessage);
         journal.onError(processedMessage);
         if (journal.journal_filters.some(filter => filter === MessageTypes.ERROR)) {
             this.toggleDrawer(true);

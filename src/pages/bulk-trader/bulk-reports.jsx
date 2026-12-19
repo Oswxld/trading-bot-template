@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import AnalysisSessionMonitor from './analysis-session-monitor';
+import AnalysisPerformanceSummary, { AnalysisFinancialHeadlines } from './analysis-performance-summary';
 import AnalysisWallet from './analysis-wallet';
+import CustomFinancialHeadlines from '../custom-trader/custom-financial-headlines';
+import { AnalysisTransactions, AnalysisJournal, AnalysisTransactionFooter, CustomTransactionFooter } from './analysis-activity';
+import BulkTransactionFooter from './bulk-transaction-footer';
+import {bulkReportRows} from './bulk-report-model.mjs';
 import './analysis-session-monitor.scss';
 import DraggableResizeWrapper from '@/components/draggable/draggable-resize-wrapper';
 import { StatisticsSummary } from '@/components/run-panel/run-panel';
@@ -71,11 +76,11 @@ const confirmedPrice = item => hasValue(item.price) &&
 const isSettled = item => ['won', 'lost'].includes(item.status);
 
 const formatGMT = timestamp => {
-    if (!timestamp) return '—';
+    if (!timestamp) return '-';
     const parsed = new Date(timestamp);
     return Number.isFinite(parsed.getTime())
         ? `${parsed.toISOString().slice(0, 19).replace('T', ' ')} GMT`
-        : '—';
+        : '-';
 };
 
 const Field = ({ value, loading, label, className = '' }) => (
@@ -85,13 +90,13 @@ const Field = ({ value, loading, label, className = '' }) => (
             ? <span className='bulk-reports__pending' aria-label={label || 'Waiting for Deriv'}>
                 <TransactionFieldLoader />
             </span>
-            : <span className='bulk-reports__missing'>—</span>
+            : <span className='bulk-reports__missing'>-</span>
 );
 
 const ProfitField = ({ item, currency, detailed = false }) => {
     if (isSettled(item)) {
         const result = Number(item.profit);
-        if (!Number.isFinite(result)) return '—';
+        if (!Number.isFinite(result)) return '-';
         return (
             <span className={item.status === 'won' ? 'bulk-reports__profit' : 'bulk-reports__loss'}>
                 {result > 0 ? '+' : ''}{result.toFixed(2)}{detailed ? '' : ` ${currency}`}
@@ -105,7 +110,7 @@ const ProfitField = ({ item, currency, detailed = false }) => {
         {item.status === 'unconfirmed' ? 'Unconfirmed'
             : item.status === 'failed' ? 'Failed'
             : item.status === 'skipped' ? 'Skipped'
-            : '—'}
+            : '-'}
     </span>;
 };
 
@@ -134,11 +139,30 @@ const SpotLine = ({ value, entry, loading }) => (
     </div>
 );
 
-const TradesTable = ({ records, currency, detailed = false }) => (
+const ReportIcon = ({ name }) => <svg aria-hidden='true' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.7' strokeLinecap='round' strokeLinejoin='round'>
+    {name === 'download' ? <path d='M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5'/> : name === 'detail' ? <><rect x='3' y='4' width='18' height='16' rx='2'/><path d='M3 9h18M9 9v11'/></> : name === 'journal' ? <><rect x='5' y='3' width='14' height='18' rx='2'/><path d='M9 8h6M9 12h6M9 16h4'/></> : <><path d='M4 7h16M4 12h16M4 17h16'/><circle cx='7' cy='7' r='1'/></>}
+</svg>;
+const ReportEmpty = ({ journal = false }) => <div className='ct-report-empty'>
+    <ReportIcon name={journal ? 'journal' : 'transactions'}/>
+    <strong>{journal ? 'No journal entries yet' : 'No transactions yet'}</strong>
+    <p>{journal ? 'Run events and status messages will appear here.' : 'Contract purchases, entry and exit spots, and confirmed results will appear here when a run starts.'}</p>
+</div>;
+const tradeStatuses = {
+    quoting: ['Quoting', 'pending'], buying: ['Purchasing', 'pending'],
+    open: ['Open', 'pending'], won: ['Won', 'positive'], lost: ['Lost', 'negative'],
+    unconfirmed: ['Unconfirmed', 'warning'], failed: ['Failed', 'negative'],
+    skipped: ['Skipped', 'neutral'],
+};
+const TradeStatus = ({ item }) => {
+    const [label, tone] = tradeStatuses[item.status] || [item.status || 'Unknown', 'neutral'];
+    return <span className='ct-report-status' data-tone={tone} title={item.reason || label}>{label}</span>;
+};
+
+const TradesTable = ({ records, currency, detailed = false, custom = false }) => (
     <div className='bulk-reports__table-scroll'>
         <table className={`bulk-reports__table${detailed
             ? ' bulk-reports__table--detailed'
-            : ' bulk-reports__table--compact'}`}>
+            : ' bulk-reports__table--compact'}${custom ? ' ct-report-table' : ''}`}>
             <thead>
                 {detailed ? (
                     <tr>
@@ -150,10 +174,11 @@ const TradesTable = ({ records, currency, detailed = false }) => (
                         <th scope='col'>Exit spot</th>
                         <th scope='col'>Buy price</th>
                         <th scope='col'>Profit/Loss</th>
+                        {custom && <th scope='col'>Status</th>}
                     </tr>
                 ) : (
                     <tr>
-                        <th scope='col'>Type</th>
+                        <th scope='col'>{custom ? 'Market / contract' : 'Type'}</th>
                         <th scope='col'>Entry/Exit spot</th>
                         <th scope='col'>Buy price and P/L</th>
                     </tr>
@@ -161,8 +186,8 @@ const TradesTable = ({ records, currency, detailed = false }) => (
             </thead>
             <tbody>
                 {records.length === 0 ? (
-                    <tr><td colSpan={detailed ? 8 : 3} className='bulk-reports__empty'>
-                        No bulk trade transactions yet.
+                    <tr><td colSpan={detailed ? (custom ? 9 : 8) : 3} className='bulk-reports__empty'>
+                        {custom ? <ReportEmpty/> : 'No bulk trade transactions yet.'}
                     </td></tr>
                 ) : records.map(item => (
                     <tr key={item.localId || item.contractId || item.number}
@@ -184,10 +209,17 @@ const TradesTable = ({ records, currency, detailed = false }) => (
                                     loading={isBulkRowAwaitingData(item)} label='Waiting for exit spot' /></td>
                                 <td><PriceField item={item} currency={currency} detailed /></td>
                                 <td><ProfitField item={item} currency={currency} detailed /></td>
+                                {custom && <td><TradeStatus item={item}/></td>}
                             </>
                         ) : (
                             <>
-                                <td><IconPair item={item} /></td>
+                                <td><IconPair item={item} />
+                                    {custom && <div className='ct-report-contract-meta'>
+                                        <strong>{item.contractType || 'Unknown contract'}</strong>
+                                        <small>{item.symbolName || item.symbol || 'Unknown market'}</small>
+                                        <TradeStatus item={item}/>
+                                    </div>}
+                                </td>
                                 <td className='bulk-reports__spot-lines'>
                                     <SpotLine entry value={item.entrySpot}
                                         loading={isBulkRowAwaitingData(item)} />
@@ -209,7 +241,7 @@ const TradesTable = ({ records, currency, detailed = false }) => (
 
 export { TradesTable };
 
-const exportCsv = (records, currency) => {
+const exportCsv = (records, currency, custom = false) => {
     const columns = ['Timestamp', 'Reference', 'Market', 'Trade type', 'Entry spot', 'Exit spot', 'Buy price', 'Profit/Loss', 'Status', 'Error'];
     const rows = records.map(item => [
         item.timestamp ? new Date(item.timestamp).toISOString() : '',
@@ -222,15 +254,36 @@ const exportCsv = (records, currency) => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `bulk-trader-${currency}-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `${custom ? 'custom-trader' : 'bulk-trader'}-${currency}-${new Date().toISOString().slice(0, 10)}.csv`;
     document.body.appendChild(link);
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
 };
 
-function BulkReports({ records, journal, accountId, currency, balance, isRunning, onReset, reportsOpen, onReportsToggle, reportTitle = 'Bulk Trader Reports', emptyMessage = 'No bulk trades yet. Select an account and place a trade to see its summary.', inline = false, simulated = false, analysisSession = null, expandRequest = 0, terminalSessionPanel = null, terminalLayout = false, terminalMobile = false, terminalSessionKey = null, terminalMobileSummary = null, simpleLayout = false, softTraderTheme = false, mobileInitialSection = 0, onStop = null, stopLabel = '', resetMessage = 'Reset the bulk trader report for this account? This only clears this website\'s local report. Deriv account statements are not changed.' }) {
+function BulkReports({ records, journal, accountId, currency, balance, isRunning, onReset, reportsOpen, onReportsToggle, reportTitle = 'Bulk Trader Reports', emptyMessage = 'No bulk trades yet. Select an account and place a trade to see its summary.', inline = false, embeddedMobile = false, simulated = false, analysisSession = null, expandRequest = 0, terminalSessionPanel = null, terminalLayout = false, terminalMobile = false, terminalSessionKey = null, terminalMobileSummary = null, simpleLayout = false, bulkClayPerformance = false, bulkClayReports = false, bulkRun = null, bulkFinancialHeadlines = null, customTraderLayout = false, customTraderPerformance = false, customTraderClayReports = false, customTraderRun = null, customTraderSessionPnl = null, workspaceVisible = true, analysisClayLayout = false, analysisExport = null, softTraderTheme = false, mobileInitialSection = 0, desktopSummaryRequest = 0, mobileFooter = null, onStop = null, stopLabel = '', resetMessage = 'Reset the bulk trader report for this account? This only clears this website\'s local report. Deriv account statements are not changed.' }) {
     const [active, setActive] = useState(0);
+    const [,refreshPerformance]=useState(0);
+    const clayAnalysis=analysisClayLayout&&!!analysisSession;
+    const clayCustom=customTraderLayout&&customTraderClayReports;
+    const clayBulk=bulkClayPerformance&&bulkClayReports;
+    const bulkCurrent=clayBulk&&!!bulkRun?.id;
+    const customCurrent=clayCustom&&!!customTraderRun?.id;
+    useEffect(()=>{if(clayCustom)setRetainedTransactionHistory(false);},[clayCustom,customTraderRun?.id]);
+    const [retainedTransactionHistory,setRetainedTransactionHistory]=useState(false);
+    useEffect(()=>{if(clayBulk)setRetainedTransactionHistory(false);},[clayBulk,bulkRun?.id]);
+    // Only a new explicit desktop execution selects Summary. Live updates and
+    // manual hide/reopen never reset the tab or interrupt the trading engine.
+    useEffect(()=>{
+        if(!clayBulk||terminalMobile||!desktopSummaryRequest)return;
+        setActive(0);setDetail(false);setShowInfo(false);
+    },[desktopSummaryRequest,clayBulk,terminalMobile]);
+    const bulkReport=clayBulk?bulkReportRows(records,bulkRun?.id,retainedTransactionHistory):null;
+    const currentTransactionScope=clayAnalysis&&analysisSession.hasCurrent&&!retainedTransactionHistory;
+    const transactionScope=currentTransactionScope?'Current session':'Retained history';
+    const transactionRows=currentTransactionScope?[...(analysisSession.rows||[])].reverse():records;
+    const customScope=customCurrent&&!retainedTransactionHistory?'Current session':'Retained history';
+    const customRows=customScope==='Current session'?records.filter(row=>row.localId?.startsWith(customTraderRun.id+':')):records;
     const [detail, setDetail] = useState(false);
     const [maximized, setMaximized] = useState(false);
     const [showInfo, setShowInfo] = useState(false);
@@ -246,22 +299,27 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
     const mobileCollapsed = terminalMobile && !simpleLayout && !maximized;
     const mobileStats = terminalMobileSummary || {profit:0,confirmed:0,settled:0,open:0,total:0,completed:0};
     const mobileProfit = Number(mobileStats.profit);
-    const mobileProfitText = (mobileProfit > 0 ? '+' : '') + (Number.isFinite(mobileProfit) ? mobileProfit.toFixed(2) : '—') + ' ' + currency;
+    const mobileProfitText = (mobileProfit > 0 ? '+' : '') + (Number.isFinite(mobileProfit) ? mobileProfit.toFixed(2) : '-') + ' ' + currency;
     useEffect(() => {
-        if (!analysisSession || !expandRequest) return;
+        if (!analysisSession || !expandRequest || !workspaceVisible) return;
         setActive(0);
-        setMaximized(true);
+        setMaximized(!clayAnalysis || (typeof window !== 'undefined' && window.innerWidth<=750));
         setDetail(false);
         setShowInfo(false);
         // Only an explicit Run request expands and selects Summary again.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [expandRequest]);
-    const expandedAnalysis = !!analysisSession && maximized && reportsOpen;
+    const expandedAnalysis = workspaceVisible && !!analysisSession && maximized && reportsOpen;
     const [viewport, setViewport] = useState(null);
     const mobileDialogRef = useRef(null);
     const closeMobileRef = useRef(onReportsToggle);
+    const bulkInfoRef=useRef(null);
+    const bulkInfoOpenRef=useRef(false);
+    bulkInfoOpenRef.current=clayBulk&&fullMobile&&showInfo;
     closeMobileRef.current=onReportsToggle;
     const fullscreen = expandedAnalysis || fullMobile;
+    const clayDialog=clayAnalysis&&expandedAnalysis;
+    const modalReport=fullMobile||clayDialog;
     useEffect(() => {
         if (!fullscreen || typeof window === 'undefined') return;
         const v = window.visualViewport;
@@ -272,25 +330,39 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
         return () => { window.removeEventListener('resize',update); v?.removeEventListener('resize',update); v?.removeEventListener('scroll',update); };
     }, [fullscreen]);
     useEffect(()=>{
-        if(!fullMobile)return;
+        if(!modalReport)return;
         const previous=document.activeElement;
         const root=document.getElementById('root');
+        const bodyOverflow=document.body.style.overflow;
+        if(clayBulk&&fullMobile)document.body.style.overflow='hidden';
         const wasInert=root?.inert;
         if(root)root.inert=true;
         const dialog=mobileDialogRef.current;
-        dialog?.querySelector('button')?.focus();
+        (dialog?.querySelector('button:not(:disabled)')||dialog)?.focus();
         const onKey=event=>{
-            if(event.key==='Escape'){event.preventDefault();closeMobileRef.current(false);}
+            if(event.key==='Escape'){event.preventDefault();if(bulkInfoOpenRef.current){setShowInfo(false);return;}if(clayDialog)setMaximized(false);else closeMobileRef.current(false);}
             if(event.key==='Tab'&&dialog){
-                const controls=[...dialog.querySelectorAll('button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), [tabindex="0"]')].filter(node=>!node.closest('[hidden]'));
+                const focusScope=bulkInfoOpenRef.current&&bulkInfoRef.current?bulkInfoRef.current:dialog;
+                const selector=clayBulk?'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex="0"]':'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), [tabindex="0"]';
+                const controls=[...focusScope.querySelectorAll(selector)].filter(node=>!node.closest('[hidden],[inert]')&&node.getClientRects().length>0);
+                if(clayBulk&&controls.length&&!focusScope.contains(document.activeElement)){event.preventDefault();(event.shiftKey?controls.at(-1):controls[0]).focus();return;}
                 if(!controls.length){event.preventDefault();dialog.focus();return;}
                 if(event.shiftKey&&document.activeElement===controls[0]){event.preventDefault();controls.at(-1).focus();}
                 else if(!event.shiftKey&&document.activeElement===controls.at(-1)){event.preventDefault();controls[0].focus();}
             }
         };
         document.addEventListener('keydown',onKey);
-        return ()=>{document.removeEventListener('keydown',onKey);if(root)root.inert=wasInert||false;if(previous?.isConnected)previous.focus();};
-    },[fullMobile]);
+        return ()=>{document.removeEventListener('keydown',onKey);if(root)root.inert=wasInert||false;if(clayBulk&&fullMobile)document.body.style.overflow=bodyOverflow;if(previous?.isConnected)previous.focus();};
+    },[modalReport,clayDialog,clayBulk,fullMobile]);
+    useEffect(()=>{
+        if(!clayBulk||!fullMobile||!showInfo)return;
+        const previous=document.activeElement;
+        const panel=mobileDialogRef.current?.querySelector('.bt-clay-reports');
+        const wasInert=panel?.inert;
+        if(panel)panel.inert=true;
+        bulkInfoRef.current?.querySelector('button')?.focus();
+        return ()=>{if(panel)panel.inert=wasInert||false;if(previous?.isConnected)previous.focus();};
+    },[clayBulk,fullMobile,showInfo]);
     useEffect(()=>{
         if(!terminalMobile||!simpleLayout)return;
         if(fullMobile)setActive([0,1,2].includes(mobileInitialSection)?mobileInitialSection:0);
@@ -313,6 +385,10 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
     const sections = ['Summary', 'Transactions', 'Journal'];
     const overall = simpleLayout ? getSessionMetrics(records.map(row=>({...row,sessionId:'overall-report'})), 'overall-report') : null;
     const profitText = value => (value>0?'+':'')+amount(value,currency);
+    // Match Custom Trader's existing amount precision in both financial headlines.
+    const headlineMoney = value => value == null || !Number.isFinite(Number(value)) ? '—'
+        : (Number(value) > 0 ? '+' : '') + Number(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 8 }) + ' ' + currency;
+    const headlineTone = value => Number(value) > 0 ? 'positive' : Number(value) < 0 ? 'negative' : 'neutral';
 
     const onClear = () => {
         if (isRunning) return;
@@ -327,23 +403,29 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
     // The tabs, stats and draggable detail modal are still the same experience.
     const content = (
         <>
+            {clayAnalysis && !reportsOpen && <><AnalysisFinancialHeadlines session={analysisSession} currency={currency} simulated={simulated}/><button type='button' className='ac-report-reopen' onClick={()=>onReportsToggle(true)}>Show reports · Summary / Transactions / Journal</button></>}
             {reportsOpen && <aside
                 id='bulk-reports-panel'
-                className={`bulk-reports__panel${maximized && !terminalMobile ? ' bulk-reports__panel--maximized' : ''}${analysisSession ? ' quant-analysis-report' : ''}${terminalLayout ? ' bulk-reports__panel--terminal' : ''}${terminalMobile ? (mobileCollapsed ? ' bulk-reports__panel--terminal-mobile-collapsed' : ' bulk-reports__panel--terminal-mobile-expanded') : ''}`}
+                className={`bulk-reports__panel${customTraderLayout ? ' bulk-reports__panel--custom-trader' : ''}${clayCustom?' ct-clay-reports'+(active===1?' ct-clay-transactions-active':''):''}${clayBulk?' bt-clay-reports'+(active===1?' bt-clay-transactions-active':''):''}${maximized && !terminalMobile ? ' bulk-reports__panel--maximized' : ''}${analysisSession ? ' quant-analysis-report' : ''}${clayAnalysis ? ' ac-analysis-report'+(active===1?' ac-analysis-transactions-active':'') : ''}${terminalLayout ? ' bulk-reports__panel--terminal' : ''}${terminalMobile ? (mobileCollapsed ? ' bulk-reports__panel--terminal-mobile-collapsed' : ' bulk-reports__panel--terminal-mobile-expanded') : ''}`}
                 aria-label={reportTitle}
                 style={inline && !maximized ? {
                     position: 'relative', inset: 'auto', top: 'auto', right: 'auto',
                     bottom: 'auto', left: 'auto', width: '100%', maxWidth: '100%',
-                    height: 'min(660px, 72vh)', minHeight: '340px', maxHeight: 'none',
+                    height: clayAnalysis ? 'auto' : 'min(660px, 72vh)', minHeight: '340px', maxHeight: 'none',
                     zIndex: 1,
                 } : undefined}
             >
-                {fullMobile && <header className='bulk-reports__mobile-header'>
-                    <button type='button' onClick={()=>onReportsToggle(false)} aria-label='Back to trading'>‹ Back</button>
-                    <strong>Trading activity</strong>
+                {fullMobile && (clayBulk?<header className='bt-mobile-report-header'>
+                    <button type='button' className='bt-mobile-report-back' onClick={()=>onReportsToggle(false)} aria-label='Back to trading'><svg viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='2' strokeLinecap='round' strokeLinejoin='round' aria-hidden='true'><path d='m12 19-7-7 7-7M5 12h14'/></svg><span>Back to Trading</span></button>
+                    <div className='bt-mobile-report-status' data-active={!!bulkRun?.canStop} role='status'><i aria-hidden='true'/><span>{bulkRun?.status||'Idle'}{mobileStats.running&&mobileStats.total>0?' · '+mobileStats.confirmed+'/'+mobileStats.total+' confirmed':''}</span></div>
+                </header>:<header className='bulk-reports__mobile-header'>
+                    <button type='button' onClick={()=>onReportsToggle(false)} aria-label='Back to trading'>{'<'} Back</button>
+                    <strong>{clayCustom?'Custom Trader reports':'Trading activity'}</strong>
+                    {clayCustom&&<span className='ct-mobile-report-status'>{customTraderRun?.status||'Idle'}</span>}
                     {onStop&&stopLabel&&<button className='bulk-reports__mobile-stop' type='button' onClick={onStop}>{stopLabel}</button>}
-                </header>}
-                {!simpleLayout && <header className='bulk-reports__header'>
+                </header>)}
+                {clayAnalysis && <header className='ac-report-heading'><strong>Session reports</strong><div>{analysisSession.canStop&&<button type='button' className='ac-report-stop' onClick={analysisSession.onStop}>Stop Trader</button>}<button type='button' onClick={()=>setMaximized(v=>!v)}>{maximized?'Close':'Expand'}</button><button type='button' onClick={()=>{setMaximized(false);onReportsToggle(false);}}>Hide</button></div></header>}
+                {!simpleLayout && !clayAnalysis && <header className='bulk-reports__header'>
                     <strong>{reportTitle}</strong>
                     <div className='bulk-reports__header-actions'>
                         <button type='button' onClick={() => setMaximized(value => !value)}
@@ -353,7 +435,7 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                             {maximized ? (terminalMobile ? 'Collapse' : 'Restore') : 'Expand'}
                         </button>
                         <button type='button' onClick={() => { setMaximized(false); onReportsToggle(false); }}
-                            aria-label='Hide Bulk Trader reports'>✕</button>
+                            aria-label='Hide Bulk Trader reports'>?</button>
                     </div>
                 </header>}
 
@@ -366,43 +448,59 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                         <span><small>Confirmed / settled</small><b>{mobileStats.confirmed}/{mobileStats.settled}</b></span>
                         <span><small>Open</small><b>{mobileStats.open}</b></span>
                         <span><small>{mobileStats.running ? 'Remaining' : 'Processed'}</small><b>{mobileStats.running ? Math.max(0,mobileStats.total-mobileStats.completed) : mobileStats.completed}/{mobileStats.total}</b></span>
-                        <span className='bulk-reports__mobile-chevron' aria-hidden='true'>{mobileCollapsed ? '⌃' : '⌄'}</span>
+                        <span className='bulk-reports__mobile-chevron' aria-hidden='true'>{mobileCollapsed ? '^' : '?'}</span>
                     </button>
                 </div>}
                 {!mobileCollapsed && <>
-                {expandedAnalysis && <AnalysisWallet session={analysisSession} currency={currency} simulated={simulated}/>}
-                <nav className='bulk-reports__tabs' aria-label='Bulk trading report sections'>
+                {bulkClayPerformance && bulkFinancialHeadlines}
+                {clayAnalysis && <AnalysisFinancialHeadlines session={analysisSession} currency={currency} simulated={simulated}/>}
+                {expandedAnalysis && !clayAnalysis && <AnalysisWallet session={analysisSession} currency={currency} simulated={simulated}/>}
+                {customTraderLayout && customTraderPerformance && overall && <CustomFinancialHeadlines sessionPnl={customTraderSessionPnl} overallPnl={overall.netProfit} currency={currency} simulated={simulated}/>}
+                {customTraderLayout && !customTraderPerformance && overall && <section className={'ct-financial-headlines'+(customTraderPerformance?' ct-clay-financial-headlines':'')} aria-label='Session and overall financial results'>
+                    <div className='ct-financial-headline'>
+                        <span className='ct-financial-label'>Session P/L</span>
+                        <strong data-tone={headlineTone(customTraderSessionPnl)}>{headlineMoney(customTraderSessionPnl)}</strong>
+                        <small>{customTraderPerformance&&!Number.isFinite(customTraderSessionPnl)?'No active session':'Current / latest run'}</small>{customTraderPerformance&&<span className='ct-financial-icon' aria-hidden='true'><svg viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.7'><rect x='3' y='5' width='18' height='14' rx='3'/><path d='M21 10h-6a2 2 0 0 0 0 4h6'/></svg></span>}
+                    </div>
+                    <div className='ct-financial-headline'>
+                        <span className='ct-financial-label'>{customTraderPerformance?'Overall Net P/L':'Overall net profit / loss'}</span>
+                        <strong data-tone={headlineTone(overall.netProfit)}>{headlineMoney(overall.netProfit)}</strong>
+                        <small>All locally recorded runs · this account</small>{customTraderPerformance&&<span className='ct-financial-icon' aria-hidden='true'><svg viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.7'><path d='M3 19h18M5 15l5-5 4 3 5-8M15 5h4v4'/></svg></span>}
+                    </div>
+                </section>}
+                <nav className={'bulk-reports__tabs'+(clayAnalysis||clayCustom||clayBulk?' ac-report-tabs':'')} aria-label={reportTitle}>
                     {sections.map((section, index) => (
                         <button key={section} type='button'
                             className={active === index ? 'bulk-reports__tab bulk-reports__tab--active' : 'bulk-reports__tab'}
                             aria-current={active === index ? 'page' : undefined}
-                            onClick={() => { setActive(index); if(fullMobile)setDetail(false); }}>{section}</button>
+                            onClick={() => { setActive(index); if(fullMobile || customTraderLayout || clayAnalysis)setDetail(false); }}>{section}</button>
                     ))}
                 </nav>
 
                 <div className='bulk-reports__panel-body'>
                     {active === 0 && terminalSessionPanel}
-                    {active === 0 && simpleLayout && <section className='bulk-reports__overall-summary' aria-label='Overall recorded results'>
-                        <header><h3>Overall results</h3><button type='button' onClick={()=>setShowInfo(true)} aria-label='About overall results' title='About these statistics'>ⓘ</button></header>
-                        <div className='bulk-reports__net-result'><span>Net profit / loss</span><strong className={overall.netProfit>0?'bulk-reports__profit':overall.netProfit<0?'bulk-reports__loss':''}>{profitText(overall.netProfit)}</strong></div>
+                    {active === 0 && simpleLayout && !bulkClayPerformance && !(customTraderLayout&&customTraderPerformance) && <section className={`bulk-reports__overall-summary${customTraderLayout ? ' bulk-reports__overall-summary--custom-trader' : ''}`} aria-label='Overall recorded results'>
+                        <header><div><h3>Overall results</h3>{customTraderLayout && <p className='bulk-reports__overall-caption'>All recorded Custom Trader runs for this account</p>}</div><button type='button' onClick={()=>setShowInfo(true)} aria-label='About overall results' title='About these statistics'><svg aria-hidden='true' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.8' strokeLinecap='round' strokeLinejoin='round'><path d='M12 11v6m0-10h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z' /></svg></button></header>
+                        {!customTraderLayout && <div className='bulk-reports__net-result'><span>Net profit / loss</span><strong className={overall.netProfit>0?'bulk-reports__profit':overall.netProfit<0?'bulk-reports__loss':''}>{profitText(overall.netProfit)}</strong></div>}
                         <dl className='bulk-reports__metric-list'>
                             <div><dt>Trades purchased</dt><dd>{overall.confirmed}</dd></div>
-                            <div><dt>Settled</dt><dd>{overall.settled}</dd></div>
+                            <div><dt>{customTraderLayout ? 'Settled contracts' : 'Settled'}</dt><dd>{overall.settled}</dd></div>
                             <div><dt>Open contracts</dt><dd>{overall.open}</dd></div>
                             <div><dt>Won / lost</dt><dd><span className='bulk-reports__profit'>{overall.wins}</span> / <span className='bulk-reports__loss'>{overall.losses}</span></dd></div>
-                            <div><dt>Win rate</dt><dd>{overall.winRate===null?'—':overall.winRate.toFixed(1)+'%'}</dd></div>
+                            <div><dt>Win rate</dt><dd>{overall.winRate===null?(customTraderLayout?'—':'-'):overall.winRate.toFixed(1)+'%'}</dd></div>
                             <div><dt>Total stake</dt><dd>{amount(overall.totalStake,currency)}</dd></div>
                             <div><dt>Total payout</dt><dd>{amount(overall.totalPayout,currency)}</dd></div>
                         </dl>
                         {(overall.unconfirmed>0||overall.unverified>0)&&<p className='bulk-reports__verification-note' role='alert'>{overall.unconfirmed+overall.unverified} order(s) require verification. Check the Deriv statement.</p>}
-                        {!records.length&&<p className='bulk-reports__empty-summary'>No trades recorded yet.</p>}
+                        {!records.length&&<p className='bulk-reports__empty-summary'>{customTraderLayout ? 'No trades recorded yet. Overall results will update after contracts are purchased and settled.' : 'No trades recorded yet.'}</p>}
                     </section>}
-                    {active === 0 && !simpleLayout && <div className='bulk-reports__summary'>
+                    {active === 0 && clayAnalysis && <AnalysisPerformanceSummary session={analysisSession} currency={currency} simulated={simulated} onInfo={()=>setShowInfo(true)} onReset={onClear} canReset={!!(records.length||journal.length)&&!isRunning} onRefresh={()=>refreshPerformance(n=>n+1)} exportAction={analysisExport}/>}
+                    {active === 0 && !simpleLayout && !clayAnalysis && <div className='bulk-reports__summary'>
                         {mostRecent ? <>
                             <span className={mostRecent.status === 'won' ? 'bulk-reports__profit' : mostRecent.status === 'lost' ? 'bulk-reports__loss' : ''}>
-                                {isSettled(mostRecent) ? '⚑ Closed' :
-                                    mostRecent.status === 'quoting' ? '◷ Getting proposal' :
-                                    mostRecent.status === 'buying' ? '◷ Purchasing' : '◷ Awaiting outcome'}
+                                {isSettled(mostRecent) ? 'Closed' :
+                                    mostRecent.status === 'quoting' ? 'Getting proposal' :
+                                    mostRecent.status === 'buying' ? 'Purchasing' : 'Awaiting outcome'}
                             </span>
                             <strong className={mostRecent.status === 'won' ? 'bulk-reports__profit' : mostRecent.status === 'lost' ? 'bulk-reports__loss' : ''}>
                                 {isSettled(mostRecent) ?
@@ -416,31 +514,42 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                         </> : <span>{emptyMessage}</span>}
                     </div>}
 
-                    {active === 1 && <div className='bulk-reports__transactions'>
-                        {fullMobile&&detail ? <div className='bulk-reports__mobile-detail' aria-label='Transactions detailed summary'>
-                            <header><button type='button' onClick={()=>setDetail(false)}>‹ Back to transactions</button><strong>Transaction details</strong></header>
-                            <TradesTable records={records} currency={currency} detailed />
+                    {active === 1 && clayAnalysis && <AnalysisTransactions key={accountId} records={transactionRows} currency={currency} simulated={simulated} exportAction={analysisExport} scope={transactionScope} canChangeScope={analysisSession.hasCurrent} onChangeScope={()=>setRetainedTransactionHistory(v=>!v)}/>}
+                    {active === 1 && clayCustom && <AnalysisTransactions custom key={accountId} records={customRows} currency={currency} simulated={simulated} scope={customScope} canChangeScope={customCurrent} onChangeScope={()=>setRetainedTransactionHistory(v=>!v)}/>}
+                    {active === 1 && clayBulk && <AnalysisTransactions bulk key={String(accountId)+':'+String(bulkRun?.id)} records={bulkReport.rows} currency={currency} simulated={simulated} scope={bulkReport.scope} canChangeScope={bulkCurrent} onChangeScope={()=>setRetainedTransactionHistory(v=>!v)}/>}
+                    {active === 1 && !clayAnalysis && !clayCustom && !clayBulk && <div className='bulk-reports__transactions'>
+                        {customTraderLayout && <header className='ct-report-section-heading'><div><h3>Transactions</h3><p>Recorded contract activity for this account</p></div><span>{records.length} records</span></header>}
+                        {(fullMobile || embeddedMobile || customTraderLayout)&&detail ? <div className='bulk-reports__mobile-detail' aria-label='Transactions detailed summary'>
+                            <header><button type='button' onClick={()=>setDetail(false)}>{'<'} Back to transactions</button><strong>Transaction details</strong></header>
+                            <TradesTable records={records} currency={currency} detailed custom={customTraderLayout} />
+                            {customTraderLayout && <div className='ct-report-detail-note'>Confirmed purchases: {overall.confirmed} · Settled: {overall.settled} · Net P/L: {profitText(overall.netProfit)}. See Summary for recorded totals.</div>}
                         </div> : <><div className='bulk-reports__actions'>
-                            <button type='button' onClick={() => exportCsv(records, currency)}
-                                disabled={!records.length}>Download</button>
-                            <button type='button' onClick={() => setDetail(true)}>View Detail</button>
+                            <button type='button' onClick={() => exportCsv(records, currency, customTraderLayout)}
+                                disabled={!records.length}>{customTraderLayout && <ReportIcon name='download'/>} {customTraderLayout ? 'Download CSV' : 'Download'}</button>
+                            <button type='button' onClick={() => setDetail(true)}>{customTraderLayout && <ReportIcon name='detail'/>} View Detail</button>
                         </div>
-                        <TradesTable records={records} currency={currency} />
+                        <TradesTable records={records} currency={currency} custom={customTraderLayout} />
                         </>}
                     </div>}
 
-                    {active === 2 && <div className='bulk-reports__journal'>
+                    {active === 2 && clayAnalysis && <AnalysisJournal journal={journal} simulated={simulated}/>}
+                    {active === 2 && clayCustom && <AnalysisJournal journal={journal} simulated={simulated}/>}
+                    {active === 2 && clayBulk && <AnalysisJournal journal={journal} simulated={simulated}/>}
+                    {active === 2 && !clayAnalysis && !clayCustom && !clayBulk && <div className='bulk-reports__journal'>
+                        {customTraderLayout && <header className='ct-report-section-heading'><div><h3>Trading journal</h3><p>Latest run events first</p></div><span>{journal.length} entries</span></header>}
                         {journal.length ? journal.map((entry, index) => (
                             <div className='bulk-reports__log' key={entry.id || index}>
-                                <time>{new Date(entry.timestamp).toLocaleTimeString()}</time>
-                                <p>{entry.message}</p>
+                                {customTraderLayout ? <><span className='ct-report-log-dot' aria-hidden='true'/><div className='ct-report-log-content'><time>{formatGMT(entry.timestamp)}</time><p>{entry.message}</p></div></> : <><time>{new Date(entry.timestamp).toLocaleTimeString()}</time><p>{entry.message}</p></>}
                             </div>
-                        )) : <p className='bulk-reports__empty'>There are no messages to display.</p>}
+                        )) : customTraderLayout ? <ReportEmpty journal/> : <p className='bulk-reports__empty'>There are no messages to display.</p>}
                     </div>}
                 </div>
 
-                {expandedAnalysis && <AnalysisSessionMonitor session={analysisSession} currency={currency} simulated={simulated} onInfo={()=>setShowInfo(true)} onReset={onClear} canReset={!!(records.length || journal.length) && !isRunning}/>}
-                {!simpleLayout && (!analysisSession || !expandedAnalysis) && active !== 2 && <div className='bulk-reports__stats'>
+                {clayBulk && (active===1||fullMobile) && <BulkTransactionFooter records={bulkReport.rows} run={bulkRun} currency={currency} scope={bulkReport.scope} simulated={simulated} onInfo={()=>setShowInfo(true)} onReset={onClear} canReset={!!(records.length||journal.length)&&!isRunning}/>}
+                {clayCustom && active===1 && <CustomTransactionFooter mobile={fullMobile} records={customRows} run={customTraderRun} currency={currency} scope={customScope} simulated={simulated} onInfo={()=>setShowInfo(true)} onReset={onClear} canReset={!!(records.length||journal.length)&&!isRunning}/>}
+                {clayAnalysis && active===1 && <AnalysisTransactionFooter records={transactionRows} session={analysisSession} currency={currency} scope={transactionScope} onInfo={()=>setShowInfo(true)} simulated={simulated}/>}
+                {expandedAnalysis && !clayAnalysis && <AnalysisSessionMonitor session={analysisSession} currency={currency} simulated={simulated} onInfo={()=>setShowInfo(true)} onReset={onClear} canReset={!!(records.length || journal.length) && !isRunning}/>}
+                {!clayAnalysis && !simpleLayout && (!analysisSession || !expandedAnalysis) && active !== 2 && <div className='bulk-reports__stats'>
                     {terminalLayout && <h3 className='bulk-reports__overall-heading'>{simpleLayout?'Overall results':'Overall recorded performance'}</h3>}
                     <StatisticsSummary
                         currency={currency}
@@ -455,44 +564,44 @@ function BulkReports({ records, journal, accountId, currency, balance, isRunning
                     />
                 </div>}
 
-                {!expandedAnalysis && <footer className='bulk-reports__footer'>
-                    <button type='button' onClick={onClear} disabled={(!records.length && !journal.length) || isRunning}>Reset</button>
+                {!clayAnalysis && !expandedAnalysis && !((clayCustom||clayBulk)&&active===1) && !(clayBulk&&fullMobile) && <footer className='bulk-reports__footer'>
+                    <button type='button' onClick={onClear} disabled={(!records.length && !journal.length) || isRunning}>{customTraderLayout ? 'Reset reports' : 'Reset'}</button>
                 </footer>}
                 </>}
             </aside>}
 
-            {detail && !(terminalMobile&&simpleLayout) && <DraggableResizeWrapper boundary={expandedAnalysis?'.quant-fullscreen-report':'.main'}
+            {detail && !clayBulk && !clayAnalysis && !customTraderLayout && !embeddedMobile && !(terminalMobile&&simpleLayout) && <DraggableResizeWrapper boundary={expandedAnalysis?'.quant-fullscreen-report':'.main'}
                 header='Transactions detailed summary'
                 onClose={() => setDetail(false)}
                 modalWidth={880} modalHeight={430} minWidth={320} minHeight={320} enableResizing>
                 <div className='bulk-reports__detail'>
                     <TradesTable records={records} currency={currency} detailed />
                     <div className='bulk-reports__detail-stats'>
-                        <div><b>Account</b><span>{accountId || '—'}</span></div>
+                        <div><b>Account</b><span>{accountId || '-'}</span></div>
                         <div><b>No. of runs</b><span>{confirmed.length}</span></div>
                         <div><b>Total stake</b><span>{amount(totalStake, currency)}</span></div>
                         <div><b>Total payout</b><span>{amount(totalPayout, currency)}</span></div>
                         <div><b>Win</b><span>{won}</span></div>
                         <div><b>Loss</b><span>{lost}</span></div>
                         <div><b>Total profit/loss</b><span>{amount(profit, currency)}</span></div>
-                        <div><b>Balance</b><span>{balance == null ? '—' : amount(balance, currency)}</span></div>
+                        <div><b>Balance</b><span>{balance == null ? '-' : amount(balance, currency)}</span></div>
                     </div>
                     <p className='bulk-reports__fine-print'>Totals reflect this Bulk Trader's locally recorded purchases. Open contracts have no settled profit/loss yet.</p>
                 </div>
             </DraggableResizeWrapper>}
 
             {showInfo && (!(terminalMobile&&simpleLayout)||fullMobile) && <div className='bulk-reports__info-overlay' role='presentation' onClick={() => setShowInfo(false)}>
-                <div className='bulk-reports__info-dialog' role='dialog' aria-modal='true' aria-label='Statistics information' onClick={e => e.stopPropagation()}>
-                    <button type='button' onClick={() => setShowInfo(false)} aria-label='Close'>×</button>
+                <div ref={clayBulk&&fullMobile?bulkInfoRef:undefined} className='bulk-reports__info-dialog' role='dialog' aria-modal='true' aria-label='Statistics information' onClick={e => e.stopPropagation()}>
+                    <button type='button' onClick={() => setShowInfo(false)} aria-label='Close'>x</button>
                     <h3>About these statistics</h3>
-                    {expandedAnalysis?<p>Current execution and overall performance are separate. Overall figures accumulate confirmed Analyser orders across both modes in this browser tab's authenticated login period; they exclude external trades, transfers and deposits. Total payout and win rate count settled contracts only. Transactions and detailed reports may include earlier locally retained orders. The markup estimate is 3% of realised payout, not verified commission or an additional deduction. The Deriv statement remains authoritative.</p>:<p>These statistics are for purchases placed with this Bulk Trader only. Total stake is the cost of confirmed contracts. Total payout is the realized return calculated from the confirmed buy price plus Deriv's settled profit, not the potential payout quoted before settlement. Profit/loss counts verified settled contracts only; Deriv's account statement remains authoritative.</p>}
+                    {customTraderLayout?<p>Current run metrics describe the latest run. Overall results include the locally recorded Custom Trader contracts for the selected account in this browser tab, not trades placed elsewhere. Total stake counts confirmed purchases. Total payout and net profit/loss count verified settlements; open or unresolved orders are not settled results. Win rate is unavailable until qualifying contracts settle. Resetting the local report does not change the Deriv account statement. The Deriv account statement remains authoritative.</p>:(expandedAnalysis||clayAnalysis)?<p>Current execution and overall performance are separate. Overall figures accumulate confirmed Analyser orders across both modes in this browser tab's authenticated login period; they exclude external trades, transfers and deposits. Total payout and win rate count settled contracts only. Transactions and detailed reports may include earlier locally retained orders. The markup estimate is 3% of realised payout, not verified commission or an additional deduction. The Deriv statement remains authoritative.</p>:<p>These statistics are for purchases placed with this Bulk Trader only. Total stake is the cost of confirmed contracts. Total payout is the realized return calculated from the confirmed buy price plus Deriv's settled profit, not the potential payout quoted before settlement. Profit/loss counts verified settled contracts only; Deriv's account statement remains authoritative.</p>}
                 </div>
             </div>}
         </>
     );
-    if(fullMobile && typeof document!=='undefined')return createPortal(<div ref={mobileDialogRef} role='dialog' aria-modal='true' aria-label='Trading activity' tabIndex={-1} className={`bulk-reports__fullscreen${softTraderTheme?' bulk-reports__fullscreen--soft-trader':''}`} style={viewport||undefined}>{content}</div>,document.body);
+    if(fullMobile && typeof document!=='undefined')return createPortal(<div ref={mobileDialogRef} role='dialog' aria-modal='true' aria-label={clayBulk?'Bulk Trader reports':'Trading activity'} tabIndex={-1} className={`bulk-reports__fullscreen${customTraderLayout?' bulk-reports__fullscreen--custom-trader':''}${softTraderTheme?' bulk-reports__fullscreen--soft-trader':''}${bulkClayPerformance?' bulk-reports__fullscreen--bulk-clay':''}`} style={viewport||undefined}>{content}{!clayBulk&&!(clayCustom&&active===1)&&mobileFooter}</div>,document.body);
     return expandedAnalysis && typeof document !== 'undefined'
-        ? createPortal(<div className='quant-fullscreen-report' style={viewport || undefined}>{content}</div>,document.body)
+        ? createPortal(<div ref={clayDialog?mobileDialogRef:undefined} role={clayDialog?'dialog':undefined} aria-modal={clayDialog?true:undefined} aria-label={clayDialog?'Session reports':undefined} tabIndex={clayDialog?-1:undefined} className={'quant-fullscreen-report'+(clayAnalysis?' ac-analysis-expanded':'')} style={viewport || undefined}>{content}</div>,document.body)
         : content;
 }
 

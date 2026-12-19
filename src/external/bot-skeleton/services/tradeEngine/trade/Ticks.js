@@ -17,6 +17,7 @@ export default Engine =>
             if (symbol && this.symbol !== symbol) {
                 this.symbol = symbol;
                 const { ticksService } = this.$scope;
+                const api = api_base.api, socket = api?.connection;
 
                 await ticksService.stopMonitor({
                     symbol,
@@ -28,6 +29,9 @@ export default Engine =>
                     }
                     const lastTick = ticks.slice(-1)[0];
                     const { epoch } = lastTick;
+                    if (this.symbol === symbol && api_base.api === api && api?.connection === socket) {
+                        this.masterDispatchTick = Object.freeze({ symbol, epoch, quote: Number(lastTick.quote), api, socket });
+                    }
                     this.store.dispatch({ type: constants.NEW_TICK, payload: epoch });
                 };
 
@@ -240,3 +244,4 @@ export default Engine =>
             });
         }
     };
+

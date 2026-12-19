@@ -1,11 +1,11 @@
 @use 'components/shared/styles/themes' as *;
-// Removed IBM Plex Sans Google Font import - now using brand font from brand.config.json
-// Third-party developers can add their own font imports if needed
+@use '../pages/main/triggertrades-theme';
+
+@import url('https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@600;700&family=Source+Sans+3:wght@400;600;700&family=Source+Code+Pro:wght@500;600&display=swap');
 
 body {
-    // Updated to use brand font variable from brand.config.json
     font-family: var(--brand-font-primary);
-    background: var(--general-main-1);
+    background: var(--stitch-canvas, var(--general-main-1));
 }
 
 .icon-general-fill-path {

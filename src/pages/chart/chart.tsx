@@ -12,7 +12,9 @@ import { useDevice } from '@deriv-com/ui';
 import ToolbarWidgets from './toolbar-widgets';
 import '@deriv-com/smartcharts-champion/dist/smartcharts.css';
 
-const Chart = observer(({ show_digits_stats }: { show_digits_stats: boolean }) => {
+const Chart = observer(({ show_digits_stats, market, onMarketChange }: {
+    show_digits_stats: boolean; market?: string; onMarketChange?: (symbol: string) => void;
+}) => {
     const barriers: [] = [];
     const { common, ui } = useStore();
     const { chart_store, run_panel, dashboard } = useStore();
@@ -24,11 +26,14 @@ const Chart = observer(({ show_digits_stats }: { show_digits_stats: boolean }) =
         granularity,
         onSymbolChange,
         setChartStatus,
-        symbol,
+        symbol: storedSymbol,
         updateChartType,
         updateGranularity,
         updateSymbol,
     } = chart_store;
+
+    const symbol = market ?? storedSymbol;
+    const selectSymbol = onMarketChange ?? onSymbolChange;
 
     // Use the custom hook for SmartChart Adaptor
     const { chartData, getQuotes, subscribeQuotes, unsubscribeQuotes } = useSmartChartAdaptor();
@@ -67,8 +72,8 @@ const Chart = observer(({ show_digits_stats }: { show_digits_stats: boolean }) =
     }, []);
 
     useEffect(() => {
-        if (!symbol) updateSymbol();
-    }, [symbol, updateSymbol]);
+        if (!symbol && market === undefined) updateSymbol();
+    }, [symbol, market, updateSymbol]);
 
     const is_connection_opened = !!chart_api?.api;
 
@@ -120,7 +125,7 @@ const Chart = observer(({ show_digits_stats }: { show_digits_stats: boolean }) =
                 chartData={{ activeSymbols: chartData.activeSymbols, tradingTimes: chartData.tradingTimes }}
                 settings={settings}
                 symbol={symbol}
-                topWidgets={() => <ChartTitle onChange={onSymbolChange} />}
+                topWidgets={() => <ChartTitle onChange={selectSymbol} />}
                 isConnectionOpened={is_connection_opened}
                 getMarketsOrder={getMarketsOrder}
                 isLive

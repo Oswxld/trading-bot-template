@@ -10,7 +10,8 @@ export const MATCH_CONTRACTS=Object.freeze([
 export const MODES=[['smart','Smart Auto'],['probability','Probability Priority'],['roi','ROI Priority'],['balanced','Balanced'],['manual','Manual Barrier'],['observe','Observation Only']];
 export const validStake=s=>Number.isFinite(s)&&s>0&&s<=1000;
 const hist=(t,prior)=>{const a=Array(10).fill(prior/10);for(const x of t)a[x.digit]++;return a.map(x=>x/(t.length+prior));};
-const sum=(a,c)=>a.reduce((s,v,i)=>s+((c.type==='DIGITOVER'?i>c.barrier:c.type==='DIGITUNDER'?i<c.barrier:c.type==='DIGITMATCH'?i===c.barrier:i!==c.barrier)?v:0),0);
+const sum=(a,c)=>a.reduce((s,v,i)=>s+((c.type==='DIGITOVER'?i>c.barrier:c.type==='DIGITUNDER'?i<c.barrier:c.type==='DIGITMATCH'?i===c.barrier:c.type==='DIGITEVEN'?i%2===0:c.type==='DIGITODD'?i%2===1:i!==c.barrier)?v:0),0);
+/** @param {readonly {key:string,side:string,type:string,barrier:number|null,baseline:number}[]} contracts */
 export function estimate(symbol,ticks,contracts=CONTRACTS){
  if(!/^[A-Za-z0-9_]{2,30}$/.test(symbol)||!Array.isArray(ticks))return null;
  const ids=new Set();let epoch=0;

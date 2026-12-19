@@ -1,0 +1,74 @@
+<xml xmlns="https://developers.google.com/blockly/xml" is_dbot="true" collection="false">
+  <block type="trade_definition" id="Et$30n==W6$J^^w:{zqy" deletable="false" x="0" y="60">
+    <statement name="TRADE_OPTIONS">
+      <block type="trade_definition_market" id=";.A?h_*,$gzpp6AiAiJ;" deletable="false" movable="false">
+        <field name="MARKET_LIST">synthetic_index</field>
+        <field name="SUBMARKET_LIST">random_index</field>
+        <field name="SYMBOL_LIST">1HZ10V</field>
+        <next>
+          <block type="trade_definition_tradetype" id="bnPPA[.g:mV|s{h*RPu?" deletable="false" movable="false">
+            <field name="TRADETYPECAT_LIST">callput</field>
+            <field name="TRADETYPE_LIST">callput</field>
+            <next>
+              <block type="trade_definition_contracttype" id="=h`6ITq;VSxY4#qq]!V0" deletable="false" movable="false">
+                <field name="TYPE_LIST">both</field>
+                <next>
+                  <block type="trade_definition_candleinterval" id="WDA+z!WzW#eg+v7{T/Nc" deletable="false" movable="false">
+                    <field name="CANDLEINTERVAL_LIST">60</field>
+                    <next>
+                      <block type="trade_definition_restartbuysell" id="!`0wc*tTqOe`@!Cab}#o" deletable="false" movable="false">
+                        <field name="TIME_MACHINE_ENABLED">FALSE</field>
+                        <next>
+                          <block type="trade_definition_restartonerror" id="Z;iC,y_()6P^y#?Dg|M1" deletable="false" movable="false">
+                            <field name="RESTARTONERROR">TRUE</field>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="SUBMARKET">
+      <block type="trade_definition_tradeoptions" id="|;Gd_Vk!5C`1vV?E^=o.">
+        <mutation xmlns="http://www.w3.org/1999/xhtml" has_first_barrier="false" has_second_barrier="false" has_prediction="false"></mutation>
+        <field name="DURATIONTYPE_LIST">t</field>
+        <value name="DURATION">
+          <shadow type="math_number_positive" id="OBn5bG`o1bL8L7.TpMZ@">
+            <field name="NUM">1</field>
+          </shadow>
+        </value>
+        <value name="AMOUNT">
+          <shadow type="math_number_positive" id="?7F4/ptL$Y:S;L+`78V%">
+            <field name="NUM">0.35</field>
+          </shadow>
+        </value>
+      </block>
+    </statement>
+  </block>
+  <block type="during_purchase" id="5qX#60Dh7Z*|X]MGJpR%" x="714" y="60">
+    <statement name="DURING_PURCHASE_STACK">
+      <block type="controls_if" id="f9-Q$n(+ou1!]T|i4jB*">
+        <value name="IF0">
+          <block type="check_sell" id=",Q:7O%T0]C+J7nP?=#cD"></block>
+        </value>
+      </block>
+    </statement>
+  </block>
+  <block type="after_purchase" id="{$~X3C|/Z}@-GuTdzot~" x="714" y="292">
+    <statement name="AFTERPURCHASE_STACK">
+      <block type="trade_again" id="h3McNpTzi=t,J.?gkOiN"></block>
+    </statement>
+  </block>
+  <block type="before_purchase" id="9dcyT%,fgT)PwCx7#IA`" deletable="false" x="0" y="665">
+    <statement name="BEFOREPURCHASE_STACK">
+      <block type="purchase" id="g#F_..BhCMf1R.`JP#n1">
+        <field name="PURCHASE_LIST">CALL</field>
+      </block>
+    </statement>
+  </block>
+</xml>

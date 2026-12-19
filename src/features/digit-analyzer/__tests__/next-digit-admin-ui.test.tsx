@@ -9,6 +9,7 @@ import { OAuthTokenExchangeService } from '@/services/oauth-token-exchange.servi
 import { DerivWSAccountsService } from '@/services/derivws-accounts.service';
 import { placeNextDigitMatch, preflightNextDigitAccount } from '../services/next-digit-order';
 import NextDigitTrader from '../components/next-digit-trader';
+import { readBrokerBalance, syncBrokerClock } from '../services/over-under-order';
 
 jest.mock('@/external/bot-skeleton/services/api/api-base', () => ({
     api_base: {
@@ -25,6 +26,20 @@ jest.mock('@/services/admin-test-kit', () => ({
     getAdminTestBalances: jest.fn(),
     TEST_DEMO_ID: 'VRTC_ADMIN_TEST',
     TEST_REAL_ID: 'CR_ADMIN_TEST',
+}));
+jest.mock('@/services/admin-supabase-auth', () => ({
+    getAdminAuthUser: jest.fn(() => ({ id: '123e4567-e89b-42d3-a456-426614174000' })),
+}));
+jest.mock('../services/over-under-order', () => ({
+    ...jest.requireActual('../services/over-under-order'),
+    syncBrokerClock: jest.fn(async ({ canSend }) => {
+        if (!canSend()) throw new Error('Mock clock request cancelled');
+        return { epochMs: Math.floor(Date.now() / 1000) * 1000 + 500, at: performance.now(), uncertainty: 500 };
+    }),
+    readBrokerBalance: jest.fn(async ({ canSend }) => {
+        if (!canSend()) throw new Error('Mock balance request cancelled');
+        return 100;
+    }),
 }));
 jest.mock('@/services/oauth-token-exchange.service', () => ({
     OAuthTokenExchangeService: { getAccessToken: jest.fn() },
@@ -44,6 +59,8 @@ jest.mock('@/pages/bulk-trader/bulk-request-safety', () => ({
     releaseBulkRun: jest.fn(),
 }));
 
+const startButton = () => within(screen.getByRole('region', { name: 'Next trade preview' }))
+    .getAllByRole('button', { name: /Start Auto Trader/ })[0];
 const modes = [
     { id: TEST_DEMO_ID, type: 'demo' },
     { id: TEST_REAL_ID, type: 'real' },
@@ -93,11 +110,16 @@ describe('Auto Trader Admin Test Kit visible Run integration', () => {
         jest.clearAllMocks();
         localStorage.clear();
         sessionStorage.clear();
-        (preflightNextDigitAccount as jest.Mock).mockResolvedValue(100);
-        (placeNextDigitMatch as jest.Mock).mockImplementation(async ({ onProposal, onBought, accountId }) => {
-            onProposal({ price: 0.5, proposalId: 'adm-proposal-1' });
+        (preflightNextDigitAccount as jest.Mock).mockImplementation(async ({ canSend }) => {
+            if (!canSend()) throw new Error('Mock preflight cancelled');
+            return 100;
+        });
+        (placeNextDigitMatch as jest.Mock).mockImplementation(async ({ beforeBuy, onBought, accountId, canBuy, canObserve }) => {
+            if (!canBuy()) throw new Error('Mock purchase cancelled');
+            beforeBuy({ price: 0.5 });
             onBought({ contractId: '9000001', price: 0.5, accountId,
                 symbol: 'R_100', digit: 7 });
+            if (!canObserve()) throw new Error('Mock settlement cancelled');
             return { contractId: '9000001', price: 0.5, profit: 3.7,
                 status: 'won', symbol: 'R_100', digit: 7, accountId,
                 entrySpot: 123.42, exitSpot: 123.47 };
@@ -112,16 +134,18 @@ describe('Auto Trader Admin Test Kit visible Run integration', () => {
                 prediction={prediction(4)} latestTick={first} tickStatus='streaming' />
         );
         try {
-            expect(screen.getByText(new RegExp(`SIMULATED ${type.toUpperCase()}`))).toBeInTheDocument();
-            fireEvent.click(screen.getByRole('button', { name: 'Run Auto Trader' }));
+            expect(within(screen.getByRole('region', { name: 'Next trade preview' })).getByText('SIMULATED · No real funds')).toBeInTheDocument();
+            fireEvent.click(startButton());
             const panel = screen.getByRole('complementary', { name: 'Next Digit Auto Trader Reports' });
             expect(panel).toBeVisible();
             expect(within(panel).getByRole('button', { name: 'Summary' })).toBeVisible();
             expect(within(panel).getByRole('button', { name: 'Journal' })).toBeVisible();
-            await waitFor(() => expect(screen.getAllByText(new RegExp(`RUNNING on SIMULATED ${type.toUpperCase()}`)).length).toBeGreaterThan(0));
+            await waitFor(() => expect(screen.getAllByText(new RegExp(`RUNNING on ${type.toUpperCase()} ${id}`)).length).toBeGreaterThan(0));
             expect(preflightNextDigitAccount).toHaveBeenCalledWith(expect.objectContaining({
                 api: api_base.api, symbol: 'R_100', accountId: id, currency: 'USD',
             }));
+            expect(syncBrokerClock).toHaveBeenCalledWith(expect.objectContaining({ api: api_base.api }));
+            expect(placeNextDigitMatch).not.toHaveBeenCalled(); // No purchase on the initial tick.
             expect(OAuthTokenExchangeService.getAccessToken).not.toHaveBeenCalled();
             expect(DerivWSAccountsService.fetchAccountsList).not.toHaveBeenCalled();
             rerender(
@@ -132,8 +156,11 @@ describe('Auto Trader Admin Test Kit visible Run integration', () => {
                 expect.objectContaining({ api: api_base.api, accountId: id, digit: 7, symbol: 'R_100' })
             ));
             fireEvent.click(within(panel).getByRole('button', { name: 'Journal' }));
-            await waitFor(() => expect(within(panel).getByText(/SIMULATED SETTLEMENT/)).toBeInTheDocument());
-            expect(within(panel).getByText(/No live broker purchases/)).toBeInTheDocument();
+            await waitFor(() => expect(within(panel).getByText(/Settlement #9000001 · won · 3\.70 USD/)).toBeInTheDocument());
+            expect(within(panel).getByText(/recorded events · SIMULATED/)).toBeInTheDocument();
+            expect(readBrokerBalance).toHaveBeenCalledWith(expect.objectContaining({ api: api_base.api, accountId: id }));
+            expect(OAuthTokenExchangeService.getAccessToken).not.toHaveBeenCalled();
+            expect(DerivWSAccountsService.fetchAccountsList).not.toHaveBeenCalled();
         } finally {
             unmount();
         }
@@ -144,9 +171,13 @@ describe('Auto Trader Admin Test Kit visible Run integration', () => {
         (api_base.api as any).isAdminSimulation = false;
         render(<NextDigitTrader symbol='R_100' marketName='Volatility 100 Index'
             prediction={prediction(4)} latestTick={makeTick(4, 1)} tickStatus='streaming' />);
-        fireEvent.click(screen.getByRole('button', { name: 'Run Auto Trader' }));
+        fireEvent.click(startButton());
         expect(preflightNextDigitAccount).not.toHaveBeenCalled();
         expect(placeNextDigitMatch).not.toHaveBeenCalled();
-        expect(screen.getAllByText(/Connecting to the authenticated Admin Test Kit simulator/).length).toBeGreaterThan(0);
+        expect(screen.getAllByText(/Waiting for the selected Deriv Options account to authenticate/).length).toBeGreaterThan(0);
+        expect(syncBrokerClock).not.toHaveBeenCalled();
+        expect(readBrokerBalance).not.toHaveBeenCalled();
+        expect(OAuthTokenExchangeService.getAccessToken).not.toHaveBeenCalled();
+        expect(DerivWSAccountsService.fetchAccountsList).not.toHaveBeenCalled();
     });
 });

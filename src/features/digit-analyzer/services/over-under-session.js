@@ -15,7 +15,10 @@ export const stopReason=r=>{
  if(r.profit>=r.target)return 'Take-profit trigger reached';
  if(r.profit<=-r.maxLoss+1e-8)return 'Stop-loss trigger reached';
  if(r.lossLimit>0&&r.losses>=r.lossLimit)return 'Consecutive-loss limit reached';
- if(!r.bulk&&r.execution==='sequential'&&r.profit-r.stake < -r.maxLoss-1e-8)return 'Next stake would exceed sequential stop loss';
+ // A variable stake is checked using the new sizing decision only when flat,
+ // and again immediately before dispatch. The previous trade's stake must
+ // not stop a session before its verified win/reset has been applied.
+ if(!r.sizing&&!r.bulk&&r.execution==='sequential'&&r.profit-r.stake < -r.maxLoss-1e-8)return 'Next stake would exceed sequential stop loss';
  return '';
 };
 export const canStartPurchase=r=>r.running&&!r.busy&&!stopReason(r)&&hasPurchaseSlot(r)&&affordable(r);

@@ -1,0 +1,24 @@
+.execution-errors {
+    position:fixed; z-index:2147483000; top:calc(12px + env(safe-area-inset-top,0px)); right:max(12px,env(safe-area-inset-right,0px));
+    width:min(420px,calc(100vw - 24px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)));
+    max-height:40vh; max-height:40dvh; overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain;
+    display:grid; gap:8px; padding:0; margin:0; box-sizing:border-box; scrollbar-width:thin;
+    --execution-bg:#fbedeb; --execution-text:#872e30; --execution-border:#d9a3a0;
+    &[data-dark='true'] { --execution-bg:#3b2529; --execution-text:#ffc1be; --execution-border:#93595b; }
+    &__notice {
+        display:grid; grid-template-columns:20px minmax(0,1fr) 40px; align-items:start; gap:10px;
+        padding:12px; border:1px solid var(--execution-border); border-radius:12px; background:var(--execution-bg);
+        color:var(--execution-text); box-shadow:0 5px 18px #0002; box-sizing:border-box;
+        animation:execution-error-enter .24s ease-out both;
+    }
+    &__copy { min-width:0; overflow-wrap:anywhere; font:500 13px/19px system-ui,sans-serif; }
+    &__copy strong { display:block; font-weight:700; font-size:14px; }
+    &__copy p { margin:4px 0 0; color:inherit; }
+    &__icon { width:20px; height:20px; margin-top:1px; }
+    button { display:grid; place-items:center; color:inherit; background:transparent; border:0; border-radius:8px; cursor:pointer; width:40px; height:40px; padding:8px; }
+    button svg { width:20px; height:20px; }
+    button:focus-visible { outline:2px solid currentColor; outline-offset:-2px; }
+}
+@keyframes execution-error-enter { from { transform:translateX(105%); opacity:0; } to { transform:translateX(0); opacity:1; } }
+@media(prefers-reduced-motion:reduce) { .execution-errors__notice { animation:none; } }
+.bulk-trader .bt-mobile-execute[aria-disabled='true'], .bulk-trader .bt-batch-preview__action[aria-disabled='true'], .bulk-trader .bt-quick-card button[aria-disabled='true'], .ac-command-start[aria-disabled='true'], .ac-mobile-start[aria-disabled='true'] { opacity:.48; cursor:not-allowed; }

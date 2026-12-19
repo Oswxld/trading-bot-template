@@ -92,7 +92,7 @@ const AdminSessionGate = ({ children }: { children: React.ReactNode }) => {
         })();
         return () => { mounted = false; stopAdminBalanceSync(); };
     }, []);
-    if (!ready) return <ChunkLoader message='Verifying simulated admin session…' />;
+    if (!ready) return <ChunkLoader message='Verifying session…' />;
     return <>{children}</>;
 };
 

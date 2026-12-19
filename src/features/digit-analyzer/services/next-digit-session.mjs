@@ -20,7 +20,7 @@ export function stopReason(r){
  if(r.profit<=-r.stopLoss+1e-8)return 'Stop-loss trigger reached';
  if(r.takeProfit!==null&&r.profit>=r.takeProfit-1e-8)return 'Take-profit trigger reached';
  if(r.lossLimit>0&&r.losses>=r.lossLimit)return 'Consecutive-loss limit reached';
- if(!r.bulk&&r.execution==='sequential'&&r.profit-r.stake < -r.stopLoss-1e-8)return 'Next stake would exceed sequential stop loss';
+ if(!r.sizing&&!r.bulk&&r.execution==='sequential'&&r.profit-r.stake < -r.stopLoss-1e-8)return 'Next stake would exceed sequential stop loss';
  return '';
 }
 export const funds = r => Math.max(0,Math.min(r.balance,r.brokerBalance)-r.pending*r.stake);
@@ -45,13 +45,29 @@ export function singleBatchOutcome(r){
 // A quote-based order needs both proposal and buy capacity. Do not spend
 // the entire current API window on quotes that leave no room for purchases.
 // This is calculated from the shared live budget, not a fixed worker cap.
-export function pairedPurchaseCapacity(desired,waitMs){
- let lo=0,hi=Math.max(0,Math.min(desired,36)); // 72 purchase requests / 2; settlement headroom unchanged
+export const ANALYSIS_MASTER_WAVE_MAX=10;
+// Browser pre-dispatch proposal + server proposal, buy and maximum one
+// independent master contract verification. Settlement headroom is separate.
+export const ANALYSIS_MASTER_SERVER_REQUESTS=3;
+export const ANALYSIS_MASTER_ORDER_REQUESTS=1+ANALYSIS_MASTER_SERVER_REQUESTS;
+export function pairedPurchaseCapacity(desired,waitMs,requestsPerOrder=2){
+ if(!Number.isInteger(requestsPerOrder)||requestsPerOrder<1||requestsPerOrder>72)return 0;
+ let lo=0,hi=Math.max(0,Math.min(desired,Math.floor(72/requestsPerOrder)));
  while(lo<hi){
   const mid=Math.ceil((lo+hi)/2);
-  if(waitMs(mid*2)===0)lo=mid;else hi=mid-1;
+  if(waitMs(mid*requestsPerOrder)===0)lo=mid;else hi=mid-1;
  }
  return lo;
+}
+// Continuous batches can span many bounded waves. Same-tick dispatch never
+// spills unsent orders into another tick.
+export function analysisBatchCapacity(desired,waitMs,master=false){
+ return pairedPurchaseCapacity(master?Math.min(desired,ANALYSIS_MASTER_WAVE_MAX):desired,waitMs,master?ANALYSIS_MASTER_ORDER_REQUESTS:2);
+}
+export function analysisMasterBatchError({master,bulk,batchExecution,batchSize,limit}){
+ if(master&&bulk&&batchExecution==='same-tick'&&Math.min(batchSize,limit)>ANALYSIS_MASTER_WAVE_MAX)
+  return 'Master same-tick batches support up to '+ANALYSIS_MASTER_WAVE_MAX+' orders per dispatch. Use Continuous batch for larger requests.';
+ return '';
 }
 export function canStartBatch(r){
  if(!r.running||r.pending||r.busy||stopReason(r)||slots(r)<1)return false;
@@ -82,3 +98,4 @@ export function nextDigitSummary(r){
  batchSettled:batch?.settled??0,batchClosed:batch?.closed??false,
  batchExitKnown:batch?.exitKnown??0,batchLargestGroup:batch?Math.max(0,...batch.exitGroups.values()):0};
 }
+

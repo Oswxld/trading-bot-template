@@ -10,7 +10,7 @@ import MobileWrapper from '@/components/shared_ui/mobile-wrapper';
 import Tabs from '@/components/shared_ui/tabs/tabs';
 import TradeTypeConfirmationModal from '@/components/trade-type-confirmation-modal';
 import TradingViewModal from '@/components/trading-view-chart/trading-view-modal';
-import { DBOT_TABS, TAB_HASHES, TAB_IDS } from '@/constants/bot-contents';
+import { DBOT_TABS, TAB_HASHES } from '@/constants/bot-contents';
 import { api_base, updateWorkspaceName } from '@/external/bot-skeleton';
 import { CONNECTION_STATUS } from '@/external/bot-skeleton/services/api/observables/connection-status-stream';
 import { isDbotRTL } from '@/external/bot-skeleton/utils/workspace';
@@ -48,9 +48,15 @@ import './main.scss';
 const ChartWrapper = lazy(() => import('../chart/chart-wrapper'));
 const DigitAnalyzer = lazy(() => import('../../features/digit-analyzer'));
 const BulkTrader = lazy(() => import('../bulk-trader/bulk-trader'));
+const CustomTrader = lazy(() => import('../custom-trader/custom-trader'));
+const ManualTrader = lazy(() => import('../manual-trader/manual-trader'));
+const CopyTrading = lazy(() => import('../copy-trading/copy-trading'));
 const TradingBots = lazy(() => import('../trading-bots'));
 
+const MatchHunter = lazy(() => import('../match-hunter/match-hunter'));
+const Signals = lazy(() => import('../signals/signals'));
 const Tutorial = lazy(() => import('../tutorials'));
+const CommunityHub = lazy(() => import('../community/community-hub'));
 
 const AppWrapper = observer(() => {
     const { connectionStatus, isAuthorized, activeLoginid } = useApiBase();
@@ -82,7 +88,7 @@ const AppWrapper = observer(() => {
     };
     const { clear } = summary_card;
     const { DASHBOARD, BOT_BUILDER } = DBOT_TABS;
-    const init_render = React.useRef(true);
+    const previousHash = React.useRef<string | null>(null);
     const hash = TAB_HASHES;
     const { isDesktop } = useDevice();
     const location = useLocation();
@@ -124,15 +130,6 @@ const AppWrapper = observer(() => {
             onCancel: handleTradeTypeCancel,
         };
     };
-
-    let tab_value: number | string = active_tab;
-    const GetHashedValue = (tab: number) => {
-        tab_value = location.hash?.split('#')[1];
-        if (!tab_value) return tab;
-        const matching = hash.indexOf(String(tab_value));
-        return matching === -1 ? tab : matching;
-    };
-    const active_hash_tab = GetHashedValue(active_tab);
 
     // Set up modal state change listener
     React.useEffect(() => {
@@ -270,14 +267,17 @@ const AppWrapper = observer(() => {
         if (is_open) {
             setTourDialogVisibility(false);
         }
-        if (init_render.current) {
-            setActiveTab(Number(active_hash_tab));
-            if (!isDesktop) handleTabChange(Number(active_hash_tab));
-            init_render.current = false;
-        } else {
-            // Preserve URL parameters when navigating
-            const currentSearch = window.location.search;
-            navigate(`${currentSearch}#${hash[active_tab] || hash[0]}`);
+        // On a real hash change (including browser back/forward), the URL is
+        // authoritative. On a tab click the hash is unchanged until the store
+        // changes; in that case reflect the store back into the URL.
+        const hashChanged = previousHash.current !== location.hash;
+        previousHash.current = location.hash;
+        const requested = hash.indexOf(location.hash.slice(1));
+        const target = hashChanged && requested >= 0 ? requested : active_tab;
+        if (target !== active_tab) setActiveTab(target);
+        const targetHash = '#' + (hash[target] || hash[0]);
+        if (location.hash !== targetHash) {
+            navigate(`${location.search}${targetHash}`, { replace: hashChanged });
         }
         if (active_tour !== '') {
             setActiveTour('');
@@ -297,7 +297,7 @@ const AppWrapper = observer(() => {
             }
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [active_tab]);
+    }, [active_tab, location.hash]);
 
     React.useEffect(() => {
         const trashcan_init_id = setTimeout(() => {
@@ -334,19 +334,26 @@ const AppWrapper = observer(() => {
     }, [dashboard_strategies, active_tab]);
 
     const handleTabChange = React.useCallback(
-        (tab_index: number) => {
-            setActiveTab(tab_index);
-            const el_id = TAB_IDS[tab_index];
-            if (el_id) {
-                const el_tab = document.getElementById(el_id);
-                setTimeout(() => {
-                    el_tab?.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
-                }, 10);
-            }
-        },
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-        [active_tab]
+        (tab_index: number) => setActiveTab(tab_index),
+        [setActiveTab]
     );
+
+    // Scroll only the navigation strip, including deep links and restored tabs.
+    // Avoid scrollIntoView moving the trading workspace or the browser viewport.
+    React.useEffect(() => {
+        const frame = window.requestAnimationFrame(() => {
+            const scroller = tabsNavigationRef.current?.querySelector<HTMLElement>('.dc-tabs__list--main__tabs');
+            const tab = scroller?.querySelector<HTMLElement>('.dc-tabs__active--main__tabs');
+            if (!scroller || !tab) return;
+            const bounds = scroller.getBoundingClientRect();
+            const item = tab.getBoundingClientRect();
+            if (item.left < bounds.left + 32 || item.right > bounds.right - 32) {
+                const delta = item.left + item.width / 2 - (bounds.left + bounds.width / 2);
+                scroller.scrollBy({ left: delta, behavior: 'auto' });
+            }
+        });
+        return () => window.cancelAnimationFrame(frame);
+    }, [active_tab, isDesktop]);
 
     // [AI]
     const handleLoginGeneration = async () => {
@@ -360,7 +367,7 @@ const AppWrapper = observer(() => {
     // [/AI]
     return (
         <React.Fragment>
-            <div className='main'>
+            <div className={classNames('main', { 'main--custom-trader': active_tab === DBOT_TABS.CUSTOM_TRADER })}>
                 <div
                     className={classNames('main__container', {
                         'main__container--active': active_tour && active_tab === DASHBOARD && !isDesktop,
@@ -422,7 +429,7 @@ const AppWrapper = observer(() => {
                             <div
                                 label={
                                     <>
-                                        <span aria-hidden='true' style={{ fontSize: '18px', lineHeight: 1 }}>▦</span>
+                                        <svg aria-hidden='true' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.8' strokeLinecap='round' strokeLinejoin='round'><path d='M3 3v18h18M7 15l4-5 4 2 5-6' /></svg>
                                         <Localize i18n_default_text='Analysis' />
                                     </>
                                 }
@@ -441,7 +448,7 @@ const AppWrapper = observer(() => {
                             <div
                                 label={
                                     <>
-                                        <span aria-hidden='true' style={{ fontSize: '18px', lineHeight: 1 }}>◈</span>
+                                        <svg aria-hidden='true' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.8' strokeLinecap='round' strokeLinejoin='round'><path d='M4 6h16M4 12h16M4 18h16' /></svg>
                                         <Localize i18n_default_text='Bulk Trader' />
                                     </>
                                 }
@@ -456,7 +463,7 @@ const AppWrapper = observer(() => {
                             <div
                                 label={
                                     <>
-                                        <span aria-hidden='true' style={{ fontSize: '18px', lineHeight: 1 }}>🤖</span>
+                                        <svg aria-hidden='true' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.8' strokeLinecap='round' strokeLinejoin='round'><path d='M5 8h14v12H5zM12 8V4M8 13h1m6 0h1M9 17h6' /></svg>
                                         <Localize i18n_default_text='Trading Bots' />
                                     </>
                                 }
@@ -464,6 +471,25 @@ const AppWrapper = observer(() => {
                             >
                                 <Suspense fallback={<ChunkLoader message={localize('Loading trading bots...')} />}>
                                     <TradingBots />
+                                </Suspense>
+                            </div>
+                            <div label={<><svg aria-hidden='true' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.8' strokeLinecap='round' strokeLinejoin='round'><path d='M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4' /></svg><Localize i18n_default_text='Custom Trader' /></>} id='id-custom-trader'>
+                                <Suspense fallback={<ChunkLoader message={localize('Loading Custom Trader...')} />}>
+                                    <CustomTrader />
+                                </Suspense>
+                            </div>
+                            <div id='id-match-hunter' label={<><svg aria-hidden='true' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.8'><circle cx='12' cy='12' r='9'/><circle cx='12' cy='12' r='5'/><circle cx='12' cy='12' r='1'/></svg><Localize i18n_default_text='Match Hunter' /></>}>
+                                <Suspense fallback={<ChunkLoader message={localize('Loading Match Hunter...')} />}><MatchHunter /></Suspense>
+                            </div>
+                            <div id='id-signals' label={<><svg aria-hidden='true' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.8'><circle cx='12' cy='12' r='9'/><circle cx='12' cy='12' r='5'/><path d='m12 12 7-7'/></svg><Localize i18n_default_text='Signals' /></>}>
+                                <Suspense fallback={<ChunkLoader message={localize('Loading Signals...')} />}><Signals accountId={activeLoginid||''} authorized={isAuthorized} /></Suspense>
+                            </div>
+                            <div id='id-manual-trader' label={<><svg aria-hidden='true' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.8' strokeLinecap='round' strokeLinejoin='round'><path d='M3 3v18h18M7 14l4-5 4 4 5-7M16 6h4v4'/></svg><Localize i18n_default_text='Manual Trader' /></>}>
+                                <Suspense fallback={<ChunkLoader message={localize('Loading Manual Trader...')} />}><ManualTrader /></Suspense>
+                            </div>
+                            <div id='id-copy-trading' label={<><svg aria-hidden='true' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.8' strokeLinecap='round' strokeLinejoin='round'><rect x='8' y='8' width='12' height='12' rx='2'/><path d='M16 5V4H4v12h1'/></svg><Localize i18n_default_text='Copy Trading' /></>}>
+                                <Suspense fallback={<ChunkLoader message={localize('Loading Copy Trading...')} />}>
+                                    {active_tab === DBOT_TABS.COPY_TRADING && <CopyTrading accountId={activeLoginid} authorized={isAuthorized} onLogin={handleLoginGeneration} />}
                                 </Suspense>
                             </div>
                             <div
@@ -490,6 +516,9 @@ const AppWrapper = observer(() => {
                                     </Suspense>
                                 </div>
                             </div>
+                            <div id='id-community' label={<><svg aria-hidden='true' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.8' strokeLinecap='round' strokeLinejoin='round'><path d='M20 11a7 7 0 0 1-7 7H8l-4 3v-6a7 7 0 1 1 16-4Z'/><path d='M9 11h6'/></svg><Localize i18n_default_text='Community' /></>}>
+                                <Suspense fallback={<ChunkLoader message={localize('Loading community...')} />}><CommunityHub /></Suspense>
+                            </div>
                         </Tabs>
                         {!isDesktop && canScrollTabsLeft && (
                             <button
@@ -499,7 +528,7 @@ const AppWrapper = observer(() => {
                                 title='More tabs to the left'
                                 onClick={() => scrollTabs(-1)}
                             >
-                                ‹
+                                {'<'}
                             </button>
                         )}
                         {!isDesktop && canScrollTabsRight && (
@@ -510,14 +539,14 @@ const AppWrapper = observer(() => {
                                 title='More tabs to the right'
                                 onClick={() => scrollTabs(1)}
                             >
-                                ›
+                                {'>'}
                             </button>
                         )}
                     </div>
                 </div>
             </div>
             <DesktopWrapper>
-                {![DBOT_TABS.ANALYSIS, DBOT_TABS.BULK_TRADER, DBOT_TABS.TRADING_BOTS].includes(active_tab) && (
+                {![DBOT_TABS.ANALYSIS, DBOT_TABS.BULK_TRADER, DBOT_TABS.TRADING_BOTS, DBOT_TABS.CUSTOM_TRADER, DBOT_TABS.MATCH_HUNTER, DBOT_TABS.SIGNALS, DBOT_TABS.MANUAL_TRADER, DBOT_TABS.COPY_TRADING, DBOT_TABS.COMMUNITY].includes(active_tab) && (
                     <div className='main__run-strategy-wrapper'>
                         <RunStrategy />
                         <RunPanel />
@@ -527,7 +556,7 @@ const AppWrapper = observer(() => {
                 <TradingViewModal />
             </DesktopWrapper>
             <MobileWrapper>
-                {![DBOT_TABS.ANALYSIS, DBOT_TABS.BULK_TRADER, DBOT_TABS.TRADING_BOTS].includes(active_tab) && !is_open && <RunPanel />}
+                {![DBOT_TABS.ANALYSIS, DBOT_TABS.BULK_TRADER, DBOT_TABS.TRADING_BOTS, DBOT_TABS.CUSTOM_TRADER, DBOT_TABS.MATCH_HUNTER, DBOT_TABS.SIGNALS, DBOT_TABS.MANUAL_TRADER, DBOT_TABS.COPY_TRADING, DBOT_TABS.COMMUNITY].includes(active_tab) && !is_open && <RunPanel />}
             </MobileWrapper>
             <Dialog
                 cancel_button_text={cancel_button_text || localize('Cancel')}

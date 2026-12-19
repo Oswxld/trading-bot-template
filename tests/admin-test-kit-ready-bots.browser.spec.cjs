@@ -9,6 +9,8 @@ const readyBots = [
     { name: 'MACD Momentum', id: 'macd-momentum', contract: 'CALL' },
     { name: 'Digit Differs', id: 'digit-differs', contract: 'DIGITDIFF' },
     { name: 'Digit Over/Under', id: 'digit-over-under', contract: 'DIGITOVER' },
+    { name: 'Master Even and Odd', id: 'master-even-and-odd', contract: 'DIGITEVEN', market: 'R_50' },
+    { name: 'Nexah Matches pro', id: 'nexah-matches-pro', contract: 'CALL', market: '1HZ10V' },
 ];
 
 async function dismissTour(page) {
@@ -49,8 +51,8 @@ async function enterLocalMode(page) {
     await dismissTour(page);
 }
 
-test('ready bots: Trading Bots tab is next to Bulk Trader and loads all six templates into Bot Builder', async ({ page }) => {
-    test.setTimeout(145000);
+test('ready bots: Trading Bots tab is next to Bulk Trader and loads all eight templates into Bot Builder', async ({ page }) => {
+    test.setTimeout(200000);
     page.on('dialog', async d => d.type() === 'confirm' ? d.accept() : d.dismiss());
     await enterLocalMode(page);
     const names = await page.locator('.dc-tabs__list--main__tabs li[id]')
@@ -61,7 +63,7 @@ test('ready bots: Trading Bots tab is next to Bulk Trader and loads all six temp
 
     await page.locator('#id-trading-bots').click();
     await expect(page.getByRole('region', { name: 'Trading bots' })).toBeVisible({ timeout: 12000 });
-    await expect(page.locator('.trading-bots__card')).toHaveCount(6);
+    await expect(page.locator('.trading-bots__card')).toHaveCount(readyBots.length);
 
     for (const bot of readyBots) {
         const card = page.locator('.trading-bots__card')
@@ -80,12 +82,12 @@ test('ready bots: Trading Bots tab is next to Bulk Trader and loads all six temp
                 market: blocks.find(b => b.type === 'trade_definition_market')?.getFieldValue('SYMBOL_LIST'),
             };
         });
-        expect(selected.market).toBe('R_100');
+        expect(selected.market).toBe(bot.market || 'R_100');
         expect(selected.contracts.length).toBeGreaterThan(0);
         console.log('Ready bot imported:', JSON.stringify({ name: bot.name, ...selected }));
         await dismissDelayedBotTour(page);
         await page.locator('#id-trading-bots').click({ timeout: 12000 });
-        await expect(page.locator('.trading-bots__card')).toHaveCount(6);
+        await expect(page.locator('.trading-bots__card')).toHaveCount(readyBots.length);
     }
 });
 

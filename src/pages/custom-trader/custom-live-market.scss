@@ -1,0 +1,113 @@
+@use '../bulk-trader/bulk-trader-clay';
+/* Custom Trader-scoped rendering of Bulk Trader's shared digit component. */
+.custom-trader .ct-market-panel {
+    min-width:0; flex:0 0 auto; padding:12px; margin:10px;
+    color:var(--ct-text); container-type:inline-size;
+    .ct-market-panel__header {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;}
+    .ct-market-panel__header h2 {font:600 15px/20px var(--ct-clay-heading);margin:0;}
+    .ct-market-panel__header small {font:500 12px/16px var(--ct-clay-body);color:var(--ct-muted);}
+    .ct-market-panel__quote {display:grid;justify-items:end;gap:3px;}
+    .ct-market-panel__quote strong {font:700 18px/22px var(--ct-clay-mono);font-variant-numeric:tabular-nums;}
+    .ct-market-panel__quote span {font:600 11px/15px var(--ct-clay-body);color:var(--ct-warning);}
+    .ct-market-panel__quote [data-live=true] {color:var(--ct-positive-text);}
+    .ct-market-panel__error {color:var(--ct-warning);}
+    --bt-clay-canvas: #f6f8f7;
+    --bt-clay-surface: #fff;
+    --bt-digit-orange:#d97706;
+    --bt-clay-inset: #eef2f0;
+    --bt-clay-text: #18251f;
+    --bt-clay-muted: #64748b;
+    --bt-clay-secondary: #475569;
+    --bt-clay-border: #e2e8e5;
+    --bt-clay-border-strong: #b8c9c1;
+    --bt-clay-primary: #047857;
+    --bt-clay-primary-hover: #065f46;
+    --bt-clay-focus: #059669;
+    --bt-clay-mint: #d1fae5;
+    --bt-clay-on-mint: #065f46;
+    --bt-clay-lavender: #ede9fe;
+    --bt-clay-on-lavender: #5b21b6;
+    --bt-clay-peach: #fff1e7;
+    --bt-clay-on-peach: #9a3412;
+    --bt-clay-blue: #2563eb;
+    --bt-clay-loss: #dc2626;
+    --bt-clay-loss-bg: #fee2e2;
+    --bt-clay-loss-text: #b91c1c;
+    --bt-clay-radius-sm: 12px;
+    --bt-clay-radius: 14px;
+    --bt-clay-radius-card: 16px;
+    --bt-clay-radius-lg: 18px;
+    --bt-clay-space-xs: 4px;
+    --bt-clay-space-sm: 8px;
+    --bt-clay-space-md: 12px;
+    --bt-clay-space-lg: 16px;
+    --bt-clay-space-xl: 24px;
+    --bt-clay-space-section: 32px;
+    --bt-clay-heading: 'Libre Franklin', system-ui, sans-serif;
+    --bt-clay-body: 'Source Sans 3', system-ui, sans-serif;
+    --bt-clay-mono: 'Source Code Pro', ui-monospace, monospace;
+    --bt-clay-card-shadow: 0 10px 25px -5px rgb(24 37 31 / .06), 0 4px 10px -2px rgb(24 37 31 / .03), inset 0 2px 4px rgb(255 255 255 / .9), inset 0 -2px 6px rgb(24 37 31 / .04);
+    --bt-clay-pill-shadow: 0 4px 12px -2px rgb(24 37 31 / .06), inset 0 2px 3px rgb(255 255 255 / .85), inset 0 -2px 4px rgb(24 37 31 / .04);
+    --bt-clay-inset-shadow: inset 0 2px 5px rgb(24 37 31 / .06), 0 1px 0 rgb(255 255 255 / .8);
+    --bt-clay-action-shadow: 0 4px 10px -3px rgb(4 120 87 / .28), inset 0 1px 2px rgb(255 255 255 / .16);
+    .bt-live-digits-more {font:500 11px/15px var(--bt-clay-body);color:var(--bt-clay-secondary);}
+    .bt-live-digits-more summary {cursor:pointer;padding:3px 0;}
+    .bt-live-digits-extra {display:grid;gap:5px;padding:5px 0;}
+    .bt-live-digits__grid {gap:6px;}
+    @container (min-width:620px) {.bt-live-digits__grid {grid-template-columns:repeat(10,minmax(0,1fr));max-width:none;}}
+    @container (max-width:420px) {.bt-live-digits__stats {grid-template-columns:repeat(2,minmax(0,1fr));}}
+}
+body.theme--dark .custom-trader .ct-market-panel {
+    --bt-clay-canvas: #0f172a;
+    --bt-clay-surface: #1e293b;
+    --bt-clay-inset: #162032;
+    --bt-clay-text: #f8fafc;
+    --bt-clay-muted: #94a3b8;
+    --bt-clay-secondary: #cbd5e1;
+    --bt-clay-border: #334155;
+    --bt-clay-border-strong: #52647b;
+    --bt-clay-focus: #34d399;
+    --bt-clay-mint: #064e3b;
+    --bt-clay-on-mint: #a7f3d0;
+    --bt-clay-lavender: #2e1065;
+    --bt-clay-on-lavender: #ddd6fe;
+    --bt-clay-peach: #431407;
+    --bt-clay-on-peach: #fed7aa;
+    --bt-clay-loss-bg: #7f1d1d;
+    --bt-clay-loss-text: #fca5a5;
+    --bt-clay-card-shadow: 0 8px 22px -6px rgb(0 0 0 / .3), inset 0 1px 2px rgb(255 255 255 / .045), inset 0 -2px 5px rgb(0 0 0 / .12);
+    --bt-clay-pill-shadow: 0 3px 8px -2px rgb(0 0 0 / .24), inset 0 1px 2px rgb(255 255 255 / .05);
+    --bt-clay-inset-shadow: inset 0 2px 5px rgb(0 0 0 / .2), 0 1px 0 rgb(255 255 255 / .04);
+}
+/* Match Bulk Trader's mobile quick-workspace digit geometry. The extra
+ * scope is intentional: shared body-prefixed rules must not override it. */
+@media (max-width:1023px) {
+    body .custom-trader .ct-market-panel.ct-clay-card {
+        box-sizing:border-box; width:100%; max-width:100%;
+        margin:0 0 12px; padding:7px;
+        border:1px solid var(--bt-clay-border);
+        border-radius:var(--bt-clay-radius-card);
+        background:var(--bt-clay-surface);
+        .ct-market-panel__header {
+            display:grid; grid-template-columns:minmax(0,1fr) minmax(94px,.55fr);
+            gap:5px; margin-bottom:4px;
+        }
+        .ct-market-panel__header > div {min-width:0; overflow-wrap:anywhere;}
+        .ct-market-panel__header h2 {font-size:13px;line-height:17px;}
+        .ct-market-panel__quote strong {font-size:14px;line-height:18px;}
+        .ct-market-panel__quote {gap:2px;text-align:right;}
+        .ct-market-panel__error {overflow-wrap:anywhere;}
+        .bt-live-digits {gap:3px;}
+        .bt-live-digits__grid {grid-template-columns:repeat(5,minmax(0,1fr));gap:1px 4px;max-width:460px;}
+        .bt-live-digit {width:min(100%,46px);}
+        .bt-live-tick-arrow {height:10px;flex-basis:10px;}
+        .bt-live-tick-arrow svg {height:9px;}
+        .bt-live-digits__stats {grid-template-columns:repeat(4,minmax(0,1fr));}
+        @media (max-width:360px) {
+            .bt-live-digits__stats {grid-template-columns:repeat(2,minmax(0,1fr));}
+        }
+        @media (min-width:600px) {
+            .bt-live-digits__grid {grid-template-columns:repeat(10,minmax(0,1fr));max-width:none;}
+        }
+    }
+}

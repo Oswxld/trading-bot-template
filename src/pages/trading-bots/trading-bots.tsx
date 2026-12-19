@@ -64,6 +64,22 @@ const READY_BOTS: TReadyBot[] = [
     "strategy": "Over/Under digit 5",
     "risk": "Fixed stake · 20-trade limit",
     "desc": "Selects an Over or Under contract using a simple last-digit rule; no predictive edge is claimed."
+  },
+  {
+    "id": "master-even-and-odd",
+    "label": "Master Even and Odd",
+    "category": "Digits",
+    "strategy": "Even/Odd market · Volatility 50",
+    "risk": "Variable stake · Review limits before running",
+    "desc": "Imported Master FX strategy with last-digit rules and stake management. Review its settings in Bot Builder."
+  },
+  {
+    "id": "nexah-matches-pro",
+    "label": "Nexah Matches pro",
+    "category": "Rise/Fall",
+    "strategy": "Rise · Volatility 10 (1s)",
+    "risk": "Fixed stake · Repeats until stopped",
+    "desc": "Imported Nexah Matches pro template. The supplied XML buys Rise contracts, not Digit Matches."
   }
 ];
 
@@ -119,7 +135,7 @@ const TradingBots = observer(() => {
                     <h2>Free Trading Bots</h2>
                     <p>Choose a strategy, load it into Bot Builder, review the blocks, then press Run yourself.</p>
                 </div>
-                <span className='trading-bots__count'>6 free bots</span>
+                <span className='trading-bots__count'>{READY_BOTS.length} free bots</span>
             </div>
             {error && <p className='trading-bots__error' role='alert'>{error}</p>}
             <div className='trading-bots__grid'>

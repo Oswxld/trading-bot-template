@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { describeCapacity, capacityStatus } from './bulk-cooldown';
+import BulkClayApiCard from './bulk-clay-api-card';
 
 // Poll the actual rolling windows rather than decrementing a guessed timer.
 // Only this compact strip rerenders on the countdown interval.
-export default function BulkApiStatus({ readBudget, isConnected, running, waiting, open, reserved, maxOpen, simulated, compact = false, simple = false }) {
+export default function BulkApiStatus({ readBudget, isConnected, running, waiting, open, reserved, maxOpen, simulated, compact = false, simple = false, clay = false, pending, unconfirmed, sessionReason }) {
     const [sample, setSample] = useState(() => ({ budget: readBudget(), connected: isConnected() }));
     useEffect(() => {
         const refresh = () => setSample({ budget: readBudget(), connected: isConnected() });
@@ -11,6 +12,7 @@ export default function BulkApiStatus({ readBudget, isConnected, running, waitin
         const timer = setInterval(refresh, 250);
         return () => clearInterval(timer);
     }, [readBudget, isConnected]);
+    if(clay)return <BulkClayApiCard sample={sample} running={running} waiting={waiting} open={open} reserved={reserved} pending={pending} unconfirmed={unconfirmed} maxOpen={maxOpen} simulated={simulated} sessionReason={sessionReason}/>;
     const state = describeCapacity(sample.budget, sample.connected, simulated?2:1);
     const { title, detail: next } = capacityStatus(state, running, waiting, simulated);
     const diagnostic = state.lastRateLimit;

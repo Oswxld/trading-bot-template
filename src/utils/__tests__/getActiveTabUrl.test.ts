@@ -40,3 +40,7 @@ describe('getActiveTabUrl with Analysis inserted at index 3', () => {
         expect(getActiveTabUrl()).toBe(`${window.location.origin}/?account=demo#dashboard`);
     });
 });
+
+it('preserves v4 Tutorial and Community navigation and recognizes Signals',()=>{
+ localStorage.clear();window.history.replaceState({},'','/');localStorage.setItem('active_tab_layout_version','4');localStorage.setItem('active_tab','8');expect(getActiveTabUrl()).toContain('#tutorial');localStorage.setItem('active_tab','9');expect(getActiveTabUrl()).toContain('#community');window.history.replaceState({},'','/#signals');expect(getActiveTabUrl()).toContain('#signals');window.history.replaceState({},'','/');localStorage.clear();
+});

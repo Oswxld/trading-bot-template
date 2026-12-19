@@ -25,10 +25,11 @@ import { brokerRecoveryOptions, reconcileAnalysis, waitForAnalysisRecovery, unre
 import { analysisSessionMetrics } from '@/pages/bulk-trader/analysis-session-metrics';
 import { overallIdentity, readOverall, beginOverall, recordOverall, completeOverall, sameConfiguration } from '@/pages/bulk-trader/analysis-overall-ledger';
 import { getAdminAuthUser } from '@/services/admin-supabase-auth';
+import {resolveAnalysisPurchaseGuard,ANALYSIS_ROUTE_CHANGED} from '../services/analysis-master-guard.mjs';
 import { placeNextDigitMatch, preflightNextDigitAccount, selectNextDigitBatchCandidate, prepareNextDigitBatchQuotes } from '../services/next-digit-order';
 import { nextDigitCandidates, nextDigitLabel } from '../services/next-digit-contract-choice';
-import { MAX_NEXT_DIGIT_TRADES, validateNextDigitSettings, stopReason, slots, funds, waveSize, batchTarget, canStartBatch, nextDigitSummary, singleBatchOutcome, pairedPurchaseCapacity, waitForBatchDispatchTick, allowsNextDigitMarket, SAME_TICK_MARKET_NOTICE } from '../services/next-digit-session.mjs';
-import { overUnderRequest, overUnderWaitMs, safeToPause } from '../services/over-under-rate-limit';
+import { MAX_NEXT_DIGIT_TRADES, validateNextDigitSettings, stopReason, slots, funds, waveSize, batchTarget, canStartBatch, nextDigitSummary, singleBatchOutcome, analysisBatchCapacity, analysisMasterBatchError, ANALYSIS_MASTER_ORDER_REQUESTS, waitForBatchDispatchTick, allowsNextDigitMarket, SAME_TICK_MARKET_NOTICE } from '../services/next-digit-session.mjs';
+import { overUnderRequest, overUnderWaitMs, reserveAnalysisMasterQuote, safeToPause } from '../services/over-under-rate-limit';
 import { readBrokerBalance, syncBrokerClock, quoteRecovery, execute as executeRecoveryOrder } from '../services/over-under-order';
 import { isFreshBrokerTick, estimate } from '../services/over-under-model';
 import { EXPLORER_FAMILIES } from '../services/contract-intelligence';
@@ -80,6 +81,7 @@ type ReportRow = AdvancedTradeFields & {
     batchId?:number;
     signalTickId?:string;
     dispatchTickId?:string;
+    operationId?:string;
     entryTickTime?:number|null;
     exitTickTime?:number|null;
 };
@@ -88,6 +90,7 @@ type Candidate = {contractType:string;digit:number;p?:number};
 type Batch = {id:number; signal:AnalyzerTick; dispatchTick:AnalyzerTick|null;requested:number;attempted:number;confirmed:number;settled:number;closed:boolean;choice:Candidate|null;candidates:Candidate[];exitKnown:number;exitGroups:Map<string,number>};
 const recoveryContracts=Object.values(EXPLORER_FAMILIES).flat();
 type RunState = {
+    routeCurrent:Awaited<ReturnType<typeof resolveAnalysisPurchaseGuard>>;
     sizing?:SizingState;
     baseStake?:number;
     recovery?:RecoveryState;
@@ -602,8 +605,8 @@ const NextDigitTrader = ({
             runError(current.reason);
             return;
         }
-        if(variableSizing&&(current.simulated||current.currency!=='USD')){runError('Variable stake sizing currently requires a genuine USD Deriv account. Simulated sizing is pending.');return;}
-        if(recoveryConfig?.enabled&&current.simulated){runError('Simulated recovery execution is not connected yet.');return;}
+        if(variableSizing&&(current.simulated||current.currency!=='USD')){runError('Variable stake sizing currently requires a USD Deriv account.');return;}
+        if(recoveryConfig?.enabled&&current.simulated){runError('Recovery execution is not connected for this account yet.');return;}
         const api = api_base.api;
         if (!api || !safeSocket(current.id, current.currency, api, current.simulated)) {
             runError('Selected Deriv account is not connected, or another bot is running.');
@@ -669,6 +672,11 @@ const NextDigitTrader = ({
                     throw new Error('Selected account type/currency could not be verified with Deriv.');
                 }
             }
+            const canSend=()=>!armCancel.current&&mountedRef.current&&safeSocket(current.id,current.currency,api,current.simulated)&&symbolRef.current===symbol;
+            const routeCurrent=await resolveAnalysisPurchaseGuard({enabled:process.env.PUBLIC_MANUAL_MASTER_ROUTING_ENABLED,realEnabled:process.env.PUBLIC_MANUAL_REAL_MASTER_ROUTING_ENABLED,simulated:current.simulated,mode:current.mode,accountId:current.id,getSessionToken:()=>OAuthTokenExchangeService.getAccessToken(),canSend,canReceive:()=>mountedRef.current&&safeSocket(current.id,current.currency,api,current.simulated),readTick:()=>latestRef.current,reserveQuoteCapacity:()=>reserveAnalysisMasterQuote(api)});
+            if(!canSend()||!routeCurrent())throw Error(ANALYSIS_ROUTE_CHANGED);
+            const masterBatchError=analysisMasterBatchError({master:!!routeCurrent.prepareQuote,...config});
+            if(masterBatchError)throw Error(masterBatchError);
             const recoveryAvailable=new Set<string>();
             const initialBalance = await preflightNextDigitAccount({
                 api, symbol, accountId: current.id, currency: current.currency,
@@ -687,7 +695,7 @@ const NextDigitTrader = ({
             const firstSizing=sizing?liveSizedStake(sizing,{baseStake:amount,balance:initialBalance,brokerBalance:initialBalance,profit:0,stopLoss:maxLoss,currency:current.currency}):null;
             if(firstSizing&&!firstSizing.allowed)throw Error(firstSizing.reason);
             const clock=await syncBrokerClock({api,canSend:()=>!armCancel.current&&mountedRef.current&&safeSocket(current.id,current.currency,api,current.simulated)&&symbolRef.current===symbol});
-            if (armCancel.current || !mountedRef.current || !safeSocket(current.id, current.currency, api, current.simulated) || symbolRef.current !== symbol) {
+            if (!routeCurrent() || armCancel.current || !mountedRef.current || !safeSocket(current.id, current.currency, api, current.simulated) || symbolRef.current !== symbol) {
                 throw new Error('Account or market changed during verification. No trading started.');
             }
             if(readReportRows(current.id).some(unresolvedAnalysisRow)||sessionStorage.getItem(blockedKey(current.id)))throw Error('Previous purchases still require reconciliation.');
@@ -695,7 +703,7 @@ const NextDigitTrader = ({
                 throw new Error('Bulk Trader or another trader is already active on this account.');
             }
             const run: RunState = {
-                sizing,baseStake:amount,recovery:recoveryConfig?.enabled?createRecoveryState(recoveryConfig):undefined,recoveryAvailable,
+                routeCurrent,sizing,baseStake:amount,recovery:recoveryConfig?.enabled?createRecoveryState(recoveryConfig):undefined,recoveryAvailable,
                 id: current.id, mode: current.mode, simulated: current.simulated,
                 currency: current.currency,
                 symbol, api,clock,running:true,busy:false,locked:true,
@@ -733,6 +741,7 @@ const NextDigitTrader = ({
         if(why){finish(run,why);return;}
         const observe=()=>safeSocket(run.id,run.currency,run.api,run.simulated);
         if(!observe()||symbolRef.current!==run.symbol||!mountedRef.current){finish(run,'Account, market or connection changed.',true);return;}
+        if(!run.routeCurrent()){finish(run,ANALYSIS_ROUTE_CHANGED,true);return;}
         if(!allowsNextDigitMarket(run.symbol,run.bulk,run.batchExecution)){finish(run,SAME_TICK_MARKET_NOTICE,true);return;}
         const live=()=>feedRef.current.tickStatus==='streaming'&&!feedRef.current.marketRecovering&&
             latestRef.current?.id.startsWith(run.symbol+':')===true&&isFreshBrokerTick(run.clock,latestRef.current,performance.now());
@@ -759,7 +768,7 @@ const NextDigitTrader = ({
             if(!d.allowed||d.stake===null){finish(run,d.reason,true);return;}
             if(d.stake!==run.stake){run.stake=d.stake;run.recoveryScan=undefined;publish(run);log(run.id,'Next stake '+run.stake.toFixed(2)+' '+run.currency+' · sizing '+run.sizing.config.method);}
         }
-        const delay=overUnderWaitMs('purchase',3);
+        const delay=overUnderWaitMs('purchase',run.routeCurrent.prepareQuote?ANALYSIS_MASTER_ORDER_REQUESTS+(!run.bulk&&run.contractMode==='auto'?1:0):3);
         if(delay>0){setStatus('Trading temporarily paused — API cooldown · estimated next window '+Math.ceil(delay/1000)+'s');return;}
         if(!live()||!latestTick||latestTick.id!==latestRef.current?.id)return;
         if(slots(run)<1){
@@ -785,7 +794,7 @@ const NextDigitTrader = ({
                     const m=recoveryModelRef.current;
                     return rankRecoveryCandidates({plan,model:m?{...m,rows:m.rows.filter((c:{type:string})=>run.recoveryAvailable?.has(c.type))}:null,quotes,symbol:run.symbol,tickId:latestRef.current?.id,currency:run.currency,stake:run.stake,min:0,roiFilter:run.mode==='real'?'conservative':'off',minRoi:0});
                 };
-                const allowed=()=>run.running&&mountedRef.current&&observe()&&symbolRef.current===run.symbol&&live()&&isFreshBrokerTick(run.clock,signal,performance.now())&&!stopReason(run);
+                const allowed=()=>run.running&&run.routeCurrent()&&mountedRef.current&&observe()&&symbolRef.current===run.symbol&&live()&&isFreshBrokerTick(run.clock,signal,performance.now())&&!stopReason(run);
                 run.lastTickId=signal.id;run.busy=true;publish(run);
                 void(async()=>{
                     let row:ReportRow|undefined,confirmed=false,reserved=false;
@@ -814,7 +823,9 @@ const NextDigitTrader = ({
                         run.pending++;run.inFlight++;reserved=true;publish(run);
                         const canBuy=()=>allowed()&&run.pending===1&&run.open.size===0&&run.purchased+run.pending<=run.limit&&Math.min(run.balance,run.brokerBalance)+1e-9>=run.stake&&sizingStillAllowed(run)&&q.stake===run.stake&&currentRank({...scan.quotes,[chosen.key]:q}).candidate?.key===chosen.key;
                         log(run.id,'Recovery cycle '+run.recovery!.cycle+' · attempt '+plan.attempt+' · '+chosen.side+(chosen.barrier===null?'':' '+chosen.barrier)+' · '+plan.mode+' · requested stake '+run.stake.toFixed(2)+' '+run.currency);
-                        const result=await executeRecoveryOrder({api:run.api,q,canBuy,canObserve:observe,beforeBuy:()=>{row={...row!,status:'buying',price:q.ask};report(run.id,row,true);},onBought:({contractId,price}:{contractId:string;price:number})=>{
+                        const result=await executeRecoveryOrder({api:run.api,q,canBuy,canObserve:observe,
+                        prepareServerPurchase:run.routeCurrent.prepareQuote?(quoted:any,fresh:()=>boolean)=>run.routeCurrent.prepareQuote!({...quoted,quotedAt:quoted.at,contractType:chosen.type,barrier:chosen.barrier},latestRef.current,fresh):null,
+                        beforeBuy:({operationId}:{operationId?:string})=>{row={...row!,status:'buying',price:q.ask,...(operationId?{operationId}:{})};report(run.id,row,true);},onBought:({contractId,price}:{contractId:string;price:number})=>{
                             confirmed=true;run.purchased++;run.balance-=price;run.brokerBalance-=price;run.open.set(localId,{contractId,price});row={...row!,status:'open',contractId,price};
                             try{report(run.id,row,true);}catch(e){blockRun(run,messageOf(e));}release();
                         }});
@@ -859,7 +870,7 @@ const NextDigitTrader = ({
         // quote preparation may take place across ticks. Once a fresh dispatch
         // tick is selected, all unsent buys are cancelled on a tick change.
         const recent=()=>live()&&(sameTick?(ownedBatch!.dispatchTick?latestRef.current?.id===ownedBatch!.dispatchTick.id:isFreshBrokerTick(run.clock,ownedBatch!.signal,performance.now())):run.bulk||isFreshBrokerTick(run.clock,signal,performance.now()));
-        const base=()=>run.running&&!ownedBatch?.closed&&mountedRef.current&&observe()&&symbolRef.current===run.symbol&&allowsNextDigitMarket(run.symbol,run.bulk,run.batchExecution)&&recent()&&!stopReason(run);
+        const base=()=>run.running&&run.routeCurrent()&&!ownedBatch?.closed&&mountedRef.current&&observe()&&symbolRef.current===run.symbol&&allowsNextDigitMarket(run.symbol,run.bulk,run.batchExecution)&&recent()&&!stopReason(run);
         run.busy=true;
         // Refresh the authoritative balance once per wave, with no pending buys.
         // The local ledger is conservative between broker reads.
@@ -884,9 +895,9 @@ const NextDigitTrader = ({
                 const eligible=waveSize({...run,busy:false},ownedBatch);
                 if(eligible<1){if(!run.open.size&&funds(run)+1e-9<run.stake)finish(run,'Insufficient available broker balance',true);return;}
                 // Each fresh proposal consumes a request; leave enough room for its buy.
-                let size=ownedBatch?pairedPurchaseCapacity(eligible,(n:number)=>overUnderWaitMs('purchase',n)):eligible;
-                if(size<1){setStatus('Trading temporarily paused — API cooldown · estimated next window '+Math.ceil(overUnderWaitMs('purchase',2)/1000)+'s');return;}
-                if(ownedBatch&&size<eligible)log(run.id,'Current API capacity permits '+size+' of '+eligible+' eligible proposal/buy pairs; no fixed purchase-pipeline cap.');
+                let size=ownedBatch?analysisBatchCapacity(eligible,(n:number)=>overUnderWaitMs('purchase',n),!!run.routeCurrent.prepareQuote):eligible;
+                if(size<1){setStatus('Trading temporarily paused — API cooldown · estimated next window '+Math.ceil(overUnderWaitMs('purchase',run.routeCurrent.prepareQuote?ANALYSIS_MASTER_ORDER_REQUESTS:2)/1000)+'s');return;}
+                if(ownedBatch&&size<eligible)log(run.id,'Current '+(run.routeCurrent.prepareQuote?'server quote wave and API':'API')+' capacity permits '+size+' of '+eligible+' eligible quote/buy operations.');
                 let prepared:Awaited<ReturnType<typeof prepareNextDigitBatchQuotes>>=[];
                 if(sameTick){
                     if(mountedRef.current)setStatus('Preparing '+size+' individual proposals for '+nextDigitLabel(ownedBatch!.choice!.contractType)+' '+ownedBatch!.choice!.digit+'…');
@@ -941,12 +952,18 @@ const NextDigitTrader = ({
                             digit:job.choices[0].digit,stake:run.stake,contractType:job.choices[0].contractType,
                             candidates:job.choices.length===2?job.choices:null,request:overUnderRequest,preparedQuote:job.preparedQuote??null,
                             canBuy,canObserve:observe,
+                            prepareServerPurchase:run.routeCurrent.prepareQuote?(quoted:any,fresh:()=>boolean)=>{
+                                const tick=latestRef.current;
+                                const plan=run.routeCurrent.prepareQuote!(quoted,tick,fresh);
+                                row={...row,dispatchTickId:tick?.id};
+                                return plan;
+                            }:null,
                             onSelected:(selected:Candidate)=>{
                                 if(ownedBatch&&!ownedBatch.choice)ownedBatch.choice={contractType:selected.contractType,digit:selected.digit};
                                 row={...row,contractType:nextDigitLabel(selected.contractType),prediction:String(selected.digit)};
                             },
-                            beforeBuy:({price}:{price:number})=>{
-                                row={...row,status:'buying',price};report(run.id,row,true);
+                            beforeBuy:({price,operationId}:{price:number;operationId?:string})=>{
+                                row={...row,status:'buying',price,...(operationId?{operationId}:{})};report(run.id,row,true);
                             },
                             onBought:({contractId,price}:{contractId:string;price:number})=>{
                                 confirmed=true;run.purchased++;run.balance-=price;run.brokerBalance-=price;

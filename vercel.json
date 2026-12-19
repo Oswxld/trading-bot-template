@@ -19,6 +19,15 @@
     "functions": {
         "api/third-party/identity.mjs": {
             "maxDuration": 60
+        },
+        "api/copy-trading/manual-master-order.mjs": {
+            "maxDuration": 60
+        },
+        "api/copy-trading/real-master-order.mjs": {
+            "maxDuration": 60
+        },
+        "api/copy-trading/native.mjs": {
+            "maxDuration": 60
         }
     }
 }

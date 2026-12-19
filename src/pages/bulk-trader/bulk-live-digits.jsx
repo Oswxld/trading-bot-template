@@ -1,6 +1,6 @@
 import {digitCircleModels,formatFrequency} from './bulk-live-digits-model.mjs';
 const rankLabels={top:'Most frequent',second:'Second most frequent',third:'Third most frequent',least:'Least frequent'};
-export default function BulkLiveDigits({analysis,compact=false}){
+export default function BulkLiveDigits({analysis,compact=false,circlesOnly=false}){
     const {sampleCount,recent,lastDigit,status}=analysis;
     const cells=digitCircleModels(analysis);
     const stats=[['Even',analysis.even,'mint'],['Odd',analysis.odd,'mint'],['0–4',analysis.low,'lavender'],['5–9',analysis.high,'lavender']];
@@ -33,6 +33,6 @@ export default function BulkLiveDigits({analysis,compact=false}){
                 </div>
             </div>)}
         </div>
-        {compact?<details className='bt-live-digits-more'><summary>Analysis details · Recent ticks &amp; frequencies</summary><div className='bt-live-digits-extra'>{extra}</div></details>:extra}
+        {circlesOnly?null:compact?<details className='bt-live-digits-more'><summary>Analysis details · Recent ticks &amp; frequencies</summary><div className='bt-live-digits-extra'>{extra}</div></details>:extra}
     </div>;
 }

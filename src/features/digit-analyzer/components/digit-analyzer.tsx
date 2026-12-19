@@ -157,7 +157,7 @@ const DigitAnalyzer = ({ readOnly = false }: { readOnly?: boolean }) => {
                     </div>
                     {session.locked && <div className='ac-workspace-session' role='status'>
                         <span className='ac-session-dot' aria-hidden='true'/>
-                        <span>{paperOnly ? 'SIMULATED · ' : ''}{session.running ? 'Trading session running' : session.canStop ? 'Preparing / settling session' : 'Settling submitted orders'}</span>
+                        <span>{session.running ? 'Trading session running' : session.canStop ? 'Preparing / settling session' : 'Settling submitted orders'}</span>
                         {session.canStop && <button type='button' className='ac-button ac-button--stop' onClick={session.stop}>Stop</button>}
                     </div>}
                 </div>}

@@ -23,7 +23,7 @@ export default function BulkClayApiCard({sample,running,waiting,open,reserved,pe
             </dl>
             <BudgetWindow label='Requests / minute (local)' window={v.minute}/>
             <BudgetWindow label='Requests / hour (local)' window={v.hour}/>
-            <small className='bt-api-note'>Shared browser request meter, not an account-wide broker quota. {show(v.state.settlementReserve)} slots reserved for settlement checks. {simulated?'Simulated operations may require two requests.':'Direct buys require one request.'}</small>
+            <small className='bt-api-note'>Shared browser request meter, not an account-wide broker quota. {show(v.state.settlementReserve)} slots reserved for settlement checks. Direct buys require one request.</small>
             {open>0&&<small className='bt-api-note'>{v.state.settlementWaitMs>0?'Settlement updates remain active; direct checks resume when shared capacity returns.':'Settlement checks have priority within the shared request allowance.'}</small>}
             {unconfirmed>0&&<small className='bt-api-warning'>Unconfirmed purchases are not retried automatically. Check the account statement.</small>}
             {d&&['broker','both'].includes(v.state.reason)&&<small className='bt-api-note'>Last rate limit: {d.code} · {d.requestType} · {d.source==='broker-response'?'Broker response':'API/SDK error'}</small>}

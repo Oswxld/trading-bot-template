@@ -98,7 +98,7 @@ export default function ContractExplorer({ family,onFamilyChange,intelligence,sy
             </div>
         </div>
         <div className='ac-explorer-freshness'>
-            <div><span>{intelligence.quotedCount}/{intelligence.rows.length} fresh payouts</span>{intelligence.simulated&&<strong>SIMULATED</strong>}
+            <div><span>{intelligence.quotedCount}/{intelligence.rows.length} fresh payouts</span>
                 {intelligence.currency&&<span>Reference stake: {intelligence.stake} {intelligence.currency} · 1 tick</span>}
                 {intelligence.oldestQuoteAt!==null&&<span>Oldest quote: {new Date(intelligence.oldestQuoteAt).toLocaleTimeString()}</span>}
                 <small role='status'>{readOnly?'Payouts unavailable in read-only mode.':intelligence.status}</small>

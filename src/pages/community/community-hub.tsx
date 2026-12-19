@@ -13,7 +13,6 @@ function PlatformIcon({ platform }: { platform: CommunityPlatform }) {
 }
 
 export default function CommunityHub({ channels = communityChannels }: { channels?: ReturnType<typeof getCommunityChannels> }) {
-    if (!channels.length) return null;
     return (
         <section className='community-hub' aria-label='Community Hub'>
             <div className='community-hub__inner'>
@@ -21,7 +20,7 @@ export default function CommunityHub({ channels = communityChannels }: { channel
                     <div className='community-hub__brand'><BrandLogo width={104} height={28}/></div>
                     <div className='community-hub__intro'>
                         <h1>Connect with our community</h1>
-                        <p>Stay connected, discover new insights and never miss an update.</p>
+                        <p>{channels.length ? 'Stay connected, discover new insights and never miss an update.' : 'No community links are available for this website yet.'}</p>
                     </div>
                     <svg className='community-hub__illustration' viewBox='0 0 168 72' fill='none' aria-hidden='true'>
                         <path d='M24 38C46 20 82 20 104 38C122 52 142 50 152 38' stroke='currentColor' strokeWidth='2' strokeDasharray='4 4' strokeLinecap='round'/>
@@ -32,20 +31,22 @@ export default function CommunityHub({ channels = communityChannels }: { channel
                         <circle cx='144' cy='26' r='16' fill='var(--community-peach)'/><circle cx='144' cy='26' r='6' fill='#d97706'/>
                     </svg>
                 </section>
-                <section className='community-hub__grid' aria-label='Official community channels'>
-                    {channels.map(channel => (
-                        <article key={channel.id} className={'community-hub__card community-hub__card--' + channel.id}>
-                            <div className='community-hub__card-body'>
-                                <span className='community-hub__icon'><PlatformIcon platform={channel.id}/></span>
-                                <div className='community-hub__copy'><h2>{channel.title}</h2><p>{channel.description}</p></div>
-                            </div>
-                            <a className='community-hub__action' href={channel.href} target='_blank' rel='noopener noreferrer'>
-                                <span>{channel.action}</span>
-                                <svg width='19' height='19' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='2' strokeLinecap='round' strokeLinejoin='round' aria-hidden='true'><path d='M7 17 17 7M7 7h10v10'/></svg>
-                            </a>
-                        </article>
-                    ))}
-                </section>
+                {channels.length > 0 && (
+                    <section className='community-hub__grid' aria-label='Official community channels'>
+                        {channels.map(channel => (
+                            <article key={channel.id} className={'community-hub__card community-hub__card--' + channel.id}>
+                                <div className='community-hub__card-body'>
+                                    <span className='community-hub__icon'><PlatformIcon platform={channel.id}/></span>
+                                    <div className='community-hub__copy'><h2>{channel.title}</h2><p>{channel.description}</p></div>
+                                </div>
+                                <a className='community-hub__action' href={channel.href} target='_blank' rel='noopener noreferrer'>
+                                    <span>{channel.action}</span>
+                                    <svg width='19' height='19' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='2' strokeLinecap='round' strokeLinejoin='round' aria-hidden='true'><path d='M7 17 17 7M7 7h10v10'/></svg>
+                                </a>
+                            </article>
+                        ))}
+                    </section>
+                )}
             </div>
         </section>
     );

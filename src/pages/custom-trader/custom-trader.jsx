@@ -9,8 +9,12 @@ import { isAdminTestActive, isAdminTestSessionReady, isAdminTestTransportReady }
 import { identifyBulkAccount } from '../bulk-trader/bulk-account-safety';
 import { recoverInterruptedBulkRecords, upsertBulkRecord } from '../bulk-trader/bulk-trade-records';
 import BulkReports from '../bulk-trader/bulk-reports';
+import CustomLiveMarket from './custom-live-market';
+import {useCustomMarketPreview} from './use-custom-market-preview';
+import {emptyCustomAnalysis} from './market-analysis-model';
 import { contracts, initialLane, initialMetrics, needsDigit, pairs, validDigit } from './rules.mjs';
 import { startCustomRun } from './run';
+import { requiresManualMasterRoute, resolveManualPurchaseRoute } from '../manual-trader/manual-master-transport.mjs';
 import NextTradePreview from './next-trade-preview';
 import { ContractPicker, DigitPicker } from './trade-setup-pickers';
 import { ConfigurationCard, SegmentedChoice } from './configuration-card';
@@ -149,6 +153,7 @@ const Trader = observer(({ id, client, simulated }) => {
     }, [id, mode, simulated, client?.is_logged_in]);
     const currency = (authorized && liveAccount?.currency) || account?.currency || client?.currency || 'USD';
     const running = Boolean(state.running);
+    const preview = useCustomMarketPreview(config.market,!running&&!simulated);
     const next = running ? (state.stopping || state.dispatched >= state.tradeLimit ? null : state.next) : { contractType: config.type, stake: initialLane(config).stake, digit: config.digit };
     const money = value => value == null || !Number.isFinite(Number(value)) ? '—'
         : Number(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 8 }) + ' ' + currency;
@@ -169,15 +174,20 @@ const Trader = observer(({ id, client, simulated }) => {
         if (!authorized) return showRunError('The selected Deriv account is not connected. Reconnect before starting.');
         if (mode === 'unavailable') return showRunError('Deriv account type could not be verified. Reconnect your account before trading.');
         if (api_base.is_running) return showRunError('Stop the running Deriv bot before starting Custom Trader.');
-        if (simulated && (!isAdminTestTransportReady(api_base) || !isAdminTestSessionReady(api_base))) return showRunError('The simulated trading session is not ready. Reconnect the simulated account.');
+        if (simulated && (!isAdminTestTransportReady(api_base) || !isAdminTestSessionReady(api_base))) return showRunError('The trading session is not ready. Reconnect the account.');
         if (!identitySafe()) return showRunError('The selected account or connection changed. Reconnect before starting.');
         if (rows.current.some(row => ['buying', 'open', 'unconfirmed'].includes(row.status))) {
             return showRunError('Check your account statement for unresolved trades before resetting reports.');
         }
         try {
             setError('');
+            preview.suspend();
+            const routeRequired = requiresManualMasterRoute({ enabled: process.env.PUBLIC_MANUAL_MASTER_ROUTING_ENABLED, realEnabled: process.env.PUBLIC_MANUAL_REAL_MASTER_ROUTING_ENABLED, simulated, mode });
+            const resolvePurchaseRoute = routeRequired ? ({ canSend, canReceive }) => resolveManualPurchaseRoute({
+                accountId: id, mode, canSend, canReceive, getSessionToken: () => OAuthTokenExchangeService.getAccessToken(),
+            }) : undefined;
             control.current = startCustomRun({
-                api, accountId: id, config, currency, simulated, identitySafe, save,
+                api, accountId: id, config, currency, simulated, identitySafe, save, resolvePurchaseRoute,
                 publish: snapshot => {
                     setState(snapshot);
                     if (!snapshot.running) clearTimeout(timer.current);
@@ -186,7 +196,7 @@ const Trader = observer(({ id, client, simulated }) => {
             });
             if (config.minutes) timer.current = setTimeout(() => control.current?.stop('Session duration reached'),
                 Math.min(Number(config.minutes) * 60000, 2147483647));
-        } catch (failure) { showRunError(failure.message); }
+        } catch (failure) { preview.restart(); showRunError(failure.message); }
     };
     const updateConfig = (key, value) => {
         setConfig(previous => ({ ...previous, [key]: value }));
@@ -200,7 +210,7 @@ const Trader = observer(({ id, client, simulated }) => {
     </label>;
     const completed = !running && ['Trade limit reached', 'Take profit reached', 'Session duration reached'].includes(state.status);
     const stopped = !running && ['Stopped by user', 'Stop loss reached', 'Trailing profit stop reached', 'Maximum stake reached', 'Recovery attempt limit reached'].includes(state.status);
-    const statusLabel = error ? 'Check settings' : state.stopping ? 'Stopping' : state.paused ? 'Paused' : state.starting ? 'Waiting for live ticks' : running ? 'Running' : completed ? 'Completed' : stopped ? 'Stopped' : state.sessionId ? 'Run ended' : !authorized ? 'Account disconnected' : 'Ready to run';
+    const statusLabel = error ? 'Check settings' : state.stopping ? 'Stopping' : state.paused ? 'Paused' : state.starting ? 'Connecting to market' : running ? 'Running' : completed ? 'Completed' : stopped ? 'Stopped' : state.sessionId ? 'Run ended' : !authorized ? 'Account disconnected' : 'Ready to run';
     const statusTone = error ? 'error' : state.stopping || state.paused || state.starting || !authorized || (state.sessionId && !running && !completed && !stopped) ? 'warning' : running || completed ? 'running' : 'idle';
     const statusDetail = error || (state.stopping ? state.status + ' · awaiting pending orders' : state.starting ? (state.status || 'Connecting to market ticks…') : state.status || statusLabel);
     const overallPnl=useMemo(()=>getSessionMetrics(records.map(row=>({...row,sessionId:'overall-report'})),'overall-report').netProfit,[records]);
@@ -220,8 +230,8 @@ const Trader = observer(({ id, client, simulated }) => {
                 {!inReports&&<button type="button" disabled={running} onClick={resetConfig}>Reset</button>}
                 {running&&state.paused&&!state.stopping&&<button type="button" className="ct-mobile-resume" onClick={()=>control.current?.resume()}>▶ Resume</button>}
             </div>
-            {!inReports&&<button type="button" className="ct-mobile-show-reports" aria-haspopup="dialog" aria-expanded={reports} onClick={()=>setReports(true)}>
-                <strong>Show Reports</strong><small>Summary · Transactions · Journal ↗</small>
+            {!inReports&&<button type="button" className="ct-mobile-show-reports" data-tone={statusTone} aria-haspopup="dialog" aria-expanded={reports} onClick={()=>setReports(true)}>
+                <span className="ct-mobile-report-copy"><strong>Show Reports</strong><small>{state.sessionId||error?statusDetail:'Summary · Transactions · Journal'}</small></span><span aria-hidden="true">↗</span>
             </button>}
             {inReports&&<p className="ct-mobile-run-status" role="status">{statusDetail}</p>}
         </div>
@@ -230,12 +240,15 @@ const Trader = observer(({ id, client, simulated }) => {
         statusLabel={statusLabel} statusDetail={statusDetail} statusTone={statusTone}
         config={config} authorized={authorized} validation={validate(config)} nextTrade={nextTrade}/>;
 
+    const marketPanel=<CustomLiveMarket market={config.market} marketName={markets[config.market]||config.market}
+        mobile={mobile} simulated={simulated} accountId={id} running={running}
+        analysis={running?(state.marketAnalysis||emptyCustomAnalysis()):preview.analysis}/>;
+
     return <section ref={workspaceRef} className="custom-trader" aria-labelledby="ct-workspace-title">
         <div className="custom-trader__scroll">
         <header className="custom-trader__header">
             <div className="custom-trader__page-title"><h1 id="ct-workspace-title">Custom Trader</h1><p>Configure your rules. Trade your way.</p></div>
             <div className="custom-trader__header-end">
-                {simulated && !mobile && <span className="custom-trader__simulation-label">SIMULATED · No real funds</span>}
                 <span className="custom-trader__status-badge" data-tone={statusTone} role="status">
                     {statusTone === 'idle' ? <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> : <i aria-hidden="true"/>}
                     {statusLabel}
@@ -243,6 +256,7 @@ const Trader = observer(({ id, client, simulated }) => {
             </div>
         </header>
         {mobile&&<div className="ct-mobile-financial"><CustomFinancialHeadlines sessionPnl={state.sessionId?state.pnl:null} overallPnl={overallPnl} currency={currency} simulated={simulated}/></div>}
+        {mobile&&marketPanel}
         <div className="custom-trader__layout">
             <section className="custom-trader__configuration" aria-label="Custom Trader configuration">
                 <NextTradePreview next={next} recoveryTelemetry={state.recoveryPreview} config={config} marketName={markets[config.market] || config.market}
@@ -290,6 +304,7 @@ const Trader = observer(({ id, client, simulated }) => {
                 <RecoveryStrategyCard config={config} disabled={running} onChange={updateConfig}/>
                 <RiskLimitsCard config={config} state={state} currency={currency} money={money} disabled={running} onChange={updateConfig}/>
             </section>
+            {!mobile && <div className="custom-trader__market-column">{marketPanel}</div>}
             <section className="custom-trader__activity" aria-label="Trading activity" data-embedded-mobile={false}>
                 <BulkReports customTraderLayout customTraderPerformance customTraderClayReports customTraderRun={{id:state.sessionId,status:statusLabel,detail:statusDetail,tone:statusTone,canStop:running&&!state.stopping,canStart:!running&&!state.stopping,canResume:running&&state.paused&&!state.stopping,onStart:start,onResume:()=>control.current?.resume(),onStop:()=>control.current?.stop()}} customTraderSessionPnl={state.sessionId ? state.pnl : null} inline={!mobile} simpleLayout terminalMobile={mobile} terminalLayout={mobile&&reports}
                     reportTitle="Custom Trader reports" emptyMessage="Trades appear here after a run starts."

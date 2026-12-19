@@ -21,7 +21,7 @@ export default function BatchPreview({config,valid,session,preflight,running,che
             <small>{amount(p.confirmedStake,p.currency)} confirmed stake · {p.settled} settled</small>
             {p.unresolved>0&&<small className='bt-batch-preview__warning'>Orders require verification. Check your account statement.</small>}
         </div>}
-        <div className='bt-batch-preview__state'><span>Status: <strong>{status}</strong></span>{simulated&&<span>SIMULATED</span>}</div>
+        <div className='bt-batch-preview__state'><span>Status: <strong>{status}</strong></span></div>
         {realMoney&&<p className='bt-batch-preview__warning'>Real money — execution places orders immediately.</p>}
         {!mobile&&<>{checking||running?<button type='button' className='bulk-trader__stop bt-batch-preview__action' onClick={onStop}>■ {checking?'Cancel queued trade':'Stop Batch'}</button>:<button type='button' className='bulk-trader__execute bt-batch-preview__action' aria-disabled={!canExecute} onClick={()=>canExecute?onExecute():onBlocked?.()}>⚡ Execute ×{p.quantity??'—'}</button>}
             {message&&<p className='bt-batch-preview__feedback' role='status'>{message}</p>}

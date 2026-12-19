@@ -16,11 +16,12 @@ import { brokerRecoveryOptions, reconcileAnalysis, waitForAnalysisRecovery } fro
 import { analysisSessionMetrics } from '@/pages/bulk-trader/analysis-session-metrics';
 import { overallIdentity, readOverall, beginOverall, recordOverall, completeOverall, sameConfiguration } from '@/pages/bulk-trader/analysis-overall-ledger';
 import {estimate,rank,CONTRACTS,MODES,validStake,ROI_FILTERS,MODE_REASONS,defaultRoiFilter,validRoiFilter,brokerTickAge,isFreshBrokerTick} from '../services/over-under-model';
+import {resolveAnalysisPurchaseGuard,ANALYSIS_ROUTE_CHANGED} from '../services/analysis-master-guard.mjs';
 import {quote,quoteRecovery,preflight,execute,skip,syncBrokerClock,readBrokerBalance,prepareOverUnderBatch} from '../services/over-under-order';
 import {MAX_SESSION_TRADES,validSessionLimits,availableFunds,affordable,stopReason,canStartPurchase,createSessionSummary,pruneReport,validConcurrency,concurrencyLimit,hasPurchaseSlot,availablePurchaseSlots} from '../services/over-under-session';
-import {overUnderWaitMs,safeToPause} from '../services/over-under-rate-limit';
+import {overUnderWaitMs,reserveAnalysisMasterQuote,safeToPause} from '../services/over-under-rate-limit';
 import {newBatchStats,recordBatchConfirmation,recordBatchSettlement,finalizeBatch} from '../services/bulk-execution.mjs';
-import {allowsNextDigitMarket,SAME_TICK_MARKET_NOTICE,pairedPurchaseCapacity,waitForBatchDispatchTick} from '../services/next-digit-session.mjs';
+import {allowsNextDigitMarket,SAME_TICK_MARKET_NOTICE,analysisBatchCapacity,analysisMasterBatchError,ANALYSIS_MASTER_ORDER_REQUESTS,waitForBatchDispatchTick} from '../services/next-digit-session.mjs';
 import {defaultRecoveryConfig,validateRecoveryConfig} from '../services/recovery-config';
 import {createRecoveryState,reserveRecoveryTrade,releaseRejectedRecoveryTrade,settleRecoveryTrade,haltRecovery} from '../services/recovery-state';
 import {resolveRecoveryPlan,recoveryCatalog,rankRecoveryCandidates} from '../services/recovery-strategy';
@@ -264,6 +265,10 @@ if(result.recovered||changedSession){
    if(!verified||verified.account_type!==a.mode||verified.currency!==a.currency)throw Error('Selected account could not be verified.');
    const canSend=()=>mounted.current&&!arm.cancelled&&market.current===symbol&&socket(a,api);
    if(!canSend())throw Error('Account verification cancelled.');
+   const routeCurrent=await resolveAnalysisPurchaseGuard({enabled:process.env.PUBLIC_MANUAL_MASTER_ROUTING_ENABLED,realEnabled:process.env.PUBLIC_MANUAL_REAL_MASTER_ROUTING_ENABLED,simulated:false,mode:a.mode,accountId:a.id,getSessionToken:()=>OAuthTokenExchangeService.getAccessToken(),canSend,canReceive:()=>mounted.current&&socket(a,api),readTick:()=>latest.current,reserveQuoteCapacity:()=>reserveAnalysisMasterQuote(api)});
+   if(!canSend()||!routeCurrent())throw Error(ANALYSIS_ROUTE_CHANGED);
+   const masterBatchError=analysisMasterBatchError({master:!!routeCurrent.prepareQuote,bulk,batchExecution,batchSize:requested,limit:count});
+   if(masterBatchError)throw Error(masterBatchError);
    let availableTypes=new Set();
    const initialBalance=await preflight({api,symbol,accountId:a.id,currency:a.currency,stake:amount,canSend,onContracts:types=>{availableTypes=new Set(types);}});
    if(recoveryConfig.enabled&&recoveryConfig.method!=='strategy'&&recoveryConfig.selection==='specific'){
@@ -278,12 +283,12 @@ if(result.recovered||changedSession){
    if(!canSend())throw Error('Account changed.');
    setStatus('Synchronizing with Deriv server time…');
    const clock=await syncBrokerClock({api,canSend});
-   if(!canSend())throw Error('Account changed.');
+   if(!canSend()||!routeCurrent())throw Error('Account or purchase route changed.');
    if(sessionStorage.getItem(block(a.id))||read(key(a.id)).some(unresolved))throw Error('Previous purchases still require reconciliation.');
    if(!acquireBulkRun(a.id))throw Error('Another trader is active on this account.');
    archive.current=new Map();
    monitorOwner.current={id:a.id,currency:a.currency,symbol};
-   runRef.current={sizing,baseStake:amount,recovery:recoveryConfig.enabled?createRecoveryState(recoveryConfig):null,availableTypes,account:a,api,symbol,clock,mode:effectiveMode,manualKey,min,roiFilter,minRoi,stake:initialSizing?.stake??amount,limit:count,maxLoss,target:tp,execution,maxConcurrent:concurrentCap,lossLimit:streak,profit:0,count:0,purchased:0,wins:0,lost:0,losses:0,balance:initialBalance,brokerBalance:initialBalance,reserved:0,bulk,batchSize:requested,batchExecution,repetition:repeat,trigger,pending:0,inFlight:0,attempted:0,batchCount:0,batch:null,batchStats:newBatchStats(),open:new Map(),startedAt:performance.now(),lastTick:latest.current?.id||'',running:true,busy:false,locked:true,waitSince:Date.now(),lastWaitLog:0};
+   runRef.current={routeCurrent,sizing,baseStake:amount,recovery:recoveryConfig.enabled?createRecoveryState(recoveryConfig):null,availableTypes,account:a,api,symbol,clock,mode:effectiveMode,manualKey,min,roiFilter,minRoi,stake:initialSizing?.stake??amount,limit:count,maxLoss,target:tp,execution,maxConcurrent:concurrentCap,lossLimit:streak,profit:0,count:0,purchased:0,wins:0,lost:0,losses:0,balance:initialBalance,brokerBalance:initialBalance,reserved:0,bulk,batchSize:requested,batchExecution,repetition:repeat,trigger,pending:0,inFlight:0,attempted:0,batchCount:0,batch:null,batchStats:newBatchStats(),open:new Map(),startedAt:performance.now(),lastTick:latest.current?.id||'',running:true,busy:false,locked:true,waitSince:Date.now(),lastWaitLog:0};
    runRef.current.overallTracker=beginOverall(overallIdentity(a),'over-under',symbol,{mode,manualKey,stake,limit,loss,target,minimum,execution,lossLimit,maxConcurrent,roiFilter,customRoi,bulk,batchSize,batchExecution,repetition:repeat,trigger,...(sizing?{stakeSizing:sizing.config}:{}),...(recoveryConfig.enabled?{recoveryConfig}: {})},initialBalance);
    publish(runRef.current);setRunning(true);setStatus('Waiting for fresh ticks and eligible contracts.');log(a.id,'Deriv server clock synchronized (uncertainty ±'+Math.round(clock.uncertainty)+'ms).');log(a.id,'Authorized '+effectiveMode+' / '+execution+' · simultaneous trade cap '+concurrentCap+' on '+symbol+'; maximum '+count+' trades; ROI filter '+filterLabel+(roiFilter==='custom'?' '+signed(minRoi):'')+'.');
   }catch(e){if(mounted.current){setStatus(err(e));if(!arm.cancelled)notifyTradingExecutionError('Analysis Auto Trader',err(e));}log(a.id,err(e));}finally{if(armRef.current===arm)armRef.current=null;if(mounted.current)setArming(false);}
@@ -291,7 +296,7 @@ if(result.recovered||changedSession){
  function scheduleBulk(r){
   const observe=()=>socket(r.account,r.api);
   const live=()=>feed.current.tickStatus==='streaming'&&!feed.current.marketRecovering&&!feed.current.readOnly&&latest.current?.id?.startsWith(r.symbol+':')&&isFreshBrokerTick(r.clock,latest.current,performance.now())&&modelRef.current?.tickId===latest.current?.id;
-  const allowed=()=>r.running&&mounted.current&&observe()&&market.current===r.symbol&&allowsNextDigitMarket(r.symbol,true,r.batchExecution)&&!stopReason(r);
+  const allowed=()=>r.running&&r.routeCurrent()&&mounted.current&&observe()&&market.current===r.symbol&&allowsNextDigitMarket(r.symbol,true,r.batchExecution)&&!stopReason(r);
   const close=b=>{if(!b.closed){b.closed=true;log(r.account.id,'Batch '+b.id+' dispatch closed · '+b.confirmed+'/'+b.requested+' confirmed');}finalizeBatch(r.batchStats,b);publish(r);};
   if(!allowsNextDigitMarket(r.symbol,true,r.batchExecution))return finish(r,SAME_TICK_MARKET_NOTICE,true);
   let b=r.batch;
@@ -302,7 +307,7 @@ if(result.recovered||changedSession){
   }
   if(r.execution==='sequential'&&b?.closed&&r.open.size)return waiting(r,'Waiting for previous batch settlement');
   if(r.pending||r.busy)return;
-  const delay=overUnderWaitMs('purchase',2);
+  const delay=overUnderWaitMs('purchase',r.routeCurrent.prepareQuote?ANALYSIS_MASTER_ORDER_REQUESTS:2);
   if(delay>0)return cooling(r,delay);
   if(r.cooling){r.cooling=false;log(r.account.id,'API capacity available; resuming bulk execution.');}
   if(!live()||!modelRef.current)return waiting(r,'Waiting for synchronized live tick and analysis');
@@ -332,9 +337,9 @@ if(result.recovered||changedSession){
     if(!prepare())throw skip('Batch preparation signal expired');
     const desired=Math.min(availablePurchaseSlots(r),batch.requested-batch.confirmed);
     if(desired<1){if(!r.open.size&&!affordable(r))finish(r,'Insufficient available broker balance',true);return;}
-    const count=pairedPurchaseCapacity(desired,n=>overUnderWaitMs('purchase',n));
-    if(!count){cooling(r,overUnderWaitMs('purchase',2));return;}
-    if(count<desired)log(r.account.id,'API capacity currently permits '+count+'/'+desired+' proposal/buy pairs.');
+    const count=analysisBatchCapacity(desired,n=>overUnderWaitMs('purchase',n),!!r.routeCurrent.prepareQuote);
+    if(!count){cooling(r,overUnderWaitMs('purchase',r.routeCurrent.prepareQuote?ANALYSIS_MASTER_ORDER_REQUESTS:2));return;}
+    if(count<desired)log(r.account.id,(r.routeCurrent.prepareQuote?'Server quote wave and API':'API')+' capacity currently permits '+count+'/'+desired+' quote/buy operations.');
     setStatus('Preparing '+count+' separate '+c.side+' '+c.barrier+' quotes…');
     let quotes=await prepareOverUnderBatch({api:r.api,symbol:r.symbol,currency:r.account.currency,stake:r.stake,contract:c,count,canSend:prepare});
     if(!prepare())throw skip('Batch preparation expired');
@@ -357,7 +362,7 @@ if(result.recovered||changedSession){
     log(r.account.id,'Batch '+batch.id+' dispatch '+actual+' prepared '+c.side+' '+c.barrier+' buys · tick '+dispatchTick.id);
     setStatus('Dispatching '+actual+' '+c.side+' '+c.barrier+' purchases…');
     await Promise.all(quotes.map(async q=>{
-     const row={...makePendingBulkRecord({localId:'over-under:'+r.account.id+':'+r.startedAt+':bulk:'+(++r.attempted),number:r.attempted,symbol:r.symbol,symbolName:marketName,contractType:c.side,prediction:String(c.barrier)}),batchId:batch.id,signalTickId:batch.signal.id,dispatchTickId:dispatchTick.id};
+     let row={...makePendingBulkRecord({localId:'over-under:'+r.account.id+':'+r.startedAt+':bulk:'+(++r.attempted),number:r.attempted,symbol:r.symbol,symbolName:marketName,contractType:c.side,prediction:String(c.barrier)}),batchId:batch.id,signalTickId:batch.signal.id,dispatchTickId:dispatchTick.id};
      let released=false,confirmed=false;
      const release=()=>{
       if(released)return;released=true;r.pending--;batch.pending--;r.reserved=Math.max(0,r.reserved-r.stake);
@@ -367,7 +372,11 @@ if(result.recovered||changedSession){
      const canBuy=()=>allowed()&&!batch.closed&&live()&&(!sameTick||latest.current?.id===dispatchTick.id)&&r.pending>0&&r.open.size+r.pending<=concurrencyLimit(r)&&r.purchased+r.pending<=r.limit&&Math.min(r.balance,r.brokerBalance)+1e-9>=r.reserved&&eligibleQuote(q);
      try{
       save(r.account.id,row);
-      const result=await execute({api:r.api,q,canBuy,canObserve:observe,beforeBuy:()=>save(r.account.id,{...row,status:'buying',price:q.ask},true),onBought:({contractId,price})=>{
+      const result=await execute({api:r.api,q,canBuy,canObserve:observe,prepareServerPurchase:r.routeCurrent.prepareQuote?(quoted,fresh)=>{
+       const tick=latest.current;
+       const plan=r.routeCurrent.prepareQuote({...quoted,quotedAt:quoted.at,contractType:c.type,barrier:c.barrier},tick,fresh);
+       row={...row,dispatchTickId:tick?.id};return plan;
+      }:null,beforeBuy:({operationId})=>save(r.account.id,{...row,status:'buying',price:q.ask,...(operationId?{operationId}:{})},true),onBought:({contractId,price})=>{
        confirmed=true;r.purchased++;r.balance-=price;r.brokerBalance-=price;r.open.set(row.localId,{contractId,price});
        recordBatchConfirmation(r.batchStats,batch);
        try{save(r.account.id,{...row,status:'open',contractId,price},true);}catch(e){try{sessionStorage.setItem(block(r.account.id),err(e));}catch{}if(mounted.current)setBlocked(err(e));finish(r,'Confirmed order persistence failed; stopped.',true);}
@@ -385,13 +394,13 @@ if(result.recovered||changedSession){
       save(r.account.id,{...(archive.current.get(row.localId)||row),status:unknown?'unconfirmed':safe?'skipped':'failed',reason:err(e)});
       r.open.delete(row.localId);log(r.account.id,'Batch '+batch.id+' '+err(e));
       if(unknown){batch.unknown++;try{sessionStorage.setItem(block(r.account.id),err(e));}catch{}if(mounted.current)setBlocked(err(e));finish(r,'Unconfirmed order — check Deriv statement: '+err(e),true);}
-      else if(safeToPause(e)&&r.running)cooling(r,overUnderWaitMs('purchase',2));
+      else if(safeToPause(e)&&r.running)cooling(r,overUnderWaitMs('purchase',r.routeCurrent.prepareQuote?ANALYSIS_MASTER_ORDER_REQUESTS:2));
       else if(!safe)finish(r,'Stopped: '+err(e),true);
      }finally{release();batch.workers--;r.inFlight--;finalizeBatch(r.batchStats,batch);drain(r);}
     }));
    }catch(e){
     log(r.account.id,'Batch '+batch.id+' preparation: '+err(e));
-    if(r.running){if(safeToPause(e))cooling(r,overUnderWaitMs('purchase',2));else if(!e?.staleSignal)finish(r,'Stopped: '+err(e),true);else setStatus(err(e));}
+    if(r.running){if(safeToPause(e))cooling(r,overUnderWaitMs('purchase',r.routeCurrent.prepareQuote?ANALYSIS_MASTER_ORDER_REQUESTS:2));else if(!e?.staleSignal)finish(r,'Stopped: '+err(e),true);else setStatus(err(e));}
     if(sameTick&&!launched)close(batch);
    }finally{
     // Old settlement workers must not clear the lock of a later dispatch.
@@ -404,8 +413,9 @@ if(result.recovered||changedSession){
   const r=runRef.current;if(!r?.running||r.busy)return;
   if(stopReason(r))return finish(r,stopReason(r));
   if(!socket(r.account,r.api)||market.current!==r.symbol||readOnly)return finish(r,'Deriv account or market changed.',true);
+  if(!r.routeCurrent())return finish(r,ANALYSIS_ROUTE_CHANGED,true);
   if(r.bulk){scheduleBulk(r);return;}
-  const delay=overUnderWaitMs('purchase',3);
+  const delay=overUnderWaitMs('purchase',r.routeCurrent.prepareQuote?ANALYSIS_MASTER_ORDER_REQUESTS:3);
   if(delay>0){cooling(r,delay);return;}
   if(r.cooling){r.cooling=false;r.lastTick=latestTick?.id||'';r.waitSince=0;r.lastWaitLog=0;log(r.account.id,'API request capacity available; resuming with fresh market ticks.');setStatus('API cooldown ended — waiting for a fresh tick.');return;}
   if(!hasPurchaseSlot(r))return waiting(r,r.execution==='sequential'?'Sequential: waiting for settlement':'Concurrent trade limit reached · '+r.open.size+'/'+concurrencyLimit(r)+' open · waiting for a settlement');
@@ -439,11 +449,11 @@ if(result.recovered||changedSession){
   }
   r.lastTick=latestTick.id;r.waitSince=0;r.lastWaitLog=0;
   r.busy=true;r.reserved=r.stake;publish(r);
-  const row={...makePendingBulkRecord({localId:'over-under:'+r.account.id+':'+signal.id+':'+Date.now(),number:r.purchased+1,symbol:r.symbol,symbolName:marketName,contractType:c.side,prediction:c.barrier===null?null:String(c.barrier)}),...advancedTradeFields(r,plan)};
+  let row={...makePendingBulkRecord({localId:'over-under:'+r.account.id+':'+signal.id+':'+Date.now(),number:r.purchased+1,symbol:r.symbol,symbolName:marketName,contractType:c.side,prediction:c.barrier===null?null:String(c.barrier)}),...advancedTradeFields(r,plan)};
   if(r.recovery){r.recovery=reserveRecoveryTrade(r.recovery,row.localId);if(r.recovery.pending?.id!==row.localId){r.busy=false;r.reserved=0;publish(r);return;}}
   save(r.account.id,row);
   let purchaseReleased=false,confirmed=false;
-  const base=()=>r.running&&mounted.current&&observe()&&market.current===r.symbol&&recent()&&!stopReason(r);
+  const base=()=>r.running&&r.routeCurrent()&&mounted.current&&observe()&&market.current===r.symbol&&recent()&&!stopReason(r);
   const releasePurchase=()=>{if(purchaseReleased)return;purchaseReleased=true;r.busy=false;r.reserved=0;publish(r);};
   const balanceCovers=()=>Math.min(r.balance,r.brokerBalance)+1e-9>=r.reserved;
   void(async()=>{
@@ -466,7 +476,11 @@ if(result.recovered||changedSession){
     const selected=currentRank().find(x=>x.key===c.key);
     if(plan?.active)log(r.account.id,'Recovery cycle '+r.recovery.cycle+' · attempt '+plan.attempt+' · '+describe(selected)+' · requested stake '+money(r.stake,r.account.currency));
     log(r.account.id,'Selected '+describe(selected)+' · '+MODE_REASONS[plan?.active?plan.mode:r.mode]+' at signal selection · '+available+'/18 quotes, '+eligible+' eligible · ROI filter '+r.roiFilter+' · broker ask/payout '+q.ask+'/'+q.payout);
-    const result=await execute({api:r.api,q,canBuy,canObserve:observe,beforeBuy:()=>save(r.account.id,{...row,status:'buying',price:q.ask},true),onBought:({contractId,price})=>{
+    const result=await execute({api:r.api,q,canBuy,canObserve:observe,prepareServerPurchase:r.routeCurrent.prepareQuote?(quoted,fresh)=>{
+       const tick=latest.current;
+       const plan=r.routeCurrent.prepareQuote({...quoted,quotedAt:quoted.at,contractType:c.type,barrier:c.barrier},tick,fresh);
+       row={...row,dispatchTickId:tick?.id};return plan;
+      }:null,beforeBuy:({operationId})=>save(r.account.id,{...row,status:'buying',price:q.ask,...(operationId?{operationId}:{})},true),onBought:({contractId,price})=>{
      confirmed=true;r.purchased++;r.balance=Math.max(0,r.balance-price);r.brokerBalance=Math.max(0,r.brokerBalance-price);
      r.open.set(row.localId,{contractId,price});
      try{save(r.account.id,{...row,status:'open',contractId,price},true);}catch(e){try{sessionStorage.setItem(block(r.account.id),err(e));}catch{}if(mounted.current)setBlocked(err(e));finish(r,'Could not persist confirmed order. Trading stopped.',true);}
@@ -492,7 +506,7 @@ if(result.recovered||changedSession){
     save(r.account.id,{...saved,status:unknown?'unconfirmed':e?.staleSignal?'skipped':'failed',reason:err(e)});log(r.account.id,err(e));
     r.open.delete(row.localId);
     if(unknown){try{sessionStorage.setItem(block(r.account.id),err(e));}catch{}if(mounted.current)setBlocked(err(e));finish(r,'Unconfirmed order — check Deriv statement: '+err(e),true);}
-    else if(r.running&&safeToPause(e,!!r.sizing||!!r.recovery)){if(r.recovery)r.recovery=releaseRejectedRecoveryTrade(r.recovery,row.localId);if(mounted.current)cooling(r,overUnderWaitMs('purchase',3));}
+    else if(r.running&&safeToPause(e,!!r.sizing||!!r.recovery)){if(r.recovery)r.recovery=releaseRejectedRecoveryTrade(r.recovery,row.localId);if(mounted.current)cooling(r,overUnderWaitMs('purchase',r.routeCurrent.prepareQuote?ANALYSIS_MASTER_ORDER_REQUESTS:3));}
     else if(e?.staleSignal&&r.running){if(r.recovery)r.recovery=releaseRejectedRecoveryTrade(r.recovery,row.localId);if(mounted.current)setStatus(err(e));}
     else finish(r,'Stopped: '+err(e),true);
    }finally{releasePurchase();drain(r);}
@@ -564,3 +578,4 @@ if(result.recovered||changedSession){
  </div></div>
 </section>;
 }
+

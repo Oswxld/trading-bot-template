@@ -360,7 +360,7 @@ body .bulk-trader.bulk-trader--terminal.bulk-trader--friendly.bulk-trader--clay 
 /* Phase 5 — identical circular SVG geometry on all devices. Unique classes
  * deliberately avoid legacy mobile semicircle selectors. The circle grid
  * remains in the nonshrinking desktop analysis panel above report scrolling. */
-body .bulk-trader.bulk-trader--terminal.bulk-trader--friendly.bulk-trader--clay {
+body .bulk-trader.bulk-trader--terminal.bulk-trader--friendly.bulk-trader--clay, body .custom-trader .ct-market-panel, body .manual-trader .mt-digit-slot {
     .bt-live-digits {display:grid;gap:7px;min-width:0;flex:0 0 auto;color:var(--bt-clay-text);}
     .bt-live-digits__grid {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px 6px;width:100%;max-width:440px;margin:0 auto;}
     .bt-live-digit-cell {display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0;min-height:0;}
@@ -414,7 +414,7 @@ body .bulk-trader.bulk-trader--terminal.bulk-trader--friendly.bulk-trader--clay 
     }
     @media(max-width:360px) {.bt-live-digits__stats {grid-template-columns:repeat(2,minmax(0,1fr));}}
 }
-body.theme--dark .bulk-trader.bulk-trader--terminal.bulk-trader--friendly.bulk-trader--clay .bt-live-digits [data-rank=second] {--bt-digit-rank:#60a5fa;--bt-digit-rank-text:#93c5fd;}
+body.theme--dark .bulk-trader.bulk-trader--terminal.bulk-trader--friendly.bulk-trader--clay .bt-live-digits [data-rank=second], body.theme--dark .custom-trader .ct-market-panel .bt-live-digits [data-rank=second], body.theme--dark .manual-trader .mt-digit-slot .bt-live-digits [data-rank=second] {--bt-digit-rank:#60a5fa;--bt-digit-rank-text:#93c5fd;}
 
 /* Phase 6 — separate immediate-execution cards, distinct from prediction setup. */
 body .bulk-trader.bulk-trader--terminal.bulk-trader--friendly.bulk-trader--clay {

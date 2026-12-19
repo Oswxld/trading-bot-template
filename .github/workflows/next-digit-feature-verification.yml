@@ -10,6 +10,7 @@ on:
       - feature/match-hunter/execution-comparison
       - feature/match-hunter/local-demo-recovery
       - feature/match-hunter/paired-demo-reports
+      - feature/manual-trader/workspace
   workflow_dispatch:
 
 permissions:
@@ -53,6 +54,11 @@ jobs:
       - name: Verify Bulk Trader desktop report behavior with mocked broker
         if: always() && (github.ref == 'refs/heads/feature/match-hunter/develop' || github.ref == 'refs/heads/feature/match-hunter/direct-buy-balance-plan' || github.ref == 'refs/heads/feature/match-hunter/latency-diagnostics' || github.ref == 'refs/heads/feature/match-hunter/execution-comparison' || github.ref == 'refs/heads/feature/match-hunter/local-demo-recovery' || github.ref == 'refs/heads/feature/match-hunter/paired-demo-reports')
         run: npm test -- --ci --runInBand --coverage=false --runTestsByPath src/pages/bulk-trader/__tests__/bulk-reports-live.test.jsx src/pages/bulk-trader/__tests__/bulk-trader-buttons.test.jsx --testNamePattern='Bulk desktop report selection|desktop report opens on an eligible run'
+      - name: Verify Manual Trader workspace
+        run: npm test -- --ci --runInBand --coverage=false --testPathPattern=src/pages/manual-trader/
+      - name: Verify Custom Trader public market connection
+        if: always()
+        run: npm test -- --ci --runInBand --coverage=false --testPathPattern=src/pages/custom-trader/
       - name: Compile production bundle WITHOUT deploying
         if: always()
         run: npm run build
@@ -378,6 +384,130 @@ jobs:
                   }
                   matchMode=false;
                   if(name==='desktop')await page.setViewportSize({width:1440,height:900});
+                  // Custom Trader-specific visual regression: identical shared SVG and
+                  // computed circle styles, plus actual responsive workspace screenshots.
+                  await page.goto(origin+'/#bulk_trader',{waitUntil:'domcontentloaded'});
+                  const referenceDigits=page.locator('.bulk-trader .bt-live-digits:visible').first();
+                  await referenceDigits.waitFor({timeout:30000});
+                  const circleStyles=async digits=>digits.locator('.bt-live-digit').first().evaluate(el=>{
+                    const ring=el.querySelector('.bt-live-digit-ring'),track=el.querySelector('.bt-live-digit-track');
+                    const style=getComputedStyle(el),label=getComputedStyle(el.querySelector('b')),frequency=getComputedStyle(el.querySelector('small'));
+                    return {shape:style.borderRadius,aspect:style.aspectRatio,background:style.backgroundColor,
+                      shadow:style.boxShadow,ringViewBox:ring.getAttribute('viewBox'),
+                      trackRadius:track.getAttribute('r'),trackWidth:track.getAttribute('stroke-width'),
+                      trackStroke:getComputedStyle(track).stroke,labelFont:label.fontFamily,
+                      labelWeight:label.fontWeight,frequencyFont:frequency.fontFamily,
+                      frequencyWeight:frequency.fontWeight,width:el.getBoundingClientRect().width};
+                  });
+                  const reference=await circleStyles(referenceDigits);
+                  await referenceDigits.screenshot({path:results+'/'+name+'-bulk-digits-reference.png'});
+                  await page.goto(origin+'/#custom_trader',{waitUntil:'domcontentloaded'});
+                  const custom=page.getByRole('region',{name:'Custom Trader',exact:true});
+                  const customDigits=custom.locator('.ct-market-panel .bt-live-digits');
+                  await customDigits.waitFor({timeout:30000});
+                  assert.equal(await customDigits.locator('.bt-live-digit').count(),10);
+                  const actual=await circleStyles(customDigits);
+                  const {width:referenceWidth,...referenceStyle}=reference;
+                  const {width:actualWidth,...actualStyle}=actual;
+                  assert.deepEqual(actualStyle,referenceStyle,'Shared circle geometry, palette, shadow and typography must match Bulk Trader');
+                  if(name==='mobile')assert(Math.abs(referenceWidth-actualWidth)<1,'Mobile digit diameter differs: '+JSON.stringify({referenceWidth,actualWidth}));
+                  await customDigits.screenshot({path:results+'/'+name+'-custom-digits.png'});
+                  if(name==='desktop'){
+                    const a=await custom.locator('.custom-trader__configuration').boundingBox();
+                    const b=await custom.locator('.custom-trader__market-column').boundingBox();
+                    const c=await custom.locator('.custom-trader__activity').boundingBox();
+                    assert(a&&b&&c&&a.x+a.width<=b.x+1&&b.x+b.width<=c.x+1,'Custom Trader columns overlap');
+                  } else {
+                    const start=custom.locator('.ct-mobile-start:visible');
+                    const rect=await start.boundingBox(),v=page.viewportSize();
+                    assert(rect&&rect.y>=0&&rect.y+rect.height<=v.height+1,'Custom Trader Start is outside viewport');
+                    await custom.getByRole('button',{name:/Show Reports/}).click();
+                    const dialog=page.locator('.bulk-reports__fullscreen--custom-trader');
+                    await dialog.waitFor();
+                    for(const tab of ['Summary','Transactions','Journal']) {
+                      await dialog.getByRole('button',{name:tab,exact:true}).click();
+                      assert.equal(await dialog.getByRole('button',{name:tab,exact:true}).getAttribute('aria-current'),'page');
+                    }
+                    await page.screenshot({path:results+'/'+name+'-custom-reports.png'});
+                    await dialog.getByRole('button',{name:'Back to trading'}).click();
+                  }
+                  await page.screenshot({path:results+'/'+name+'-custom-workspace.png'});
+                  console.log('PASS '+name+' Custom Trader digit geometry and workspace: '+JSON.stringify({reference,actual}));
+                  if(process.env.GITHUB_REF==='refs/heads/feature/manual-trader/workspace'){
+                    await page.goto(origin+'/#manual_trader',{waitUntil:'domcontentloaded'});
+                    const manual=page.getByRole('main',{name:'Manual Trader',exact:true});
+                    await manual.waitFor({timeout:30000});
+                    const chart=manual.getByRole('region',{name:'Live market chart'});
+                    const digits=chart.locator('.bt-live-digits');
+                    await digits.waitFor({timeout:30000});
+                    assert.equal(await digits.locator('.bt-live-digit').count(),10);
+                    const manualCircle=await circleStyles(digits);
+                    const {width:manualWidth,...manualStyle}=manualCircle;
+                    assert.deepEqual(manualStyle,referenceStyle,'Manual Trader must reuse Bulk Trader circle geometry, colors, typography and shadows');
+                    if(name==='mobile')assert(Math.abs(referenceWidth-manualWidth)<1,'Manual Trader mobile circle diameter differs');
+                    const chartBox=await chart.locator('.mt-chart__viewport').boundingBox();
+                    const digitBox=await digits.boundingBox();
+                    assert(chartBox&&chartBox.height>=180&&digitBox&&digitBox.y>=chartBox.y+chartBox.height-1,'Digit circles must be below a usable chart viewport');
+                    await digits.screenshot({path:results+'/'+name+'-manual-digits.png'});
+                    const even=manual.getByRole('button',{name:'Even',exact:true}),odd=manual.getByRole('button',{name:'Odd',exact:true});
+                    assert(await even.isDisabled()&&await odd.isDisabled(),'Disconnected fixture must never enable purchases');
+                    const fits=async control=>{
+                      const b=await control.boundingBox(),v=page.viewportSize();
+                      assert(b&&b.x>=-1&&b.y>=0&&b.x+b.width<=v.width+1&&b.y+b.height<=v.height+1,'Manual Trader control outside viewport: '+JSON.stringify(b));
+                      assert(await control.evaluate(el=>{const b=el.getBoundingClientRect();const hit=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);return hit===el||el.contains(hit);}), 'Manual Trader control covered');
+                    };
+                    await fits(even);await fits(odd);
+                    if(name==='desktop'){
+                      for(const width of [1440,1024]){
+                        await page.setViewportSize({width,height:900});
+                        await page.waitForFunction(()=>{
+                          const root=document.querySelector('main.manual-trader');
+                          const a=root?.querySelector('.mt-chart')?.getBoundingClientRect(),b=root?.querySelector('.mt-controls')?.getBoundingClientRect(),c=root?.querySelector('.mt-reports')?.getBoundingClientRect();
+                          return a&&b&&c&&a.right<=b.left+1&&b.right<=c.left+1&&c.right<=window.innerWidth+1;
+                        });
+                        await fits(even);await fits(odd);
+                        await page.screenshot({path:results+'/manual-desktop-'+width+'.png'});
+                      }
+                      await page.setViewportSize({width:1440,height:900});
+                      const reports=manual.getByRole('complementary',{name:'Trading reports'});
+                      for(const tab of ['Transactions','Journal','Summary']){
+                        await reports.getByRole('button',{name:tab,exact:true}).click();
+                        assert.equal(await reports.getByRole('button',{name:tab,exact:true}).getAttribute('aria-current'),'page');
+                        assert(await reports.locator('.mt-report-footer').isVisible());
+                      }
+                    }else{
+                      const scroller=manual.locator('.mt-workspace-scroll');
+                      const show=manual.getByRole('button',{name:/Show Reports/});
+                      await fits(show);
+                      await scroller.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+                      await fits(even);await fits(odd);await fits(show);
+                      const stake=manual.getByRole('spinbutton',{name:'Stake amount'});
+                      await stake.fill('3.5');
+                      await show.click();
+                      const dialog=page.getByRole('dialog',{name:'Manual Trader reports'});
+                      await dialog.waitFor();
+                      for(const tab of ['Transactions','Journal','Summary']){
+                        await dialog.getByRole('button',{name:tab,exact:true}).click();
+                        assert.equal(await dialog.getByRole('button',{name:tab,exact:true}).getAttribute('aria-current'),'page');
+                        assert(await dialog.locator('.mt-report-footer').isVisible());
+                        await page.screenshot({path:results+'/manual-mobile-'+tab.toLowerCase()+'.png'});
+                      }
+                      await dialog.getByRole('button',{name:'Back to trading'}).click();
+                      assert.equal(await stake.inputValue(),'3.5','Report navigation must preserve stake');
+                      await fits(even);await fits(show);
+                    }
+                    await manual.getByRole('button',{name:'Contract type: Even / Odd'}).click();
+                    await manual.getByRole('searchbox',{name:'Search contract families'}).fill('over');
+                    await manual.getByRole('button',{name:'Over / Under',exact:true}).click();
+                    await manual.getByRole('button',{name:'Select digit 9'}).click();
+                    assert(await manual.getByText(/Over 9 is unavailable/).isVisible());
+                    assert(await manual.getByRole('button',{name:'Over',exact:true}).isDisabled());
+                    await page.screenshot({path:results+'/'+name+'-manual-over-under.png'});
+                    await page.evaluate(()=>document.body.classList.add('theme--dark'));
+                    await page.screenshot({path:results+'/'+name+'-manual-dark.png'});
+                    await page.evaluate(()=>document.body.classList.remove('theme--dark'));
+                    console.log('PASS '+name+' Manual Trader: chart geometry, shared digits, disabled anonymous purchases, responsive dock, report navigation and state preservation');
+                  }
                   await page.goto(origin+'/#signals',{waitUntil:'domcontentloaded'});
                   const signals=page.getByRole('main',{name:'Signals workspace'});
                   await signals.getByRole('heading',{name:'Signal Hub',exact:true}).waitFor({timeout:30000});

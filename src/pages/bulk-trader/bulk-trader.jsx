@@ -28,6 +28,8 @@ import { useBulkMarketAnalysis } from './use-bulk-market-analysis';
 import { SINGLE_BATCH_LIMIT, validateStandaloneBulkConfig, validateBatchBalance, makeBulkSessionConfig, BULK_CONTRACTS, validBulkDigit } from './bulk-config';
 import { useBulkConfig } from './use-bulk-config';
 import { shortcuts, makeProposal, makeDirectBuy } from './bulk-dispatch';
+import { requiresManualMasterRoute, resolveManualPurchaseRoute } from '../manual-trader/manual-master-transport.mjs';
+import { BULK_MASTER_MAX_WAVE, blocksAnotherBulkBatch, validateBulkPurchaseRoute, prepareBulkRoutedPurchase } from './bulk-master-routing.mjs';
 import { useBulkPayoutQuotes } from './use-bulk-payout-quotes';
 import BulkApiStatus from './bulk-api-status';
 import BulkPerformance, {BulkFinancialHeadlines} from './bulk-performance';
@@ -606,15 +608,16 @@ const BulkTrader = observer(() => {
             return;
         }
         const previousUnconfirmed = recordsRef.current.some(item => item.status === 'unconfirmed');
+        const routeRequired = requiresManualMasterRoute({enabled:process.env.PUBLIC_MANUAL_MASTER_ROUTING_ENABLED,realEnabled:process.env.PUBLIC_MANUAL_REAL_MASTER_ROUTING_ENABLED,simulated:isSimulated,mode:accountMode});
         // Unconfirmed records are never retried. A live demo trader can submit
         // an entirely NEW batch once the old operations have finished, without
         // having to erase their journal. Real-money accounts must reconcile
         // ambiguous buys first; keep simulation mode's existing safeguards.
-        if (previousUnconfirmed && (isReal || isSimulated)) {
+        if (blocksAnotherBulkBatch(recordsRef.current,isReal||isSimulated)) {
             showExecutionError('An earlier purchase has no confirmation. Check the Deriv account statement before starting another batch. Only reset this local report after reconciling those purchases.');
             return;
         }
-        if (previousUnconfirmed) {
+        if (previousUnconfirmed && !routeRequired) {
             log('A previous demo purchase is still unconfirmed. Beginning a separate new batch; previous purchases will NOT be retried automatically.');
         }
         // Recheck after asynchronous simulation initialization; a second tap must not start another session.
@@ -646,6 +649,8 @@ const BulkTrader = observer(() => {
         preflightRef.current = true;
         const intent = ++preflightIntentRef.current;
         const intentSafe = () => preflightIntentRef.current === intent && identitySafe();
+        let canDispatch = intentSafe;
+        let purchaseRoute;
         // Confirmed open contracts are not an ambiguous purchase. They
         // continue settling independently while a fresh, explicit batch may
         // use available slots. The capacity scheduler enforces the combined
@@ -658,8 +663,21 @@ const BulkTrader = observer(() => {
         try {
             if(recordsRef.current.some(row=>row.status==='open'))void reconciliationRef.current?.();
             if (!intentSafe()) return;
+            if(routeRequired){
+                setMessage('Verifying '+(isReal?'real':'demo')+' purchase route…');
+                try{
+                    purchaseRoute=validateBulkPurchaseRoute(await resolveManualPurchaseRoute({
+                        accountId:activeAccountId,mode:accountMode,getSessionToken:()=>OAuthTokenExchangeService.getAccessToken(),
+                        canSend:()=>canDispatch(),canReceive:identitySafe,
+                    }));
+                }catch(error){if(intentSafe())showExecutionError(messageFor(error));return;}
+                if(!intentSafe())return;
+                if(purchaseRoute.kind==='server'&&blocksAnotherBulkBatch(recordsRef.current,true)){
+                    showExecutionError('An earlier purchase has no confirmation. Check the Deriv account statement before starting another master batch.');return;
+                }
+            }
             setMessage('Verifying selected account balance and batch exposure…');
-            const funds = await verifyFunds(sessionConfig.batchSize);
+            const funds = await verifyFunds(purchaseRoute?.kind==='server'?Math.min(sessionConfig.batchSize,BULK_MASTER_MAX_WAVE):sessionConfig.batchSize);
             if (!intentSafe()) return;
             if (!funds.allowed) { showExecutionError(funds.message); return; }
         } finally {
@@ -670,7 +688,7 @@ const BulkTrader = observer(() => {
             showExecutionError('Account or connection changed before submission. No batch started.');
             return;
         }
-        if((isReal||isSimulated)&&recordsRef.current.some(row=>row.status==='unconfirmed')){
+        if(blocksAnotherBulkBatch(recordsRef.current,isReal||isSimulated||purchaseRoute?.kind==='server')){
             showExecutionError('An earlier purchase has no confirmation. Check the Deriv account statement before starting another batch.');return;
         }
         // Prevent overlapping batches across Bulk Trader component remounts
@@ -708,6 +726,9 @@ const BulkTrader = observer(() => {
         let unconfirmed = 0;
         let firstFailureReason = '';
         const isSafe = () => identitySafe() && !stopRef.current && !checkActiveRisk();
+        canDispatch=isSafe;
+        const runCanContinue=()=>isSafe()&&(!purchaseRoute||purchaseRoute.isCurrent());
+        if(purchaseRoute?.kind==='server')log((isReal?'Real':'Demo')+' master server route · up to '+BULK_MASTER_MAX_WAVE+' orders per click; remaining orders expire with this click.');
         const usedProposalIds = new Set();
         const confirmedContractIds = new Set(recordsRef.current.filter(row => row.contractId).map(row => String(row.contractId)));
 
@@ -753,8 +774,8 @@ const BulkTrader = observer(() => {
             } catch { if(required)throw Object.assign(Error('Cannot persist purchase safety record; no buy sent.'),{bulkRequest:{kind:'dispatch_error',dispatched:false}}); }
         };
         const executePurchase = async (i, batchNumber) => {
-                if (!isSafe()) return false;
-                const pendingRecord = {
+                if (!runCanContinue()) return false;
+                let pendingRecord = {
                     ...makePendingBulkRecord({
                         localId: runId + ':' + i,
                         number: i + 1,
@@ -783,15 +804,18 @@ const BulkTrader = observer(() => {
                     }else{
                         payload=makeDirectBuy(sessionConfig);
                     }
-                    if(!isSafe()){
+                    if(!runCanContinue()){
                         skipped++;upsertRunRecord({...pendingRecord,status:'skipped',reason:'Stopped before purchase.'});return false;
                     }
+                    const prepared=prepareBulkRoutedPurchase({route:purchaseRoute,payload,
+                        directBuy:()=>request(api,payload,15000,runCanContinue,undefined,true)});
+                    if(prepared.operationId)pendingRecord={...pendingRecord,operationId:prepared.operationId};
                     phase='buy';
                     // Direct buys are not idempotent: persist intent BEFORE send;
                     // never fall back to a second buy if acknowledgement is lost.
                     upsertRunRecord({...pendingRecord,status:'buying',price},true);
-                    const result=await request(api,payload,15000,isSafe,undefined,true);
-                    if (!/^\d+$/.test(String(result?.buy?.contract_id??'')) || !Number.isSafeInteger(Number(result?.buy?.contract_id))) {
+                    const result=await prepared.send();
+                    if (!/^\d+$/.test(String(result?.buy?.contract_id??'')) || !Number.isSafeInteger(Number(result?.buy?.contract_id)) || Number(result?.buy?.contract_id)<=0) {
                         throw new Error('The purchase was not confirmed. Check the Deriv account statement before trying again.');
                     }
                     const contractId = String(result.buy.contract_id);
@@ -845,7 +869,7 @@ const BulkTrader = observer(() => {
                     // Ordinary live broker rejections fail only that operation.
                     // Always halt on an ambiguous buy or lost connection. Keep
                     // the local Admin Test Kit's existing two-error behavior.
-                    if (outcome.stop || (isSimulated && failures >= 2)) {
+                    if (outcome.stop || (purchaseRoute && phase==='proposal') || (isSimulated && failures >= 2)) {
                         stopRef.current = true;
                         const halt = riskRef.current?.id === runId ? riskRef.current.latch.stop(
                             outcome.status === 'unconfirmed' ? 'Purchase reconciliation required' : 'Execution safety stop') : 'Execution safety stop';
@@ -864,7 +888,8 @@ const BulkTrader = observer(() => {
                 config: sessionConfig,
                 requestsPerOperation:isSimulated?2:1,
                 oneShot:true,
-                shouldContinue: isSafe,
+                maxWaveSize:purchaseRoute?.kind==='server'?BULK_MASTER_MAX_WAVE:undefined,
+                shouldContinue: runCanContinue,
                 getOpenCount: () => countOutstanding(recordsRef.current),
                 getBudget: tradingBudgetSnapshot,
                 verifyFunds,
@@ -886,7 +911,7 @@ const BulkTrader = observer(() => {
                     }
                 },
             });
-            const stopped = stopRef.current || !isSafe() || !!stats.reason;
+            const stopped = stopRef.current || !runCanContinue() || !!stats.reason;
             const finalReason = (riskRef.current?.id === runId && riskRef.current.latch.reason()) || stats.reason ||
                 (stopped ? 'Execution stopped or account connection changed' : sessionConfig.batchMode === 'single' ? 'Single batch closed; remaining orders will not be retried' : 'Maximum operations reached');
             const elapsedSeconds = (stats.elapsedMs / 1000).toFixed(1);
@@ -900,7 +925,7 @@ const BulkTrader = observer(() => {
                 (finalReason ? ' ' + finalReason + '.' : '') + (firstFailureReason ? ' First failure: ' + firstFailureReason + '.' : '') + reconcileWarning;
             if (mountedRef.current && activeAccountRef.current === activeAccountId) {
                 if (!failures && successes===0 && firstFailureReason && !stopRef.current) notifyTradingExecutionError('Bulk Trader', firstFailureReason);
-                else if (!isSafe() && !stopRef.current) notifyTradingExecutionError('Bulk Trader', 'Account connection changed. Check outstanding purchases before restarting.');
+                else if (!runCanContinue() && !stopRef.current) notifyTradingExecutionError('Bulk Trader', 'Account connection changed. Check outstanding purchases before restarting.');
                 setSessionReason(finalReason);
                 setNotDispatched(stats.notDispatched);
                 setStatus(stopped ? 'stopped' : 'finished');

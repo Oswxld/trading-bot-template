@@ -1,4 +1,4 @@
-import {quote,quoteRecovery} from '../services/over-under-order';
+import {quote,quoteRecovery,execute} from '../services/over-under-order';
 import {overUnderRequest} from '../services/over-under-rate-limit';
 import {EXPLORER_FAMILIES} from '../services/contract-intelligence';
 jest.mock('../services/over-under-rate-limit',()=>({overUnderRequest:jest.fn()}));
@@ -28,4 +28,16 @@ test('recovery rejects forged catalog keys, invalid barriers and cancellation',a
 test('rejects payout with ask exceeding authorized stake',async()=>{
  request.mockResolvedValueOnce({proposal:{id:'bad',ask_price:1,payout:2}});
  await expect(quoteRecovery({...args,contract:contract('even')})).rejects.toThrow('No valid stake-bounded payout quote');
+});
+
+
+test('verified master Over/Under persists operation and does not replay unknown confirmation on the direct socket',async()=>{
+ const beforeBuy=jest.fn(),direct=jest.fn(),q={id:'selected-quote',key:'under:7',symbol:'R_100',currency:'USD',stake:.5,ask:.5,payout:.95,at:Date.now()};
+ const send=jest.fn(async()=>{
+  expect(beforeBuy).toHaveBeenCalledWith({...q,operationId:'fixture-op'});
+  throw Error('Unknown server response');
+ });
+ await expect(execute({api:{connection:{readyState:1}},q,canBuy:()=>true,canObserve:()=>true,beforeBuy,onBought:jest.fn(),request:direct,
+  prepareServerPurchase:()=>({operationId:'fixture-op',send})})).rejects.toMatchObject({unconfirmed:true});
+ expect(send).toHaveBeenCalledTimes(1);expect(direct).not.toHaveBeenCalled();
 });

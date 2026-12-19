@@ -1,5 +1,6 @@
-import {tradingCapacityWaitMs,isTradingRateLimitError,PURCHASE_LIMITS,TRADING_SOFT_LIMITS} from '@/services/trading-request-budget';
+import {tradingCapacityWaitMs,reserveExternalTradingRequests,isTradingRateLimitError,PURCHASE_LIMITS,TRADING_SOFT_LIMITS} from '@/services/trading-request-budget';
 import {nextDigitRequest} from './next-digit-order';
+import {ANALYSIS_MASTER_SERVER_REQUESTS} from './next-digit-session.mjs';
 
 // Deriv documents 80 trading calls/minute in one shared bucket.
 // Leave headroom for settlement and other traffic; do not bypass the shared meter.
@@ -14,6 +15,7 @@ export function safeToPause(e,isBuy=false){
 }
 export const pauseError=()=>Object.assign(Error('Trading temporarily paused — API request budget'),{overUnderCooldown:true,staleSignal:true});
 export const overUnderWaitMs=(kind='purchase',slots=1,now=Date.now())=>tradingCapacityWaitMs(OVER_UNDER_BUDGET[kind],slots,now,kind==='settlement'?TRADING_SOFT_LIMITS.hour:PURCHASE_LIMITS.hour);
+export const reserveAnalysisMasterQuote=api=>reserveExternalTradingRequests(api,ANALYSIS_MASTER_SERVER_REQUESTS);
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export async function overUnderRequest(api,payload,canSend,timeout=15000,kind='purchase'){
  const trading=['proposal','buy','proposal_open_contract','sell'].some(k=>Object.prototype.hasOwnProperty.call(payload,k));
@@ -43,3 +45,4 @@ export async function overUnderRequest(api,payload,canSend,timeout=15000,kind='p
   throw e;
  }
 }
+

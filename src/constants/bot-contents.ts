@@ -22,8 +22,10 @@ export const DBOT_TABS: TDashboardTabIndex = Object.freeze({
     CUSTOM_TRADER: 6,
     MATCH_HUNTER: 7,
     SIGNALS: 8,
-    TUTORIAL: 9,
-    COMMUNITY: 10,
+    MANUAL_TRADER: 9,
+    COPY_TRADING: 10,
+    TUTORIAL: 11,
+    COMMUNITY: 12,
 });
 
 // URL hashes remain stable even when display positions change.
@@ -37,12 +39,14 @@ export const TAB_HASHES: ReadonlyArray<string> = Object.freeze([
     'custom_trader',
     'match_hunter',
     'signals',
+    'manual_trader',
+    'copy_trading',
     'tutorial',
     'community',
 ]);
 
-// Version 5 inserts Signals before Tutorials; URL hashes stay stable.
-export const TAB_LAYOUT_VERSION = '5';
+// Version 7 inserts Copy Trading before Tutorials; URL hashes stay stable.
+export const TAB_LAYOUT_VERSION = '7';
 
 export const MAX_STRATEGIES = 10;
 
@@ -56,6 +60,8 @@ export const TAB_IDS: ReadonlyArray<string> = Object.freeze([
     'id-custom-trader',
     'id-match-hunter',
     'id-signals',
+    'id-manual-trader',
+    'id-copy-trading',
     'id-tutorials',
     'id-community',
 ]);

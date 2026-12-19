@@ -5,11 +5,12 @@ import {emptyRecovery,nextRecoveryStake,recordRecovery,acceptCycleLoss} from './
 import {terminalRisk,prospectiveRisk} from './signal-risk';
 
 export type OrderQuote=Readonly<{id:string;ask:number;payout:number;at:number}>;
-export type Evidence=Readonly<{symbol:string;key:string;entryEpoch:number;stake:number;contractId:string|null;state:'buying'|'open'|'unconfirmed'}>;
+export type Evidence=Readonly<{symbol:string;key:string;entryEpoch:number;stake:number;contractId:string|null;operationId?:string;state:'buying'|'open'|'unconfirmed'}>;
 export interface SignalBrokerTransport{
  accountId:string;kind:'demo'|'real';identity():boolean;canTrade():boolean;acquire():void;release():void;
  capacity(slots?:number):number;preflight(symbol:string,contract:SignalContract,allowed:()=>boolean):Promise<number>;
  balance(allowed:()=>boolean):Promise<number>;quote(symbol:string,contract:SignalContract,stake:number,allowed:()=>boolean):Promise<OrderQuote>;
+ prepareMasterPurchase?(q:OrderQuote,tick:AnalyzerTick,allowed:()=>boolean):{operationId:string;send():Promise<{id:string;price:number}>}|null;
  save(rows:Evidence[]):void;buy(q:OrderQuote,allowed:()=>boolean):Promise<{id:string;price:number}>;
  classify(e:unknown):'unconfirmed'|'not-purchased';settle(id:string):Promise<Record<string,unknown>>;
 }
@@ -71,12 +72,16 @@ export class SignalBrokerSession{
    this.risk({nextStake:next});return; // reprice on a future eligible tick, never increase the current order
   }
   if(prospectiveRisk(c,this.state.risk,this.mono())||this.port.capacity(1)>0||!fresh())return;
+  const canBuy=()=>fresh()&&this.clock()>=q.at&&this.clock()-q.at<=4000;
+  let masterPlan:ReturnType<NonNullable<SignalBrokerTransport['prepareMasterPurchase']>>;
+  try{masterPlan=this.port.prepareMasterPurchase?.(q,tick,canBuy)??null;}
+  catch(e){if((e as {staleSignal?:boolean})?.staleSignal===true)return;throw e;}
   this.expectedEpoch=tick.epoch+step;this.observed=null;
-  this.evidence={symbol:signal.symbol,key:contract.key,entryEpoch:tick.epoch,stake,contractId:null,state:'buying'};
+  this.evidence={symbol:signal.symbol,key:contract.key,entryEpoch:tick.epoch,stake,contractId:null,state:'buying',...(masterPlan?{operationId:masterPlan.operationId}:{})};
   try{this.port.save([this.evidence]);}catch(e){this.evidence=null;throw e;} // failure prevents dispatch
   let b:{id:string;price:number};
-  try{b=await this.port.buy(q,()=>fresh()&&this.clock()-q.at<=4000);}
-  catch(e){const id=(e as {contractId?:string})?.contractId??null;if(id||this.port.classify(e)==='unconfirmed'){this.evidence={...this.evidence,contractId:id,state:'unconfirmed'};this.set({unconfirmed:true});this.port.save([this.evidence]);throw Error('Purchase unconfirmed; check Deriv statement.');}try{this.port.save([]);this.evidence=null;}catch{this.set({unconfirmed:true});throw Error('Could not clear purchase evidence; review statement');}throw e;}
+  try{b=masterPlan?await masterPlan.send():await this.port.buy(q,canBuy);}
+  catch(e){const id=(e as {contractId?:string})?.contractId??null;if(id||this.port.classify(e)==='unconfirmed'){this.evidence={...this.evidence,contractId:id,state:'unconfirmed'};this.set({unconfirmed:true});this.port.save([this.evidence]);throw Error('Purchase unconfirmed; check Deriv statement.');}try{this.port.save([]);this.evidence=null;}catch{this.set({unconfirmed:true});throw Error('Could not clear purchase evidence; review statement');}if(masterPlan&&(e as {staleSignal?:boolean})?.staleSignal===true)return;throw e;}
   this.evidence={...this.evidence,contractId:b.id,state:'open'};try{this.port.save([this.evidence]);}catch{this.set({unconfirmed:true});throw Error('Purchase confirmed but evidence could not be updated; check Deriv statement.');}
   this.log('Confirmed purchase '+b.id+' · '+(b.price/100).toFixed(2)+' USD');this.set({reason:'Reconciling actual contract'});
   try{
@@ -98,3 +103,4 @@ export class SignalBrokerSession{
   }catch(e){if(this.evidence){this.set({unconfirmed:true});this.port.save([{...this.evidence,state:'unconfirmed'}]);}throw e;}
  }
 }
+

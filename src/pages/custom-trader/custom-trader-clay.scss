@@ -260,7 +260,7 @@ body.theme--dark .custom-trader, body.theme--dark .bulk-reports__fullscreen--cus
         .custom-trader__header { flex: 0 0 auto; margin: 0; }
         .custom-trader__layout {
             flex: 1 1 0; min-height: 0;
-            grid-template-columns: minmax(300px, 1fr) minmax(0, 2fr);
+            grid-template-columns: minmax(260px, 25fr) minmax(0, 45fr) minmax(280px, 30fr);
             align-items: stretch;
         }
         .custom-trader__configuration {
@@ -743,4 +743,126 @@ body.theme--dark .custom-trader, body.theme--dark .bulk-reports__fullscreen--cus
 @media (min-width:540px) and (max-width:1023px) and (max-height:520px) {
     .custom-trader > .ct-mobile-dock { grid-template-columns:minmax(0,1.65fr) minmax(0,1fr); align-items:stretch; }
     .custom-trader > .ct-mobile-dock .ct-mobile-show-reports { align-self:stretch; }
+}
+
+/* Custom Trader desktop: dedicated market column; mobile keeps its existing flow. */
+@media (min-width: 1024px) {
+    .custom-trader .custom-trader__market-column {
+        min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden;
+        overscroll-behavior-y: contain; scrollbar-width: thin;
+    }
+    .custom-trader .custom-trader__market-column > .ct-market-panel { margin: 0; }
+}
+
+/* Custom Trader desktop: compact reports in the dedicated right column. */
+@media (min-width: 1024px) {
+    .custom-trader .custom-trader__activity {
+        container-type: inline-size;
+        .ct-clay-reports:not(.bulk-reports__panel--maximized) {
+            .ct-clay-financial-headlines {
+                gap: 8px; padding: 8px;
+                .ct-financial-headline {
+                    padding: 10px; gap: 4px;
+                    strong { font-size: clamp(18px, 6cqi, 27px); line-height: 1.2; }
+                }
+                .ct-financial-icon { display: none; }
+                .ct-financial-label { font-size: 12px; line-height: 16px; }
+                small { font-size: 11px; line-height: 15px; }
+            }
+            .ac-report-tabs {
+                margin: 0 8px 6px; gap: 3px; padding: 4px;
+                .bulk-reports__tab {
+                    min-width: 0; min-height: 36px; padding: 6px 2px;
+                    font-size: 12px; line-height: 16px; overflow-wrap: anywhere;
+                }
+            }
+            .ct-performance { padding: 8px; gap: 8px; }
+            .ct-performance-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+            .ct-performance-metric {
+                padding: 8px; gap: 4px;
+                dt { font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+                dd { font-size: 15px; line-height: 20px; }
+            }
+            .ct-performance-status, .ct-performance-progress, .ct-performance-more { padding: 8px; }
+            .ct-performance-empty { padding: 20px 10px; }
+            .ac-activity { padding: 8px; gap: 8px; }
+            .ac-activity-heading { gap: 6px; }
+            .ac-activity-actions { gap: 4px; }
+            .ac-activity-actions button { padding: 6px 8px; }
+            .ac-tx-table:not(.ac-tx-table--detailed) th,
+            .ac-tx-table:not(.ac-tx-table--detailed) td { padding: 8px 4px; }
+            .ac-tx-spot { gap: 3px; overflow-wrap: anywhere; min-width: 0; }
+            .ac-journal-entry { gap: 6px; padding: 8px; }
+            .ac-tx-footer { padding: 8px; gap: 6px; }
+            .ac-tx-footer dl { gap: 8px 4px; }
+            .ac-tx-footer dt, .ac-tx-footer dd { font-size: 11px; line-height: 16px; }
+        }
+    }
+}
+
+/* Custom Trader desktop: align the three independent scroll regions. */
+@media (min-width: 1024px) {
+    .custom-trader {
+        --ct-workspace-gap: 10px;
+        .custom-trader__scroll {
+            flex: 1 1 0; padding: 10px; min-height: 0;
+        }
+        .custom-trader__layout {
+            grid-template-columns: minmax(260px, 25fr) minmax(200px, 45fr) minmax(280px, 30fr);
+            grid-template-rows: minmax(0, 1fr);
+            gap: var(--ct-workspace-gap);
+            overflow-x: auto; overflow-y: hidden;
+            overscroll-behavior-x: contain;
+        }
+        .custom-trader__configuration,
+        .custom-trader__market-column,
+        .custom-trader__activity {
+            min-width: 0; min-height: 0;
+            box-sizing: border-box;
+        }
+        .custom-trader__configuration,
+        .custom-trader__market-column {
+            padding: 2px 3px 10px 2px;
+            scroll-padding-block: 10px;
+            scrollbar-width: thin;
+        }
+        .custom-trader__activity {
+            align-self: stretch;
+            gap: 0;
+        }
+        .custom-trader__activity > .ct-clay-reports:not(.bulk-reports__panel--maximized) {
+            width: 100%; min-width: 0; min-height: 0;
+            overflow: hidden;
+            .bulk-reports__panel-body {
+                min-width: 0; min-height: 0;
+                overflow: auto; overscroll-behavior: contain;
+                scrollbar-width: thin;
+                scroll-padding-block: 8px;
+            }
+        }
+    }
+}
+
+/* Mobile report dock: compact status without covering the trading workspace. */
+@media (max-width:1023px) {
+    .custom-trader > .ct-mobile-dock {
+        gap: 4px; padding-top: 5px;
+        .ct-mobile-controls { gap: 4px; }
+        .ct-mobile-controls button { padding: 5px 6px; }
+        .ct-mobile-show-reports {
+            flex-wrap: nowrap; gap: 6px; padding: 5px 9px;
+            .ct-mobile-report-copy { display: grid; flex: 1 1 0; min-width: 0; gap: 1px; }
+            small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; line-height: 14px; }
+            > span:last-child { flex: 0 0 auto; }
+            &[data-tone='running'] { background: var(--ct-clay-mint); color: var(--ct-clay-on-mint); border-color: var(--ct-primary); }
+            &[data-tone='warning'] { background: var(--ct-clay-peach); color: var(--ct-clay-on-peach); }
+            &[data-tone='error'] { background: var(--ct-clay-loss-bg); color: var(--ct-clay-loss-text); }
+        }
+    }
+    .bulk-reports__fullscreen--custom-trader {
+        .ct-clay-reports .ac-report-tabs { margin: 0 8px 5px; gap: 3px; padding: 4px; }
+        .ct-clay-reports .ac-report-tabs .bulk-reports__tab { min-width: 0; padding-inline: 2px; font-size: 13px; }
+        .ct-clay-reports .bulk-reports__panel-body { min-width: 0; scrollbar-width: thin; }
+        > .ct-mobile-dock { gap: 4px; padding-top: 5px; }
+    }
 }

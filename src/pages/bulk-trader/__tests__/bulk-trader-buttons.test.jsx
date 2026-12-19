@@ -27,6 +27,12 @@ jest.mock('../bulk-reports', () => ({
     __esModule: true, default: jest.fn(() => null),
 }));
 
+jest.mock('../../manual-trader/manual-master-transport.mjs',()=>({
+    ...jest.requireActual('../../manual-trader/manual-master-transport.mjs'),
+    resolveManualPurchaseRoute:jest.fn(),
+}));
+
+import { resolveManualPurchaseRoute } from '../../manual-trader/manual-master-transport.mjs';
 import { api_base } from '@/external/bot-skeleton';
 import { useStore } from '@/hooks/useStore';
 import { DerivWSAccountsService } from '@/services/derivws-accounts.service';
@@ -594,4 +600,79 @@ describe('Bulk Trader Matches / Differs button interactions (mock broker only)',
         }finally{Object.defineProperty(window,'innerWidth',{configurable:true,value:previousWidth});}
     });
 
+});
+
+describe.each([{mode:'demo',accountId:'VRTC7001',clientVirtual:1,flag:'PUBLIC_MANUAL_MASTER_ROUTING_ENABLED'},
+    {mode:'real',accountId:'CR7001',clientVirtual:0,flag:'PUBLIC_MANUAL_REAL_MASTER_ROUTING_ENABLED'}])('Bulk Trader $mode master server routing',({mode,accountId,clientVirtual,flag})=>{
+    let originalFlag;
+    beforeEach(()=>{
+        originalFlag=process.env[flag];
+        process.env[flag]='true';
+        jest.clearAllMocks();localStorage.clear();sessionStorage.clear();
+        init({id:accountId,cachedAccount:{account_id:accountId,currency:'USD',account_type:mode},clientVirtual});
+    });
+    afterEach(()=>{
+        cleanup();localStorage.clear();sessionStorage.clear();
+        if(originalFlag===undefined)delete process.env[flag];
+        else process.env[flag]=originalFlag;
+    });
+    it('persists unique server operation IDs before dispatch; reports excess orders skipped and sends no socket buys',async()=>{
+        const sent=[];
+        resolveManualPurchaseRoute.mockImplementation(async({canSend})=>({
+            kind:'server',isCurrent:canSend,prepare:(payload,operationId)=>async()=>{
+                const record=JSON.parse(sessionStorage.getItem('bulk-trader:records:'+accountId)).find(row=>row.operationId===operationId);
+                expect(record).toMatchObject({status:'buying',price:.5});
+                sent.push({operationId,payload});
+                return {buy:{contract_id:700000+sent.length,buy_price:payload.price}};
+            },
+        }));
+        renderLegacy();
+        fireEvent.change(screen.getByLabelText('Number of runs at once'),{target:{value:'12'}});
+        fireEvent.click(screen.getByRole('button',{name:/Execute ×/}));
+        await waitFor(()=>expect(screen.getByText(/Completed[.] 10[/]12 operations/)).toBeInTheDocument(),{timeout:4000});
+        expect(sent).toHaveLength(10);
+        expect(resolveManualPurchaseRoute).toHaveBeenCalledWith(expect.objectContaining({accountId,mode}));
+        expect(new Set(sent.map(x=>x.operationId)).size).toBe(10);
+        expect(sent.every(x=>x.payload.buy==='1'&&x.payload.parameters.contract_type==='DIGITMATCH')).toBe(true);
+        expect(requestBulkApi.mock.calls.filter(([{payload}])=>payload.buy)).toHaveLength(0);
+        expect(JSON.parse(sessionStorage.getItem('bulk-trader:records:'+accountId)).filter(row=>row.operationId&&row.status==='open')).toHaveLength(10);
+    });
+    it('does not retry ambiguous server orders or accept a second batch while unresolved',async()=>{
+        const send=jest.fn(async()=>{throw Error('Server purchase could not be confirmed.');});
+        resolveManualPurchaseRoute.mockImplementation(async({canSend})=>({kind:'server',isCurrent:canSend,prepare:()=>send}));
+        renderLegacy();
+        const button=screen.getByRole('button',{name:/Execute ×1/});
+        fireEvent.click(button);
+        await waitFor(()=>expect(screen.getByText(/Stopped[.] 1[/]1 operations/)).toBeInTheDocument());
+        const record=JSON.parse(sessionStorage.getItem('bulk-trader:records:'+accountId))[0];
+        expect(record).toMatchObject({status:'unconfirmed',operationId:expect.any(String)});
+        fireEvent.click(button);
+        expect(screen.getByText(/earlier purchase has no confirmation/i)).toBeInTheDocument();
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(requestBulkApi.mock.calls.filter(([{payload}])=>payload.buy)).toHaveLength(0);
+    });
+    it('a failed route is blocked before buying; verified followers retain direct buys',async()=>{
+        resolveManualPurchaseRoute.mockRejectedValueOnce(Error('Master purchase route unavailable. No purchase sent.'));
+        renderLegacy();
+        const button=screen.getByRole('button',{name:/Execute ×1/});
+        fireEvent.click(button);
+        await waitFor(()=>expect(screen.getByText(/Master purchase route unavailable/)).toBeInTheDocument());
+        expect(requestBulkApi.mock.calls.filter(([{payload}])=>payload.buy)).toHaveLength(0);
+        resolveManualPurchaseRoute.mockImplementation(async({canSend})=>({kind:'direct',isCurrent:canSend}));
+        fireEvent.click(button);
+        await waitFor(()=>expect(requestBulkApi.mock.calls.filter(([{payload}])=>payload.buy)).toHaveLength(1));
+    });
+    it.each([['Under 8','DIGITUNDER','8'],['Over 2','DIGITOVER','2']])('routes quick %s through the verified master purchase path',async(label,type,barrier)=>{
+        const sent=[];
+        resolveManualPurchaseRoute.mockImplementation(async({canSend})=>({kind:'server',isCurrent:canSend,prepare:(payload,operationId)=>async()=>{
+            sent.push({payload,operationId});return {buy:{contract_id:700001,buy_price:payload.price}};
+        }}));
+        renderLegacy();
+        fireEvent.click(screen.getByRole('button',{name:'Execute '+label}));
+        await waitFor(()=>expect(screen.getByText(/Completed[.] 1[/]1 operations/)).toBeInTheDocument());
+        expect(sent).toHaveLength(1);
+        expect(sent[0].payload.parameters).toMatchObject({contract_type:type,barrier});
+        expect(resolveManualPurchaseRoute).toHaveBeenCalledWith(expect.objectContaining({accountId,mode}));
+        expect(requestBulkApi.mock.calls.filter(([{payload}])=>payload.buy)).toHaveLength(0);
+    });
 });

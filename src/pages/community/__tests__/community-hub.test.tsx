@@ -29,8 +29,9 @@ describe('Community Hub deployment configuration', () => {
         expect(screen.queryByRole('link', { name: 'Follow on Instagram' })).not.toBeInTheDocument();
         expect(screen.queryByRole('link', { name: 'Join WhatsApp Channel' })).not.toBeInTheDocument();
     });
-    it('renders nothing without configured links', () => {
-        const { container } = render(<CommunityHub channels={[]} />);
-        expect(container).toBeEmptyDOMElement();
+    it('shows an empty state without configured links', () => {
+        render(<CommunityHub channels={[]} />);
+        expect(screen.getByText('No community links are available for this website yet.')).toBeInTheDocument();
+        expect(screen.queryByRole('link')).not.toBeInTheDocument();
     });
 });

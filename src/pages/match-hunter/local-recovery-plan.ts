@@ -47,7 +47,7 @@ export function localRecoveryDecision(debt:number,ratio:PayoutRatio|null,balance
  return {stakeCents:stake,debtCents:debt,reason:'Ready'};
 }
 
-/** Normal Demo run: configured starting stake, ordered recovery ledger and
+/** Normal broker run: configured starting stake, ordered recovery ledger and
  * conservative worst-case pending exposure. No diagnostic stake or count cap. */
 import type {PaperConfig} from './paper-session';
 import {emptyRecovery,recordRecovery,type RecoveryState} from './recovery';

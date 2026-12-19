@@ -236,3 +236,30 @@ describe('Recovery contract availability from verified next-digit preflight',()=
         expect(request).toHaveBeenCalledTimes(1);
     });
 });
+
+
+it('verified master persists the operation before buy, uses the server response and settles through the normal socket',async()=>{
+ const beforeBuy=jest.fn();
+ const send=jest.fn(async()=>{
+  expect(beforeBuy).toHaveBeenCalledWith({price:.5,proposalId:'selected-quote',operationId:'fixture-op'});
+  return {buy:{contract_id:98765,buy_price:.5}};
+ });
+ const prepareServerPurchase=jest.fn(()=>({operationId:'fixture-op',send}));
+ request.mockReset()
+  .mockResolvedValueOnce({proposal:{id:'selected-quote',ask_price:.5,payout:1.1}})
+  .mockResolvedValueOnce({proposal_open_contract:{contract_id:98765,status:'won',profit:.6}});
+ const result=await placeNextDigitMatch({api,symbol:'R_100',accountId:'CR123',currency:'USD',digit:4,stake:.5,canBuy:always,canObserve:always,beforeBuy,prepareServerPurchase});
+ expect(prepareServerPurchase).toHaveBeenCalledWith(expect.objectContaining({contractType:'DIGITMATCH',barrier:4,ask:.5,payout:1.1}),expect.any(Function));
+ expect(send).toHaveBeenCalledTimes(1);
+ expect(request.mock.calls.filter(call=>call[0].payload.buy)).toHaveLength(0);
+ expect(result).toMatchObject({contractId:'98765',profit:.6,status:'won'});
+});
+
+it('verified master ambiguous confirmation never falls back to a browser buy',async()=>{
+ const send=jest.fn(async()=>{throw Error('Unknown server response');});
+ request.mockReset().mockResolvedValueOnce({proposal:{id:'selected-quote',ask_price:.5,payout:1.1}});
+ await expect(placeNextDigitMatch({api,symbol:'R_100',accountId:'CR123',currency:'USD',digit:4,stake:.5,canBuy:always,canObserve:always,
+  prepareServerPurchase:()=>({operationId:'fixture-op',send})})).rejects.toMatchObject({unconfirmed:true});
+ expect(send).toHaveBeenCalledTimes(1);
+ expect(request.mock.calls.filter(call=>call[0].payload.buy)).toHaveLength(0);
+});

@@ -102,7 +102,8 @@ export async function selectNextDigitBatchCandidate({api,symbol,currency,stake,c
 export const placeNextDigitMatch = async ({
     api, symbol, accountId, currency, digit, stake, canBuy, canObserve,
     contractType = 'DIGITMATCH', candidates = null, request = nextDigitRequest, preparedQuote = null,
-    beforeBuy = /** @type {(details: {price:number,proposalId:string}) => void} */ (() => {}),
+    prepareServerPurchase = /** @type {((quote:any,canBuy:()=>boolean)=>{operationId:string,send:()=>Promise<any>})|null} */ (null),
+    beforeBuy = /** @type {(details: {price:number,proposalId:string,operationId?:string}) => void} */ (() => {}),
     onSelected = /** @type {(details: {contractType: string, digit: number, p?: number, roi?: number}) => void} */ (() => {}),
     onBought = /** @type {(details: {contractId: string, price: number, symbol: string, digit: number, accountId: string}) => void} */ (() => {}),
     onProposal = /** @type {(details: {price: number, proposalId: string}) => void} */ (() => {}),
@@ -146,14 +147,17 @@ export const placeNextDigitMatch = async ({
     try { onProposal({ price: ask, proposalId }); } catch { /* UI callbacks never change broker execution. */ }
 
     // Persist the possible purchase before the money-moving call. Unlike display callbacks, failure must prevent dispatch.
-    beforeBuy({price:ask,proposalId});
+    const serverPlan=prepareServerPurchase?prepareServerPurchase({...selected,barrier:digit},freshBuy):null;
+    if(prepareServerPurchase&&!serverPlan)throw Error('Verified master quote route unavailable. No purchase sent.');
+    beforeBuy({price:ask,proposalId,...(serverPlan?{operationId:serverPlan.operationId}:{})});
     const monitor=createSettlementObserver(api,canObserve);
     try {
     let bought;
     try {
-        bought = await request(api, { buy: proposalId, price: ask }, freshBuy);
+        bought = serverPlan?await serverPlan.send():await request(api, { buy: proposalId, price: ask }, freshBuy);
     } catch (error) {
         if (error?.staleSignal || error?.overUnderCooldown) throw error;
+        if(serverPlan)throw Object.assign(Error('Server purchase confirmation was lost. Review Deriv statement.'),{unconfirmed:true});
         const classification = classifyBulkFailure(error, 'buy');
         if (classification.status === 'skipped') throw Object.assign(Error('Purchase canceled before dispatch.'),{staleSignal:true});
         if (classification.status === 'unconfirmed') {
@@ -189,3 +193,4 @@ export const placeNextDigitMatch = async ({
     }finally{monitor.close();}
 
 };
+

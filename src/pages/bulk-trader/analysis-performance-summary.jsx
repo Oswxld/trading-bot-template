@@ -19,7 +19,6 @@ export function AnalysisFinancialHeadlines({session,currency,simulated}){
     return <section className='ac-financial-headlines' aria-label='Performance overview'>
         <article className='ac-financial-card'><div><span>Session P/L</span><strong data-tone={tone(p.profit)}>{money(p.profit,c,true)}</strong><small>{p.current?(p.historical?'Last recorded session · ':'')+count(p.settled)+' settled':'Waiting to start'}</small></div><span className='ac-financial-icon'><Icon/></span></article>
         <article className='ac-financial-card ac-financial-card--overall'><div><span>Overall Net P/L</span><strong data-tone={tone(p.all?.profit)}>{money(p.all?.profit,c,true)}</strong><small>{p.all?count(p.all.settled)+' settled · since login / reset':'No verified account totals'}</small></div><span className='ac-financial-icon'><Icon overall/></span></article>
-        {simulated&&<span className='ac-financial-simulated'>SIMULATED · No real funds</span>}
     </section>;
 }
 export default function AnalysisPerformanceSummary({session,currency,simulated,onInfo,onReset,canReset,onRefresh,exportAction}){

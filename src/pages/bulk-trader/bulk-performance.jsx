@@ -7,7 +7,6 @@ export function BulkFinancialHeadlines({sessionPnl,overallPnl,sessionCurrency,cu
     return <section className='bt-financial-headlines' aria-label='Session and overall financial results'>
         <article><div><small>Session P/L</small><strong data-tone={tone(sessionPnl)}>{money(sessionPnl,sessionCurrency||currency,true)}</strong><span>{sessionPnl===null?'No batch yet':'Current / latest batch'}</span></div><span className='bt-financial-icon' aria-hidden='true'><svg viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.7'><rect x='3' y='5' width='18' height='14' rx='3'/><path d='M21 10h-6a2 2 0 0 0 0 4h6'/></svg></span></article>
         <article><div><small>Overall Net P/L</small><strong data-tone={tone(overallPnl)}>{money(overallPnl,currency,true)}</strong><span>Locally recorded · this account</span></div><span className='bt-financial-icon' aria-hidden='true'><svg viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.7'><path d='M3 19h18M5 15l5-5 4 3 5-8M15 5h4v4'/></svg></span></article>
-        {simulated&&<small className='bt-financial-simulated'>SIMULATED · No real funds</small>}
     </section>;
 }
 export default function BulkPerformance({metrics,overall,session,progress,inFlight,status,waiting,reason,preflight,currency,overallCurrency,simulated,message}){
@@ -50,7 +49,7 @@ export default function BulkPerformance({metrics,overall,session,progress,inFlig
                 {item('Open contracts',count(overall.open))}
                 {item('Pending / unresolved',count(overall.pending+overall.unconfirmed+overall.unverified),'peach')}
             </dl>
-            <p>Overall results include locally retained Bulk Trader records for this account only. P/L, realised payout and win rate count verified settlements; confirmed stake includes open contracts. {simulated?'These results are simulated.':'The Deriv account statement remains authoritative.'}</p>
+            <p>Overall results include locally retained Bulk Trader records for this account only. P/L, realised payout and win rate count verified settlements; confirmed stake includes open contracts. The Deriv account statement remains authoritative.</p>
         </details>
     </section>;
 }

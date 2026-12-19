@@ -1,5 +1,5 @@
 import type {PaperRound} from './paper-session';
-import type {BrokerRound} from './broker-session';
+import type {BrokerRound} from './broker-contracts';
 export type FinancialTotals=Readonly<{grossProfitCents:number;grossLossCents:number;netCents:number;settled:number}>;
 export const zeroTotals:FinancialTotals={grossProfitCents:0,grossLossCents:0,netCents:0,settled:0};
 /** Gross figures are sums of individual settled contract profits and losses,

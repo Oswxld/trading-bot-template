@@ -1,6 +1,6 @@
 import {useState} from 'react';
 import type {PaperRound} from './paper-session';
-import type {BrokerRound} from './broker-session';
+import type {BrokerRound} from './broker-contracts';
 import type {FinancialTotals} from './report-finance';
 const usd=(c:number)=>String.fromCharCode(36)+(c/100).toFixed(2);
 const signed=(c:number)=>(c<0?'−':c>0?'+':'')+usd(Math.abs(c));
@@ -23,7 +23,7 @@ export function downloadTransactions(rows:readonly ReportRound[],mode:string){
  const csv=[['mode','round','recovery_attempt','settled_at','round_status','digit','contract_status','stake_USD','profit_USD','contract_id'],...rows.flatMap(r=>r.legs.map(l=>[mode,r.number,r.recoveryAttempt,new Date(r.settledAt).toISOString(),r.status,l.digit,l.status,l.stakeCents===null?'':(l.stakeCents/100).toFixed(2),l.profitCents===null?'':(l.profitCents/100).toFixed(2),l.contractId??'']))].map(row=>row.map(csvCell).join(',')).join('\r\n');
  const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='match-hunter-'+mode+'-transactions.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-export function Transactions({rows,mode}:{rows:readonly ReportRound[];mode:'paper'|'real'|'demo'}){
+export function Transactions({rows,mode}:{rows:readonly ReportRound[];mode:'paper'|'real'|'demo'|'simulated'}){
  const [expanded,setExpanded]=useState(true),[overrides,setOverrides]=useState<Record<number,boolean>>({});
  return <><div className='mh-transactions-toolbar'><button type='button' disabled={!rows.length} onClick={()=>{setExpanded(true);setOverrides({});}}>Expand</button><button type='button' disabled={!rows.length} onClick={()=>{setExpanded(false);setOverrides({});}}>Hide</button><button type='button' disabled={!rows.length} onClick={()=>downloadTransactions(rows,mode)}>↓ Download</button></div>
  <div className='mh-paper-history mh-transaction-list'>{rows.length?[...rows].reverse().map(r=>{

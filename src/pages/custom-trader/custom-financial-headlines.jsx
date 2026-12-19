@@ -15,6 +15,5 @@ export default function CustomFinancialHeadlines({sessionPnl,overallPnl,currency
             <small>Locally recorded runs · this account</small>
             <span className="ct-financial-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M3 19h18M5 15l5-5 4 3 5-8M15 5h4v4"/></svg></span>
         </article>
-        {simulated&&<span className="ct-financial-simulated">SIMULATED · No real funds</span>}
     </section>;
 }

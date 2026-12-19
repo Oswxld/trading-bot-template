@@ -19,8 +19,8 @@ export const AppLogo = () => {
                 <button
                     type='button'
                     className='app-header__admin-mode-shortcut'
-                    aria-label='Manage simulated test accounts'
-                    title='Manage simulated test accounts'
+                    aria-label='Manage accounts'
+                    title='Manage accounts'
                     onClick={() => window.dispatchEvent(new Event(ADMIN_TEST_MANAGE_EVENT))}
                 >
                     D

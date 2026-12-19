@@ -786,3 +786,79 @@
         }
     }
 }
+
+// Stitch account selector: same live account object and existing switch handlers.
+.app-header {
+    .acc-info__wrapper { margin: 0; min-width: 0; }
+    .acc-info {
+        box-sizing: border-box;
+        min-height: 44px; height: auto; max-width: 100%;
+        padding: 7px 10px; margin: 0; gap: 0;
+        border: 1px solid var(--tt-line); border-radius: var(--stitch-radius-sm);
+        background: var(--tt-panel);
+        &:hover { background: var(--tt-panel) !important; }
+        &--interactive:hover { background: var(--tt-selected) !important; border-color: var(--tt-blue-focus); }
+        &:focus-visible { outline: 2px solid var(--tt-blue-focus); outline-offset: 2px; }
+        &__id { display: none; }
+        &__content { margin: 0; gap: 4px; }
+        &__account-type-header { margin: 0; gap: 6px; }
+        &__account-type {
+            display: inline-flex; align-items: center; padding: 3px 7px;
+            border-radius: 999px; background: var(--tt-positive-bg);
+            color: var(--tt-positive-text); text-transform: uppercase;
+            font: 600 11px/14px var(--stitch-body-font); letter-spacing: .2px;
+        }
+        &--is-virtual .acc-info__account-type { color: var(--tt-selected-text); background: var(--tt-selected); }
+        &__balance { color: var(--tt-text); font: 600 13px/18px var(--stitch-mono-font); font-variant-numeric: tabular-nums; }
+        &__select-arrow { margin-inline-start: auto; color: var(--tt-muted); }
+    }
+    .acc-info__simulation-badge {
+        display: inline-flex; align-self: center; width: fit-content; padding: 2px 5px;
+        border-radius: 4px; background: var(--tt-warning-bg); color: var(--tt-warning-text);
+        font: 600 10px/14px var(--stitch-body-font);
+    }
+    .acc-dropdown {
+        z-index: 40; min-width: 230px; max-width: calc(100vw - 24px); max-height: 60vh; overflow: auto;
+        background: var(--tt-surface); border: 1px solid var(--tt-line); border-radius: var(--stitch-radius);
+        box-shadow: 0 8px 24px rgb(0 0 0 / 15%);
+        padding: 4px;
+        &__account {
+            display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px;
+            min-height: 44px; background: var(--tt-surface); padding: 10px; border-radius: var(--stitch-radius-sm);
+            &:not(:last-child) { border-bottom: 1px solid var(--tt-line); }
+            &:hover:not(.acc-dropdown__account--selected), &--selected { background: var(--tt-selected); }
+            &:focus-visible { outline: 2px solid var(--tt-blue-focus); outline-offset: -2px; }
+        }
+        &__account-type { color: var(--tt-positive-text); font: 600 13px/18px var(--stitch-body-font); margin: 0; }
+        &__account-type--virtual { color: var(--tt-link); }
+        &__balance { grid-column: 1 / -1; color: var(--tt-text); font: 600 13px/18px var(--stitch-mono-font); }
+    }
+}
+@media (max-width: 1023px) {
+    .app-header .acc-info {
+        min-height: 40px; padding: 4px 7px;
+        &__content { gap: 2px; }
+        &__balance { font-size: 12px; line-height: 16px; }
+        &__account-type { padding: 2px 5px; font-size: 10px; }
+    }
+    .app-header .acc-dropdown { right: auto; inset-inline-start: 0; }
+}
+
+// The mobile selector now lives on the right of the shared header. Constrain
+// its popup to the viewport, not the narrow balance chip's width.
+@media (max-width: 1023px) {
+    .app-header--mobile {
+        .acc-info {
+            min-width: 0; max-width: 100%; padding: 4px 7px;
+            &__content { min-width: 0; }
+            &__account-type-header { gap: 4px; }
+            &__balance { overflow-wrap: anywhere; }
+            &__simulation-badge { font-size: 9px; padding: 1px 4px; }
+        }
+        .acc-dropdown {
+            position: fixed; top: 56px; inset-inline-start: auto; inset-inline-end: 8px;
+            box-sizing: border-box; width: min(320px, calc(100vw - 16px)); min-width: 0; max-width: none;
+            max-height: min(60vh, 440px); z-index: 1001;
+        }
+    }
+}

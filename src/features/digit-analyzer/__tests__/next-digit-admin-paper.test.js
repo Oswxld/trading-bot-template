@@ -10,6 +10,8 @@ jest.mock('@/services/admin-supabase-auth', () => ({
 jest.mock('@/services/admin-sim-balance-sync', () => ({
     isAdminBalanceSyncReady: jest.fn(() => true),
     queueAdminBalanceDelta: jest.fn(),
+    stopAdminBalanceSync: jest.fn(),
+    PAPER_REMOTE_BALANCES_EVENT: 'paper:remote-balances',
     setAdminRemoteBalance: jest.fn(async () => undefined),
 }));
 

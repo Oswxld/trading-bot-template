@@ -23,6 +23,7 @@ const AppHeader = observer(() => {
     const { isAuthorizing, isAuthorized, activeLoginid, setIsAuthorizing, authData } = useApiBase();
     const { client } = useStore() ?? {};
     const [authTimeout, setAuthTimeout] = useState(false);
+    const [loginError, setLoginError] = useState('');
     const is_account_regenerating = client?.is_account_regenerating || false;
 
     // Detect OAuth callback on mount (before App.tsx cleans up the URL).
@@ -87,15 +88,18 @@ const AppHeader = observer(() => {
 
     const handleSignup = useCallback(async () => {
         try {
+            setLoginError('');
             setIsAuthorizing(true);
             const oauthUrl = await generateOAuthURL('registration');
             if (oauthUrl) {
                 window.location.replace(oauthUrl);
             } else {
+                setLoginError('Could not open Deriv signup. Use the production website if you are on a preview.');
                 console.error('Failed to generate OAuth URL for signup');
                 setIsAuthorizing(false);
             }
         } catch (error) {
+            setLoginError('Could not open Deriv signup. Check your browser connection and retry.');
             console.error('Signup redirection failed:', error);
             setIsAuthorizing(false);
         }
@@ -103,6 +107,7 @@ const AppHeader = observer(() => {
 
     const handleLogin = useCallback(async () => {
         try {
+            setLoginError('');
             // Set authorizing state immediately when login is clicked
             setIsAuthorizing(true);
 
@@ -113,10 +118,12 @@ const AppHeader = observer(() => {
                 // Redirect to OAuth URL
                 window.location.replace(oauthUrl);
             } else {
+                setLoginError('Could not prepare Deriv login. If you are using a preview, open the production website. Otherwise check browser storage and retry.');
                 console.error('Failed to generate OAuth URL');
                 setIsAuthorizing(false);
             }
         } catch (error) {
+            setLoginError('Could not open Deriv login. Check your browser connection and retry.');
             console.error('Login redirection failed:', error);
             // Reset authorizing state if redirection fails
             setIsAuthorizing(false);
@@ -162,11 +169,9 @@ const AppHeader = observer(() => {
                     // For right section - transfer button (and account switcher on desktop)
                     return (
                         <div className='auth-actions'>
-                            {isDesktop && (
-                                <div className='account-info'>
-                                    <AccountSwitcher activeAccount={activeAccount} />
-                                </div>
-                            )}
+                            <div className='account-info'>
+                                <AccountSwitcher activeAccount={activeAccount} />
+                            </div>
                             <Button
                                 primary
                                 type='button'
@@ -193,11 +198,17 @@ const AppHeader = observer(() => {
                 ((!is_account_regenerating && !isAuthorizing && !activeLoginid) || authTimeout)
             ) {
                 return (
-                    <div className='auth-actions'>
-                        <Button tertiary onClick={handleLogin}>
+                    <div className='auth-actions auth-actions--guest'>
+                        <Button className='auth-clay-button auth-clay-button--login' type='button' onClick={handleLogin}>
+                            <svg className='auth-clay-button__icon' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.8' strokeLinecap='round' strokeLinejoin='round' aria-hidden='true' focusable='false'>
+                                <path d='M10 17l5-5-5-5M3 12h12M14 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5' />
+                            </svg>
                             <Localize i18n_default_text='Log in' />
                         </Button>
-                        <Button primary_light onClick={handleSignup}>
+                        <Button className='auth-clay-button auth-clay-button--signup' type='button' onClick={handleSignup}>
+                            <svg className='auth-clay-button__icon' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.8' strokeLinecap='round' strokeLinejoin='round' aria-hidden='true' focusable='false'>
+                                <circle cx='9' cy='8' r='3' /><path d='M3 20v-2a6 6 0 0 1 12 0v2M19 8v6M16 11h6' />
+                            </svg>
                             <Localize i18n_default_text='Sign up' />
                         </Button>
                         {window.location.origin === 'https://oswaldtest.vercel.app' && (
@@ -265,10 +276,16 @@ const AppHeader = observer(() => {
                 <Wrapper variant='left'>
                     <MobileMenu onLogout={handleLogout} />
                     <AppLogo />
-                    {isDesktop ? <MenuItems /> : renderAccountSection('left')}
+                    {isDesktop && <MenuItems />}
                 </Wrapper>
                 <Wrapper variant='right'>{renderAccountSection('right')}</Wrapper>
             </Header>
+            {loginError && !activeLoginid && <div className='app-header__auth-error' role='alert'>
+                <span>{loginError}</span>
+                {/^(trading-bot-template-2)-.+\.vercel\.app$/.test(window.location.hostname) &&
+                    <a href='https://trading-bot-template-2.vercel.app/'>Open production website</a>}
+                <button type='button' onClick={() => setLoginError('')} aria-label='Dismiss login error'>×</button>
+            </div>}
             {window.location.origin === 'https://oswaldtest.vercel.app' && (
                 <ThirdPartyIdentityStatus accountId={activeLoginid} authorized={isAuthorized && !is_account_regenerating} />
             )}

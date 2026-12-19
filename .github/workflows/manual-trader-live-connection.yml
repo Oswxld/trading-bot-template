@@ -1,0 +1,38 @@
+name: Manual Trader real public Deriv connectivity
+
+on:
+  push:
+    branches:
+      - feature/manual-trader/workspace
+    paths:
+      - '.github/workflows/manual-trader-live-connection.yml'
+      - 'src/pages/manual-trader/__tests__/live-manual-market.integration.test.js'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: manual-trader-live-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  public-market:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      RUN_MANUAL_LIVE_PROBE: '1'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund --legacy-peer-deps
+      - name: Verify actual Manual Trader public data path
+        run: npx jest src/pages/manual-trader/__tests__/live-manual-market.integration.test.js --ci --runInBand --coverage=false --verbose
+      - name: Failure summary
+        if: failure()
+        run: echo "::error::Manual Trader real public feed did not verify. No simulated fallback or authenticated purchase was used."

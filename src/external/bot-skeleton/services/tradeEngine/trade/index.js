@@ -25,12 +25,13 @@ const watchBefore = store =>
         passFlag: 'proposalsReady',
     });
 
-const watchDuring = store =>
+const watchDuring = (store, masterRouted = false) =>
     watchScope({
         store,
         stopScope: constants.STOP,
         passScope: constants.DURING_PURCHASE,
         passFlag: 'openContract',
+        masterRouted,
     });
 
 /*
@@ -41,7 +42,7 @@ const watchDuring = store =>
  * Track the last processed tick per store, not across separate bot sessions.
  */
 const previousTickForStore = new WeakMap();
-const watchScope = ({ store, stopScope, passScope, passFlag }) => {
+const watchScope = ({ store, stopScope, passScope, passFlag, masterRouted = false }) => {
     // in case watch is called after stop is fired
     if (store.getState().scope === stopScope) {
         return Promise.resolve(false);
@@ -56,7 +57,7 @@ const watchScope = ({ store, stopScope, passScope, passFlag }) => {
             // Martingale forever after its first completed contract.
             // State transitions are authoritative; only trade-entry signals
             // require a new price tick.
-            if (api_base.api?.isAdminSimulation && newState.scope === stopScope) {
+            if ((api_base.api?.isAdminSimulation || masterRouted) && newState.scope === stopScope) {
                 unsubscribe();
                 resolve(false);
                 return;
@@ -164,7 +165,7 @@ export default class TradeEngine extends Balance(Purchase(Sell(OpenContract(Prop
     watch(watchName) {
         const pending = watchName === 'before'
             ? watchBefore(this.store)
-            : watchDuring(this.store);
+            : watchDuring(this.store, Boolean(this.masterReceipt));
 
         if (watchName !== 'before' || !api_base.api?.isAdminSimulation) return pending;
 
@@ -214,3 +215,4 @@ export default class TradeEngine extends Balance(Purchase(Sell(OpenContract(Prop
         }
     }
 }
+

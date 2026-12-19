@@ -61,6 +61,7 @@ const Tab = ({
     });
     const title_color = is_active ? active_icon_color : icon_color;
     const is_dashboard_shortcut = id === 'id-dbot-dashboard';
+    const is_main_navigation = className === 'main__tabs';
     const hold_timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
     const pointer_start = React.useRef<{ x: number; y: number } | null>(null);
     const opened_by_hold = React.useRef(false);
@@ -99,6 +100,8 @@ const Tab = ({
     return (
         <li
             id={id}
+            role={is_main_navigation ? 'button' : undefined}
+            aria-current={is_main_navigation && is_active ? 'page' : undefined}
             className={classes}
             style={{ color: title_color }}
             onClick={selectTab}
@@ -121,14 +124,14 @@ const Tab = ({
             onPointerLeave={() => { cancelHold(); opened_by_hold.current = false; }}
             onContextMenu={event => { if (is_dashboard_shortcut) event.preventDefault(); }}
             onKeyDown={event => {
-                if (!is_dashboard_shortcut || event.repeat) return;
+                if (event.repeat || (!is_dashboard_shortcut && !is_main_navigation)) return;
                 if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
-                    startHold();
+                    if (is_dashboard_shortcut) startHold();
                 }
             }}
             onKeyUp={event => {
-                if (!is_dashboard_shortcut || (event.key !== 'Enter' && event.key !== ' ')) return;
+                if ((!is_dashboard_shortcut && !is_main_navigation) || (event.key !== 'Enter' && event.key !== ' ')) return;
                 event.preventDefault();
                 const wasHold = opened_by_hold.current;
                 cancelHold();
@@ -136,7 +139,7 @@ const Tab = ({
                 if (!wasHold) onClick();
             }}
             onBlur={() => { cancelHold(); opened_by_hold.current = false; }}
-            tabIndex={is_dashboard_shortcut && isAdminTestActive() ? 0 : undefined}
+            tabIndex={is_main_navigation || (is_dashboard_shortcut && isAdminTestActive()) ? 0 : undefined}
             ref={active_tab_ref}
         >
             {icon && <Icon icon={icon} size={icon_size} custom_color={title_color} className='dc-tabs__item__icon' />}

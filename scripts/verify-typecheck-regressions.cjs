@@ -16,6 +16,7 @@ const { spawnSync } = require('node:child_process');
 
 const project = process.cwd();
 const baseline = fs.mkdtempSync(path.join(os.tmpdir(), 'digit-analyzer-ts-baseline-'));
+const baselineRef = process.env.TYPECHECK_BASELINE_REF || 'origin/master';
 const compiler = path.join(project, 'node_modules', '.bin', 'tsc');
 
 const run = (command, args, cwd = project) => {
@@ -58,9 +59,9 @@ const getAdded = (current, old) => {
 try {
     if (!fs.existsSync(compiler)) throw new Error('Install npm dependencies before running type-check comparison.');
 
-    const master = run('git', ['rev-parse', '--verify', 'origin/master']);
-    if (master.code !== 0) throw new Error('origin/master not available. Checkout with fetch-depth: 0.');
-    const checkout = run('git', ['worktree', 'add', '--detach', '--quiet', baseline, 'origin/master']);
+    const master = run('git', ['rev-parse', '--verify', baselineRef]);
+    if (master.code !== 0) throw new Error(baselineRef+' not available. Checkout with fetch-depth: 0.');
+    const checkout = run('git', ['worktree', 'add', '--detach', '--quiet', baseline, baselineRef]);
     if (checkout.code !== 0) throw new Error(`Unable to create master baseline: ${checkout.stderr}`);
 
     fs.symlinkSync(path.join(project, 'node_modules'), path.join(baseline, 'node_modules'), 'dir');
@@ -72,9 +73,9 @@ try {
     const old = normalizedDiagnostics(baselineRun.stdout + baselineRun.stderr, baseline);
     const added = getAdded(current, old);
 
-    console.log(`TypeScript master baseline: ${old.length} diagnostics (exit ${baselineRun.code}).`);
+    console.log(`TypeScript baseline: ${old.length} diagnostics (exit ${baselineRun.code}).`);
     console.log(`TypeScript feature branch: ${current.length} diagnostics (exit ${currentRun.code}).`);
-    console.log(`New diagnostics relative to master: ${added.length}.`);
+    console.log(`New diagnostics relative to baseline: ${added.length}.`);
 
     if (added.length > 0) {
         for (const error of added.slice(0, 60)) console.error(`NEW: ${error}`);

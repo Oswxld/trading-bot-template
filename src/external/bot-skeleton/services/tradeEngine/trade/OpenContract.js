@@ -2,6 +2,7 @@ import { getRoundedNumber } from '@/components/shared';
 import { api_base } from '../../api/api-base';
 import { contract as broadcastContract, contractStatus } from '../utils/broadcast';
 import { openContractReceived, sell } from './state/actions';
+import { botMasterError, clearBotMasterSettlement, matchesBotMasterContract, isBotMasterSettlement } from './bot-master-routing.mjs';
 
 export default Engine =>
     class OpenContract extends Engine {
@@ -9,39 +10,47 @@ export default Engine =>
             if (!api_base.api) return;
             const subscription = api_base.api.onMessage().subscribe(({ data }) => {
                 if (data.msg_type === 'proposal_open_contract') {
-                    const contract = data.proposal_open_contract;
-
-                    if (!contract || !this.expectedContractId(contract?.contract_id)) {
-                        return;
-                    }
-
-                    this.setContractFlags(contract);
-
-                    this.data.contract = contract;
-
-                    broadcastContract({ accountID: api_base.account_info.loginid, ...contract });
-
-                    if (this.isSold) {
-                        this.contractId = '';
-                        clearTimeout(this.transaction_recovery_timeout);
-                        this.updateTotals(contract);
-                        contractStatus({
-                            id: 'contract.sold',
-                            data: contract.transaction_ids.sell,
-                            contract,
-                        });
-
-                        if (this.afterPromise) {
-                            this.afterPromise();
-                        }
-
-                        this.store.dispatch(sell());
-                    } else {
-                        this.store.dispatch(openContractReceived());
-                    }
+                    this.acceptOpenContract(data.proposal_open_contract);
                 }
             });
             api_base.pushSubscription(subscription);
+        }
+
+        acceptOpenContract(contract) {
+            if (!contract || !this.expectedContractId(contract.contract_id)) return;
+            if (this.masterReceipt) {
+                if (!this.masterIdentity?.() || this.$scope.stopped ||
+                    !matchesBotMasterContract(this.masterReceipt, contract)) return;
+                if ([true, 1, '1'].includes(contract.is_sold)) {
+                    if (!isBotMasterSettlement(this.masterReceipt, contract)) return;
+                    try {
+                        if (!clearBotMasterSettlement(localStorage, this.masterReceipt, contract))
+                            throw botMasterError('Master bot settlement storage unavailable. Check the Deriv statement.');
+                    } catch {
+                        this.observer.emit('Error', botMasterError('Master bot settlement storage unavailable. Check the Deriv statement.'));
+                        return;
+                    }
+                    this.masterReceipt = null;
+                    this.masterIdentity = null;
+                } else if (![false, 0, '0'].includes(contract.is_sold)) return;
+            }
+            this.setContractFlags(contract);
+            // The broker may encode the open flag as a string.
+            if (this.masterReceipt) this.isSold = false;
+
+            this.data.contract = contract;
+            broadcastContract({ accountID: api_base.account_info.loginid, ...contract });
+
+            if (this.isSold) {
+                this.contractId = '';
+                clearTimeout(this.transaction_recovery_timeout);
+                this.updateTotals(contract);
+                contractStatus({ id: 'contract.sold', data: contract.transaction_ids.sell, contract });
+                if (this.afterPromise) this.afterPromise();
+                this.store.dispatch(sell());
+            } else {
+                this.store.dispatch(openContractReceived());
+            }
         }
 
         waitForAfter() {
@@ -60,7 +69,7 @@ export default Engine =>
         }
 
         expectedContractId(contractId) {
-            return this.contractId && contractId === this.contractId;
+            return this.contractId && (this.masterReceipt ? String(contractId) === String(this.contractId) : contractId === this.contractId);
         }
 
         getSellPrice() {
@@ -68,3 +77,4 @@ export default Engine =>
             return getRoundedNumber(Number(bidPrice) - Number(buyPrice), currency);
         }
     };
+

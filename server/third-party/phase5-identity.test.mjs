@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash,createHmac} from 'node:crypto';
-import {configuredIdentityOrigin} from './identity-origin.mjs';
+import {configuredIdentityOrigin,isApprovedIdentityRequest} from './identity-origin.mjs';
 import {identityEnabled,issueLoginReceipt,verifyLoginReceipt} from './login-receipt.mjs';
 import {pilotConfig,createPilotIdentityClient} from './identity-client.mjs';
 import {buildMpesaCheckoutRequest} from './checkout-request.mjs';
@@ -76,4 +76,38 @@ test('identity endpoint rejects cross-origin, wrong domain and simulation accoun
  assert.equal((await h(request('https://one.example/api/third-party/identity','https://two.example'))).status,403);
  assert.equal((await h(request('https://two.example/api/third-party/identity','https://one.example'))).status,403);
  assert.equal((await h(request('https://one.example/api/third-party/identity','https://one.example','CR123_ADMIN_TEST'))).status,400);
+});
+
+test('any configured client domain accepts only its exact www/non-www counterpart and keeps canonical signatures',async()=>{
+ for(const host of ['apexwealth.site','another-client.co.ke','new-brand.com','sample.example']){
+ const apex='https://'+host,www='https://www.'+host;
+ for(const canonical of [apex,www]){
+  const e={...env,OAUTH_REDIRECT_URI:canonical},receipt=issue(e);
+  let calls=0;
+  const handler=createIdentityHandler({env:e,clock,fetcher:async(url,init)=>{
+   calls++;
+   assert.equal(init.headers['x-client-origin'],canonical);
+   assert.equal(init.headers['x-client-id'],e.THIRD_PARTY_CLIENT_ID);
+   assert.equal(init.headers['x-client-signature-version'],'3');
+   return {ok:true,json:async()=>({success:true,analysis:{website_active:true,has_purchased:false,paywall_enabled:true,has_access:false,price:'5.00',currency:'KES',reason:'purchase_required'}})};
+  }});
+  const req=(target,origin,r=receipt)=>new Request(target+'/api/third-party/identity',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({action:'check',accountId:'CR123',receipt:r})});
+  for(const browser of [apex,www]){
+   assert.equal(isApprovedIdentityRequest(req(browser,browser),e),true);
+   assert.equal((await handler(req(browser,browser))).status,200);
+  }
+  for(const [target,origin] of [[apex,www],[www,apex],['https://evil.example','https://evil.example'],[apex+'.evil.example',apex+'.evil.example'],[www,'null']]){
+   assert.equal(isApprovedIdentityRequest(req(target,origin),e),false);
+   assert.equal((await handler(req(target,origin))).status,403);
+  }
+  assert.equal((await handler(req(www,www,'forged'))).status,401);
+  assert.equal(calls,2);
+ }
+ }
+ const approved='https://www.apexwealth.site';
+ assert.equal(isApprovedIdentityRequest(new Request(approved,{headers:{Origin:approved}}),env),false);
+ for(const host of ['localhost','127.0.0.1','foo.localhost']){
+  const e={...env,OAUTH_REDIRECT_URI:'https://'+host},alias='https://www.'+host;
+  assert.equal(isApprovedIdentityRequest(new Request(alias,{headers:{Origin:alias}}),e),false);
+ }
 });

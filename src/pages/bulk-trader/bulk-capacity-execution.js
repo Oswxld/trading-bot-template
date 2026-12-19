@@ -26,16 +26,16 @@ export function entryTickStats(rows,sessionId){
     return {known,largest:Math.max(0,...groups.values()),groups:groups.size};
 }
 
-export async function runCapacityBatches({config,shouldContinue,getOpenCount,getBudget,verifyFunds,execute,onProgress=()=>{},onWait=()=>{},onBatch=()=>{},onBeforeBatch=()=>{},now=Date.now,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),openWaitMs=120000,requestsPerOperation=2,oneShot=false}){
+export async function runCapacityBatches({config,shouldContinue,getOpenCount,getBudget,verifyFunds,execute,onProgress=()=>{},onWait=()=>{},onBatch=()=>{},onBeforeBatch=()=>{},now=Date.now,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),openWaitMs=120000,requestsPerOperation=2,oneShot=false,maxWaveSize=2000}){
     const total=sessionTarget(config);
-    if(!Number.isInteger(total)||total<1||total>2000||!Number.isInteger(config.batchSize)||config.batchSize<1||config.batchSize>2000||!Number.isInteger(config.maxOpen)||config.maxOpen<1||config.maxOpen>2000)throw Error('Invalid session dispatch limits.');
+    if(!Number.isInteger(total)||total<1||total>2000||!Number.isInteger(config.batchSize)||config.batchSize<1||config.batchSize>2000||!Number.isInteger(config.maxOpen)||config.maxOpen<1||config.maxOpen>2000||!Number.isInteger(maxWaveSize)||maxWaveSize<1||maxWaveSize>2000)throw Error('Invalid session dispatch limits.');
     let started=0,completed=0,active=0,peakInFlight=0,batches=0,confirmed=0,notDispatched=0,reason='',fatal=null;
     const startedAt=now();
     const report=()=>onProgress({total,started,completed,active,peakInFlight,batches,confirmed});
     // Standalone manual execution: sample current capacity once, then send
     // at most one wave. Unsent orders expire with this click, never refill.
     if(oneShot){
-        let size=shouldContinue()?operationCapacity(getBudget(),getOpenCount(),config.maxOpen,Math.min(total,config.batchSize),requestsPerOperation):0;
+        let size=shouldContinue()?operationCapacity(getBudget(),getOpenCount(),config.maxOpen,Math.min(total,config.batchSize,maxWaveSize),requestsPerOperation):0;
         if(size>0){
             const funds=await verifyFunds(size);
             if(!funds?.allowed)reason=funds?.message||'Could not verify available funds.';
@@ -63,7 +63,7 @@ export async function runCapacityBatches({config,shouldContinue,getOpenCount,get
         onBeforeBatch({batchNumber,quantity:batchEnd-started});
         while(started<batchEnd&&shouldContinue()){
             const open=getOpenCount(),budget=getBudget();
-            let size=operationCapacity(budget,open,config.maxOpen,batchEnd-started,requestsPerOperation);
+            let size=operationCapacity(budget,open,config.maxOpen,Math.min(batchEnd-started,maxWaveSize),requestsPerOperation);
             if(size===0){
                 const waitingOpen=open>=config.maxOpen;
                 if(waitingOpen){

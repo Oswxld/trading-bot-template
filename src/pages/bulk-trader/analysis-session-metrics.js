@@ -27,3 +27,10 @@ export function analysisSessionMetrics(rows = []) {
     }
     return { purchased: contracts.size, settled: wins + losses, wins, losses, stake, payout, profit, open, pending, unresolved, exposure };
 }
+
+// Recovery-only verified trade totals: triggering normal-mode losses are excluded.
+export function recoveryTradeMetrics(rows=[]){
+ const tagged=rows.filter(r=>r?.analysisPhase==='recovery');
+ if(!tagged.length)return null;
+ return analysisSessionMetrics(tagged);
+}

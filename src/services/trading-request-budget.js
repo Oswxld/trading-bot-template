@@ -9,7 +9,8 @@
  * Install on the *WebSocket* before constructing DerivAPIBasic so ALL actual
  * outgoing trading frames on this browser connection are counted, even when
  * another component uses its own API helper. Only Bulk Trader's orders are
- * delayed by this module; existing Bot Builder sends are never intercepted
+ * delayed by this module; Analysis master requests reserve their off-socket
+ * allowance explicitly. Existing Bot Builder sends are never intercepted
  * or modified beyond read-only metering.
  */
 export const TRADING_SOFT_LIMITS = Object.freeze({
@@ -222,7 +223,8 @@ export const tradingBudgetSnapshot = () => {
 };
 
 // Read-only stricter rolling-window policy for individual consumers.
-// Count actual outgoing trading frames, including traffic from other modules.
+// Count actual outgoing trading frames, including traffic from other modules,
+// and explicitly reserved external master capacity.
 export const tradingCapacityWaitMs = (minuteLimit, slots = 1, now = Date.now(), hourLimit = TRADING_SOFT_LIMITS.hour) => {
     if (!Number.isInteger(minuteLimit) || minuteLimit < 1 || minuteLimit > TRADING_SOFT_LIMITS.minute ||
         !Number.isInteger(slots) || slots < 1 || slots > minuteLimit || !Number.isInteger(hourLimit) || hourLimit<slots || hourLimit>TRADING_SOFT_LIMITS.hour) throw new Error('Invalid request budget');
@@ -233,3 +235,17 @@ export const tradingCapacityWaitMs = (minuteLimit, slots = 1, now = Date.now(), 
     const hourWait = hourlyIndex >= 0 ? meter.hour[hourlyIndex] + HOUR_MS - now + 20 : 0;
     return Math.max(0, minuteWait, hourWait, meter.backoffUntil - now);
 };
+
+
+// Server-routed trades use separate authenticated sockets that the browser
+// cannot observe. Reserve their maximum master-account trading-frame cost
+// synchronously before dispatching HTTP; never refund an uncertain attempt.
+// Existing queued settlement reads retain priority.
+export function reserveExternalTradingRequests(api,slots){
+    trackTradingSocket(api?.connection);
+    const now=Date.now();
+    const wait=tradingCapacityWaitMs(PURCHASE_LIMITS.minute,slots,now,PURCHASE_LIMITS.hour);
+    if(wait>0||meter.waitingSettlements>0)return false;
+    for(let i=0;i<slots;i++){meter.minute.push(now);meter.hour.push(now);}
+    return true;
+}

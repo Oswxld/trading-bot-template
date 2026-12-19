@@ -17,7 +17,7 @@
     padding: 0;
     min-width: 0;
     box-sizing: border-box;
-    background: var(--general-main-1);
+    background: var(--stitch-canvas, var(--general-main-1));
 
     @include mobile-or-tablet-screen {
         height: calc(100vh - 6rem);
@@ -775,79 +775,80 @@
 }
 
 
-// TriggerTrades shared shell: identical navigation and workspace geometry
-// regardless of the active page. No lazy-loaded page owns shell styles.
-body.theme {
-    --tt-nav: #1738e9;
-    --tt-nav-active: #0e2ecb;
-    --tt-blue: #2563eb;
-    --tt-blue-focus: #3b82f6;
-    --brand-primary: var(--tt-blue);
-    --brand-tertiary: var(--tt-blue-focus);
-    --brand-red-coral: var(--tt-blue);
-    --brand-orange: var(--tt-blue-focus);
-    background: var(--general-main-1);
-}
+// Stitch navigation shell. Retain the original tab geometry and scroll
+// behavior so Blockly, charts and the other trading pages keep their space.
 .main__container, .main__tabs-navigation, .dc-tabs--main__tabs {
     width: 100%; height: 100%; min-width: 0; min-height: 0;
 }
 .main .dc-tabs--main__tabs { display: grid; grid-template-rows: auto minmax(0, 1fr); }
-.main .dc-tabs__list--header--main__tabs { width: 100%; min-width: 0; padding: 0; background: var(--tt-nav, #1738e9); }
+.main .dc-tabs__list--header--main__tabs {
+    width: 100%; min-width: 0; padding: 0;
+    background: var(--tt-surface); border-bottom: 1px solid var(--tt-line);
+    box-sizing: border-box;
+}
 .main .dc-tabs__content--main__tabs {
     width: 100%; min-width: 0; min-height: 0; height: 100%;
-    background: var(--general-main-1);
+    background: var(--stitch-canvas, var(--general-main-1));
 }
 .main .dc-tabs__content--main__tabs:has(.bulk-trader--friendly) { overflow: hidden; }
 .main__container .dc-tabs__list--main__tabs > .dc-tabs__active-line { display: none; }
-// Client tools share the original full-width blue navigation strip.
 .main__container .dc-tabs__list--main__tabs {
-    background: var(--tt-nav, #1738e9);
-    width: 100%;
-    padding: 0;
+    box-sizing: border-box;
+    background: var(--tt-surface);
+    max-width: 1360px; width: 100%; margin: 0 auto;
+    padding: 3px 24px; gap: 4px;
     border-bottom: 0;
-    min-height: 52px;
+    min-height: 51px;
     justify-content: flex-start;
-    color: #fff;
-    overflow-x: auto;
+    color: var(--tt-muted);
+    overflow-x: auto; overflow-y: hidden;
     scrollbar-width: none;
     &::-webkit-scrollbar { display: none; }
 
     .dc-tabs__item--main__tabs {
-        display: flex;
-        flex: 0 0 auto;
-        align-items: center;
-        justify-content: center;
-        gap: 7px;
-        min-height: 52px;
-        height: 52px;
-        width: auto;
-        padding: 0 18px;
-        color: #fff;
-        font-size: 14px;
-        font-weight: 600;
-        border-radius: 0;
-        &:hover, &.dc-tabs__active--main__tabs {
-            color: #fff;
-            background: var(--tt-nav-active, #0e2ecb);
-            font-weight: 700;
+        display: flex; flex: 0 0 auto; align-items: center; justify-content: center;
+        gap: 6px; min-height: 44px; height: 44px; width: auto;
+        padding: 0 12px;
+        color: var(--tt-muted);
+        font: 600 14px/20px var(--stitch-body-font);
+        border-radius: var(--stitch-radius-sm);
+        transition: color var(--stitch-transition), background-color var(--stitch-transition);
+        &:hover { color: var(--tt-text); background: var(--tt-panel); }
+        &.dc-tabs__active--main__tabs {
+            color: var(--tt-selected-text); background: var(--tt-selected); font-weight: 600;
+            box-shadow: none;
         }
-        &.dc-tabs__active--main__tabs { box-shadow: inset 0 -3px #fff; }
-        &:focus-visible { outline: 2px solid #fff; outline-offset: -4px;
-        }
-        svg, svg path, svg g {
-            fill: #fff !important;
-            stroke: #fff;
-        }
+        &:focus-visible { outline: 2px solid var(--tt-blue-focus); outline-offset: -2px; }
+        svg { width: 18px; height: 18px; flex: 0 0 18px; margin: 0; color: inherit; }
+        svg[fill='none'] { fill: none; }
+        svg[fill='none'] path { stroke: currentColor; fill: none; }
+        svg:not([fill='none']) :is(path, g) { fill: currentColor; }
     }
 
     .dc-tabs__active-line--main__tabs { display: none; }
 }
-
-@media (max-width: 750px) {
-    .main__container .dc-tabs__list--main__tabs .dc-tabs__item--main__tabs {
-        min-height: 48px;
-        height: 48px;
-        padding: 0 13px;
-        font-size: 12px;
+.main .main__tabs-scroll-button {
+    top: 9px; background: var(--tt-surface); color: var(--tt-link);
+    border-color: var(--tt-line); box-shadow: var(--stitch-shadow);
+    &:hover { background: var(--tt-selected); }
+}
+@media (max-width: 1023px) {
+    .main__container .dc-tabs__list--main__tabs {
+        padding: 2px 16px; min-height: 47px;
+        .dc-tabs__item--main__tabs { min-height: 43px; height: 43px; padding: 0 11px; font-size: 13px; }
     }
+}
+
+// Mobile navigation uses a dedicated horizontal scroll strip; the content
+// below remains independent, even when opening a direct Custom Trader URL.
+@media (max-width: 1023px) {
+    .main .dc-tabs__list--header--main__tabs { overflow: hidden; padding: 0; }
+    .main__container .dc-tabs__list--main__tabs {
+        padding: 4px 38px; gap: 4px; min-height: 52px;
+        overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch;
+        .dc-tabs__item--main__tabs { min-height: 44px; height: 44px; padding: 0 12px; white-space: nowrap; }
+    }
+    .main .main__tabs-scroll-button { top: 10px; width: 32px; height: 32px; z-index: 3; }
+    .main--custom-trader { height: 100%; min-height: 0; }
+    .main--custom-trader .dc-tabs__content--main__tabs { overflow: hidden; }
 }

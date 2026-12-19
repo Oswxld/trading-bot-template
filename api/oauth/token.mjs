@@ -10,7 +10,7 @@
  *   OAUTH_REDIRECT_URI - Exact registered URI, e.g. https://client.example.com
  */
 import { issueLoginReceipt } from '../../server/third-party/login-receipt.mjs';
-import { configuredIdentityOrigin } from '../../server/third-party/identity-origin.mjs';
+import { configuredIdentityOrigin, isApprovedIdentityRequest } from '../../server/third-party/identity-origin.mjs';
 
 const noStore = { 'Cache-Control': 'no-store', 'Content-Type': 'application/json; charset=utf-8' };
 
@@ -45,12 +45,9 @@ export default {
             }
         };
         diagnostic('oauth_request', { originMatches: requestOrigin === expectedOrigin });
-        // Apex Wealth currently serves its UI on www due to an existing Vercel
-        // domain redirect, although Deriv is registered with the apex URI.
-        // Allow only these two exact origins; the *OAuth redirect_uri* stays apex.
-        const isApprovedApexWwwOrigin =
-            expectedOrigin === 'https://apexwealth.site' && requestOrigin === 'https://www.apexwealth.site';
-        if (!requestOrigin || (requestOrigin !== expectedOrigin && !isApprovedApexWwwOrigin)) {
+        // Accept the configured site and its explicitly approved Apex Wealth alias.
+        // The OAuth redirect_uri sent to Deriv remains exactly as registered.
+        if (!isApprovedIdentityRequest(request, process.env)) {
             return respond({ error: 'forbidden_origin' }, 403);
         }
         if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
@@ -191,9 +188,9 @@ export default {
             // identity integration must not interrupt ordinary Deriv login.
             let identityReceipt;
             try {
-                // Legacy OAuth aliases may keep trading login, but cannot issue
-                // a receipt for a different registered website origin.
-                if (requestOrigin === expectedOrigin && new URL(request.url).origin === expectedOrigin) {
+                // Both approved browser origins receive a receipt bound to the
+                // same configured website, app and canonical signing origin.
+                if (isApprovedIdentityRequest(request, process.env)) {
                     identityReceipt = issueLoginReceipt(result.access_token, result.expires_in) || undefined;
                 }
             } catch {

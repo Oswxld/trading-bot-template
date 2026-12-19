@@ -19,7 +19,13 @@ export const DBOT_TABS: TDashboardTabIndex = Object.freeze({
     ANALYSIS: 3,
     BULK_TRADER: 4,
     TRADING_BOTS: 5,
-    TUTORIAL: 6,
+    CUSTOM_TRADER: 6,
+    MATCH_HUNTER: 7,
+    SIGNALS: 8,
+    MANUAL_TRADER: 9,
+    COPY_TRADING: 10,
+    TUTORIAL: 11,
+    COMMUNITY: 12,
 });
 
 // URL hashes remain stable even when display positions change.
@@ -30,12 +36,17 @@ export const TAB_HASHES: ReadonlyArray<string> = Object.freeze([
     'analysis',
     'bulk_trader',
     'trading_bots',
+    'custom_trader',
+    'match_hunter',
+    'signals',
+    'manual_trader',
+    'copy_trading',
     'tutorial',
+    'community',
 ]);
 
-// Used to distinguish previously saved numeric indices (six-tab layout)
-// from the seven-tab layout that includes Analysis.
-export const TAB_LAYOUT_VERSION = '2';
+// Version 7 inserts Copy Trading before Tutorials; URL hashes stay stable.
+export const TAB_LAYOUT_VERSION = '7';
 
 export const MAX_STRATEGIES = 10;
 
@@ -46,7 +57,13 @@ export const TAB_IDS: ReadonlyArray<string> = Object.freeze([
     'id-analysis',
     'id-bulk-trader',
     'id-trading-bots',
+    'id-custom-trader',
+    'id-match-hunter',
+    'id-signals',
+    'id-manual-trader',
+    'id-copy-trading',
     'id-tutorials',
+    'id-community',
 ]);
 
 export const DEBOUNCE_INTERVAL_TIME = 500;

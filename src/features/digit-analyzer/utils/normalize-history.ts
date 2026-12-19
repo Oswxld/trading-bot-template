@@ -19,7 +19,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 export const normalizeHistoricalTicks = (
     response: PublicMarketResponse,
     symbol: string,
-    requestedCount: AnalyzerSampleSize
+    requestedCount: AnalyzerSampleSize | 2000
 ): AnalyzerTick[] => {
     if (response.msg_type !== 'history') {
         throw new Error('Unexpected Deriv response: expected tick history');

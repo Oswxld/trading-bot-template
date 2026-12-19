@@ -1,63 +1,135 @@
-// Shared palette: all main trading pages and body-mounted report portals.
+// Stitch design system: eagerly loaded by styles/index.scss.
+// Keep existing --tt and legacy Deriv semantic aliases so all trading pages,
+// account controls, menus and body-mounted dialogs inherit the same palette.
 body.theme {
+    --stitch-canvas: #f8fafc;
     --tt-surface: #ffffff;
-    --tt-panel: #f5f6f7;
+    --tt-panel: #f1f5f9;
     --tt-field: #ffffff;
-    --tt-line: #dce0e4;
-    --tt-line-strong: #aeb8c4;
-    --tt-text: #24282e;
-    --tt-muted: #626870;
+    --tt-line: #e2e8f0;
+    --tt-line-strong: #cbd5e1;
+    --tt-text: #0f172a;
+    --tt-muted: #64748b;
+    --stitch-label: #475569;
     --tt-link: #1d4ed8;
-    --tt-selected: #eaf2ff;
-    --tt-selected-text: #1e40af;
-    --tt-positive: #087a48;
-    --tt-negative: #b82e40;
-    --tt-warning: #94610a;
-    --tt-positive-bg: #e9f8ef;
-    --tt-negative-bg: #fff0f1;
-    --tt-warning-bg: #fff7e3;
-    --tt-positive-text: #166534;
-    --tt-negative-text: #991b1b;
-    --tt-warning-text: #854d0e;
+    --tt-selected: #eff6ff;
+    --tt-selected-text: #1d4ed8;
+    --stitch-success: #10b981;
+    --stitch-loss: #ef4444;
+    --stitch-warning: #f59e0b;
+    --tt-positive: #047857;
+    --tt-negative: #b91c1c;
+    --tt-warning: #b45309;
+    --tt-positive-bg: #ecfdf5;
+    --tt-negative-bg: #fef2f2;
+    --tt-warning-bg: #fffbeb;
+    --tt-positive-text: #047857;
+    --tt-negative-text: #b91c1c;
+    --tt-warning-text: #b45309;
     --tt-action: #2563eb;
     --tt-action-hover: #1d4ed8;
-    --tt-green-action: #087a48;
-    --tt-red-action: #b82e40;
+    --tt-green-action: #047857;
+    --tt-red-action: #b91c1c;
+    --tt-blue: #2563eb;
+    --tt-blue-focus: #3b82f6;
     --tt-scheme: light;
+    --stitch-body-font: 'Source Sans 3', system-ui, sans-serif;
+    --stitch-heading-font: 'Libre Franklin', system-ui, sans-serif;
+    --stitch-mono-font: 'Source Code Pro', ui-monospace, monospace;
+    --stitch-radius-xs: 4px;
+    --stitch-radius-sm: 6px;
+    --stitch-radius: 8px;
+    --stitch-radius-md: 10px;
+    --stitch-radius-lg: 12px;
+    --stitch-space-xs: 4px;
+    --stitch-space-sm: 8px;
+    --stitch-space-md: 12px;
+    --stitch-space-lg: 16px;
+    --stitch-space-xl: 24px;
+    --stitch-space-section: 32px;
+    --stitch-page-margin: 16px;
+    --stitch-control-height: 44px;
+    --stitch-shadow: 0 1px 3px rgb(15 23 42 / 5%);
+    --stitch-transition: 120ms ease-out;
     color-scheme: light;
-    --general-main-1:var(--tt-surface);
-    --general-main-2:var(--tt-panel);
-    --general-section-1:var(--tt-panel);
-    --general-section-2:var(--tt-line);
-    --general-section-3:var(--tt-line);
-    --general-section-4:var(--tt-line-strong);
-    --text-prominent:var(--tt-text);
-    --text-general:var(--tt-text);
-    --text-less-prominent:var(--tt-muted);
-    --border-normal:var(--tt-line);
-    --button-primary-default:var(--tt-action);
-    --button-primary-hover:var(--tt-action-hover);
+
+    // Preserve existing brand/logo assets and semantic purchase controls.
+    --brand-font-primary: var(--stitch-body-font);
+    --brand-font-secondary: var(--stitch-heading-font);
+    --brand-font-monospace: var(--stitch-mono-font);
+    --brand-primary: var(--tt-action);
+    --brand-tertiary: var(--tt-blue-focus);
+    --brand-red-coral: var(--tt-action);
+    --brand-orange: var(--tt-blue-focus);
+    --brand-success: var(--stitch-success);
+    --brand-danger: var(--stitch-loss);
+    --brand-warning: var(--stitch-warning);
+    --general-main-1: var(--tt-surface);
+    --general-main-2: var(--tt-panel);
+    --general-section-1: var(--tt-panel);
+    --general-section-2: var(--tt-line);
+    --general-section-3: var(--tt-line);
+    --general-section-4: var(--tt-line-strong);
+    --text-prominent: var(--tt-text);
+    --text-general: var(--tt-text);
+    --text-less-prominent: var(--tt-muted);
+    --text-profit-success: var(--tt-positive-text);
+    --text-loss-danger: var(--tt-negative-text);
+    --text-warning: var(--tt-warning-text);
+    --text-blue: var(--tt-link);
+    --border-normal: var(--tt-line);
+    --border-divider: var(--tt-line);
+    --border-active: var(--tt-blue-focus);
+    --border-hover: var(--tt-line-strong);
+    --button-primary-default: var(--tt-action);
+    --button-primary-hover: var(--tt-action-hover);
+    --button-secondary-default: var(--tt-line-strong);
+    --button-secondary-hover: var(--tt-panel);
+    --button-tertiary-hover: var(--tt-selected);
+    --button-primary-light-default: var(--tt-selected);
+    --button-primary-light-hover: var(--tt-selected);
+    --state-normal: var(--tt-field);
+    --state-hover: var(--tt-panel);
+    --state-active: var(--tt-selected);
+    --general-hover: var(--tt-panel);
+    --general-active: var(--tt-selected);
+    background: var(--stitch-canvas);
+    color: var(--tt-text);
+    font-family: var(--stitch-body-font);
 }
 body.theme.theme--dark {
-    --tt-surface: #111313;
-    --tt-panel: #171919;
-    --tt-field: #101212;
-    --tt-line: #333737;
-    --tt-line-strong: #555d65;
-    --tt-text: #e9ebeb;
-    --tt-muted: #a7adad;
-    --tt-link: #8bb8ff;
-    --tt-selected: #172c4b;
-    --tt-selected-text: #b9d6ff;
-    --tt-positive: #36bc86;
-    --tt-negative: #ff8790;
-    --tt-warning: #f5b942;
-    --tt-positive-bg: #123528;
-    --tt-negative-bg: #391d24;
-    --tt-warning-bg: #382a16;
-    --tt-positive-text: #a7f3d0;
-    --tt-negative-text: #ffb3b5;
-    --tt-warning-text: #ffdea8;
+    --stitch-canvas: #0f172a;
+    --tt-surface: #1e293b;
+    --tt-panel: #0f172a;
+    --tt-field: #0f172a;
+    --tt-line: #334155;
+    --tt-line-strong: #475569;
+    --tt-text: #f8fafc;
+    --tt-muted: #94a3b8;
+    --stitch-label: #cbd5e1;
+    --tt-link: #93c5fd;
+    --tt-selected: #1e3a8a;
+    --tt-selected-text: #dbeafe;
+    --tt-positive: #6ee7b7;
+    --tt-negative: #fca5a5;
+    --tt-warning: #fcd34d;
+    --tt-positive-bg: #064e3b;
+    --tt-negative-bg: #7f1d1d;
+    --tt-warning-bg: #78350f;
+    --tt-positive-text: #6ee7b7;
+    --tt-negative-text: #fca5a5;
+    --tt-warning-text: #fcd34d;
+    --stitch-shadow: 0 1px 3px rgb(0 0 0 / 16%);
     --tt-scheme: dark;
     color-scheme: dark;
+}
+
+// Native form controls retain their existing layout, disabled state and
+// component-specific styling. Only typography/focus are shared at this stage.
+body.theme .layout {
+    :is(button, input, select, textarea) { font-family: var(--stitch-body-font); }
+    :is(h1, h2, h3) { font-family: var(--stitch-heading-font); }
+    :is(button, input, select, textarea, summary, a[href]):focus-visible {
+        outline-color: var(--tt-blue-focus);
+    }
 }

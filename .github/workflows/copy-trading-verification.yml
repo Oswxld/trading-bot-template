@@ -1,0 +1,118 @@
+name: Copy Trading security and configuration verification
+on:
+  push:
+    branches:
+      - feature/copy-trading/workspace
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: copy-trading-verification-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: copy_trading_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Copy Trading server role and configuration tests (mocked broker only)
+        run: node --test server/copy-trading/*.test.mjs
+      - name: Test private database schema and tenant isolation (disposable PostgreSQL)
+        env:
+          PGPASSWORD: fixture-only
+        run: |
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/credential-store.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/credential-store.test.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/copy-settings.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/copy-settings.test.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/paper-copy-intents.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/paper-copy-intents.test.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/paper-execution-state.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/paper-execution-state.test.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/paper-settlements.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/paper-settlements.test.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/paper-session-controls.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/paper-master-broadcast.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/master-order-claims.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/master-order-claims.test.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/real-copy-consent.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/real-copy-consent.test.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/real-copy-orders.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/real-copy-orders.test.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/real-copy-rise-fall.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/real-copy-rise-fall.test.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/demo-copy-consent.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/demo-copy-consent.test.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/demo-copy-orders.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/demo-copy-orders.test.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/demo-copy-rise-fall.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/demo-copy-rise-fall.test.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/broker-copy-management.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/broker-copy-management.test.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/real-master-order-claims.sql
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/real-master-order-claims.test.sql
+      - name: Install project dependencies
+        run: npm install --no-audit --no-fund --legacy-peer-deps
+      - name: Verify Dwellio third-party tenant registry in separate broker-only database
+        env:
+          PGPASSWORD: fixture-only
+        run: |
+          createdb -h localhost -U postgres copy_trading_bulk_test
+          sed '/^create role copy_trading_store /d' server/copy-trading/sql/credential-store.sql | psql -h localhost -U postgres -d copy_trading_bulk_test -v ON_ERROR_STOP=1
+          for file in copy-settings master-order-claims real-master-order-claims demo-copy-consent demo-copy-orders demo-copy-rise-fall real-copy-consent real-copy-orders real-copy-rise-fall broker-copy-management third-party-bulk-site.test; do
+            psql -h localhost -U postgres -d copy_trading_bulk_test -v ON_ERROR_STOP=1 -f "server/copy-trading/sql/${file}.sql"
+          done
+      - name: Verify bulk management routes against disposable tenant database
+        env:
+          PGPASSWORD: fixture-only
+        run: |
+          psql -h localhost -U postgres -d copy_trading_bulk_test -v ON_ERROR_STOP=1 -c "alter role ct_11111111111141118111111111111111 password 'fixture-only'; alter role ct_22222222222242228222222222222222 password 'fixture-only'; update copy_trading_private.site_registry set enabled=true;"
+          node --test server/copy-trading/bulk-profile.integration.mjs
+      - name: Verify expandable onboarding sync and candidate isolation
+        env:
+          PGPASSWORD: fixture-only
+        run: |
+          psql -h localhost -U postgres -d copy_trading_bulk_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/third-party-bulk-onboarding.test.sql
+          node --test server/copy-trading/provision-bulk-site.integration.mjs
+          psql -h localhost -U postgres -d copy_trading_bulk_test -v ON_ERROR_STOP=1 -f server/copy-trading/sql/third-party-bulk-admin-provisioning.test.sql
+          node --test server/copy-trading/admin-provision-bulk-site.integration.mjs
+      - name: Verify installed driver and lockfile
+        run: |
+          npm ls postgres --depth=0
+          node -e "const p=require('./package.json'), l=require('./package-lock.json'), i=require('./node_modules/postgres/package.json'); if(p.dependencies.postgres!=='3.4.10'||l.packages['node_modules/postgres'].version!==i.version||i.version!=='3.4.10') process.exit(1)"
+      - name: Verify restricted PostgreSQL connection adapter against disposable database
+        env:
+          PGPASSWORD: fixture-only
+        run: |
+          psql -h localhost -U postgres -d copy_trading_test -v ON_ERROR_STOP=1 -c "alter role ct_fixture_a password 'fixture-only';"
+          node --test server/copy-trading/credential-database.integration.mjs server/copy-trading/broker-dashboard.integration.mjs
+      - name: Verify copy workspace, navigation and trader integrations
+        run: npm test -- --ci --runInBand --coverage=false --runTestsByPath src/pages/copy-trading/__tests__/workspace.test.jsx src/constants/__tests__/analysis-navigation.test.ts src/pages/manual-trader/__tests__/workspace.test.jsx src/pages/manual-trader/__tests__/manual-purchase.test.js src/pages/custom-trader/__tests__/sequential-execution.test.js src/pages/bulk-trader/__tests__/bulk-capacity-execution.test.js
+      - name: Verify Bulk Trader demo and real master UI routing
+        run: npm test -- --ci --runInBand --coverage=false --runTestsByPath src/pages/bulk-trader/__tests__/bulk-trader-buttons.test.jsx --testNamePattern='Bulk Trader (demo|real) master server routing'
+      - name: Verify Analysis Auto Trader master purchase adapters
+        run: npm test -- --ci --runInBand --coverage=false --runTestsByPath src/features/digit-analyzer/__tests__/next-digit-order.test.js src/features/digit-analyzer/__tests__/recovery-order.test.js --testNamePattern="verified master"
+      - name: Verify shared Bot Builder master purchase and ordinary Admin Test Kit
+        run: npm test -- --ci --runInBand --coverage=false --runTestsByPath src/external/bot-skeleton/services/tradeEngine/trade/__tests__/bot-master-purchase.test.js src/external/bot-skeleton/services/tradeEngine/trade/__tests__/simulated-bot-builder-purchase.test.js
+      - name: Verify Signal Trader entry and master purchase evidence
+        run: npm test -- --ci --runInBand --coverage=false --runTestsByPath src/pages/signals/__tests__/signal-broker-session.test.ts
+      - name: Verify sole Match Hunter broker engine for Demo and Real (mocked broker only)
+        run: npm test -- --ci --runInBand --coverage=false --testPathPattern=match-hunter
+      - name: Compile production bundle without deployment
+        run: npm run build

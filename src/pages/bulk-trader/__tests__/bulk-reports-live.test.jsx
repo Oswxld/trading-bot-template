@@ -205,3 +205,21 @@ describe('Standalone mobile full-screen reports',()=>{
         expect(screen.getByRole('button',{name:'Summary'})).toHaveAttribute('aria-current','page');
     });
 });
+
+ describe('Bulk desktop report selection',()=>{
+    it('selects Summary for explicit desktop runs, not ordinary report updates',()=>{
+        const props={records:[],journal:[],accountId:'VRTC7001',currency:'USD',reportsOpen:true,onReportsToggle:jest.fn(),onReset:jest.fn(),terminalLayout:true,simpleLayout:true,bulkClayReports:true,bulkClayPerformance:true,bulkRun:{id:null,status:'Idle'}};
+        const {rerender}=render(<BulkReports {...props} desktopSummaryRequest={0}/>);
+        fireEvent.click(screen.getByRole('button',{name:'Journal'}));
+        rerender(<BulkReports {...props} desktopSummaryRequest={0} journal={[{timestamp:1,message:'live event'}]}/>);
+        expect(screen.getByRole('button',{name:'Journal'})).toHaveAttribute('aria-current','page');
+        rerender(<BulkReports {...props} desktopSummaryRequest={1}/>);
+        expect(screen.getByRole('button',{name:'Summary'})).toHaveAttribute('aria-current','page');
+        fireEvent.click(screen.getByRole('button',{name:'Transactions'}));
+        rerender(<BulkReports {...props} desktopSummaryRequest={1} reportsOpen={false}/>);
+        rerender(<BulkReports {...props} desktopSummaryRequest={1}/>);
+        expect(screen.getByRole('button',{name:'Transactions'})).toHaveAttribute('aria-current','page');
+        rerender(<BulkReports {...props} desktopSummaryRequest={2}/>);
+        expect(screen.getByRole('button',{name:'Summary'})).toHaveAttribute('aria-current','page');
+    });
+});

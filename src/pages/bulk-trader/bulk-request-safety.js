@@ -8,6 +8,9 @@
  */
 const activeBulkRuns = new Set();
 
+// Read-only scanners may yield to an existing execution owner without taking its lock.
+export const hasActiveBulkRun = accountId => activeBulkRuns.has(accountId);
+
 export const acquireBulkRun = accountId => {
     if (!accountId || activeBulkRuns.has(accountId)) return false;
     activeBulkRuns.add(accountId);

@@ -7,10 +7,11 @@ type BarPosition = { left: number; width: number; bottom: number };
 /** One set of controls, projected above mobile browser/navigation chrome.
  * A hidden/unmounted analysis tab never owns a floating action bar.
  */
-export default function QuantTradingActions({ children }: { children: ReactNode }) {
+export default function QuantTradingActions({ children, visible = true, mobileOnly = false }: { children: ReactNode; visible?: boolean; mobileOnly?: boolean }) {
     const anchor = useRef<HTMLDivElement>(null);
     const [position, setPosition] = useState<BarPosition | null>(null);
     useEffect(() => {
+        if (!visible) { setPosition(null); return; }
         const host = anchor.current?.closest('.digit-analyzer');
         if (!host) return;
         let frame = 0;
@@ -41,9 +42,10 @@ export default function QuantTradingActions({ children }: { children: ReactNode 
             window.removeEventListener('resize',schedule); window.removeEventListener('scroll',schedule,true);
             viewport?.removeEventListener('resize',schedule); viewport?.removeEventListener('scroll',schedule);
         };
-    }, []);
-    return <div ref={anchor} className='quant-action-anchor'>
-        {position ? createPortal(<div className='quant-floating-actions' style={position} aria-label='Trading actions'>{children}</div>,document.body)
-            : <div className='digit-analyzer__auto-actions quant-actions' aria-label='Trading actions'>{children}</div>}
+    }, [visible]);
+    if (!visible) return null;
+    return <div ref={anchor} className={'quant-action-anchor'+(mobileOnly?' ac-mobile-dock-anchor':'')}>
+        {position ? createPortal(<div className={'quant-floating-actions'+(mobileOnly?' ac-mobile-dock':'')} style={position} aria-label='Trading actions'>{children}</div>,document.body)
+            : mobileOnly ? <div className='ac-mobile-inline-fallback' aria-label='Trading actions'>{children}</div> : <div className='digit-analyzer__auto-actions quant-actions' aria-label='Trading actions'>{children}</div>}
     </div>;
 }

@@ -1,6 +1,7 @@
 /* [AI] - Analytics removed - utility functions moved to @/utils/account-helpers */
 import { getAccountId, getAccountType, isDemoAccount, removeUrlParameter } from '@/utils/account-helpers';
 import { parseFiniteBalance } from '@/utils/balance-utils';
+import { observeWebsitePurchases } from '@/services/copy-trading-events.mjs';
 /* [/AI] */
 import CommonStore from '@/stores/common-store';
 import { DerivWSAccountsService } from '@/services/derivws-accounts.service';
@@ -360,7 +361,10 @@ class APIBase {
     private async authorizeAndSubscribeInner() {
         if (!this.api) return;
 
-        this.account_id = getAccountId() || '';
+        const purchaseApi = this.api;
+        const purchaseSocket = purchaseApi.connection;
+        const purchaseAccount = getAccountId() || '';
+        this.account_id = purchaseAccount;
         setIsAuthorizing(true);
 
         try {
@@ -464,6 +468,20 @@ class APIBase {
 
             setIsAuthorized(true);
             this.is_authorized = true;
+            // Passive website-only purchase hints. Never install on the
+            // simulator or an account connection that changed mid-authorization.
+            if (liveAccount && purchaseAccount === authorizedLoginId &&
+                this.api === purchaseApi && purchaseApi.connection === purchaseSocket &&
+                getAccountId() === purchaseAccount) {
+                observeWebsitePurchases(purchaseSocket, () => {
+                    const current = this.account_info as { loginid?: string; currency?: string };
+                    if (isAdminTestActive() || !this.is_authorized ||
+                        this.api !== purchaseApi || purchaseApi.connection !== purchaseSocket ||
+                        this.account_id !== purchaseAccount || getAccountId() !== purchaseAccount ||
+                        current.loginid !== purchaseAccount) return null;
+                    return { accountId: purchaseAccount, currency: current.currency };
+                });
+            }
             localStorage.setItem('client_account_details', JSON.stringify(accountList));
             localStorage.setItem('client.country', balance?.country);
 

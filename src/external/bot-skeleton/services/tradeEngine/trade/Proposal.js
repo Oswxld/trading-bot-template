@@ -1,6 +1,7 @@
 import { getLocalizedErrorMessage } from '@/constants/backend-error-messages';
 import { api_base } from '../../api/api-base';
 import { doUntilDone, tradeOptionToProposal } from '../utils/helpers';
+import { observeBotMasterQuote } from './bot-master-routing.mjs';
 import { clearProposals, proposalsReady } from './state/actions';
 
 export default Engine =>
@@ -18,7 +19,7 @@ export default Engine =>
             this.renewProposalsOnPurchase();
         }
 
-        selectProposal(contract_type) {
+        findSelectedProposal(contract_type) {
             const { proposals } = this.data;
 
             if (proposals.length === 0) {
@@ -49,10 +50,20 @@ export default Engine =>
                 throw new Error(getLocalizedErrorMessage('SelectedProposalNotExist'));
             }
 
-            return {
-                id: to_buy.id,
-                askPrice: to_buy.ask_price,
-            };
+            return to_buy;
+        }
+
+        selectProposal(contract_type) {
+            const to_buy = this.findSelectedProposal(contract_type);
+            return { id: to_buy.id, askPrice: to_buy.ask_price };
+        }
+
+        selectMasterProposal(contract_type) {
+            const selected = this.findSelectedProposal(contract_type);
+            const observation = this.masterProposalObservations?.get(selected);
+            return observation && selected.id === observation.id &&
+                Number(selected.ask_price) === observation.ask && Number(selected.payout) === observation.payout
+                ? observation : null;
         }
 
         renewProposalsOnPurchase() {
@@ -109,7 +120,8 @@ export default Engine =>
 
         observeProposals() {
             if (!api_base.api) return;
-            const subscription = api_base.api.onMessage().subscribe(response => {
+            const api = api_base.api, socket = api.connection;
+            const subscription = api.onMessage().subscribe(response => {
                 if (response.data.msg_type === 'proposal') {
                     const { passthrough, proposal, error } = response.data;
 
@@ -129,7 +141,21 @@ export default Engine =>
 
                     if (proposal && this.data.proposals.findIndex(p => p.id === proposal.id) === -1) {
                         // Add proposals based on the ID returned by the API.
-                        this.data.proposals.push({ ...proposal, ...passthrough });
+                        const selected = { ...proposal, ...passthrough };
+                        // Keep the original selected object and its quote metadata
+                        // together without altering the normal strategy API.
+                        if (api_base.api === api && api.connection === socket && api_base.is_authorized &&
+                            this.accountInfo?.loginid === api_base.account_info?.loginid &&
+                            this.accountInfo?.currency === api_base.account_info?.currency && !api.isAdminSimulation) {
+                            const observation = observeBotMasterQuote(response.data, {
+                                accountId: this.accountInfo?.loginid, currency: this.accountInfo?.currency, api, socket,
+                            });
+                            if (observation) {
+                                if (!this.masterProposalObservations) this.masterProposalObservations = new WeakMap();
+                                this.masterProposalObservations.set(selected, observation);
+                            }
+                        }
+                        this.data.proposals.push(selected);
                         this.checkProposalReady();
                     }
                 }
@@ -181,3 +207,4 @@ export default Engine =>
             ].some(value => this.trade_option[value] !== trade_option[value]);
         }
     };
+

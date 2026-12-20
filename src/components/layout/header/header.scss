@@ -286,3 +286,145 @@
     from { transform: rotate(0deg); }
     to   { transform: rotate(360deg); }
 }
+
+// Phase 2: shared Stitch header; logo and all existing account actions are retained.
+.layout .deriv-header.app-header {
+    box-sizing: border-box;
+    background: var(--tt-surface);
+    border-bottom: 1px solid var(--tt-line);
+    color: var(--tt-text);
+    padding-inline: max(16px, calc((100% - 1312px) / 2));
+    gap: 12px;
+    .auth-actions { gap: 8px; padding-block: 4px; }
+    .auth-actions > button {
+        min-height: 40px; margin: 0; padding-inline: 14px;
+        border-radius: var(--stitch-radius-sm);
+        font: 600 14px/20px var(--stitch-body-font);
+    }
+    .auth-actions > button:disabled { opacity: .55; cursor: not-allowed; }
+    .account-info { min-width: 0; }
+    .app-header__brand { margin-inline-end: 8px; }
+    .app-header__logo { padding-inline: 0; }
+}
+@media (max-width: 1023px) {
+    .layout .deriv-header.app-header {
+        padding-inline: 8px; gap: 4px;
+        .auth-actions { gap: 4px; padding: 0; }
+        .auth-actions > button { padding-inline: 9px; min-height: 40px; font-size: 12px; }
+    }
+}
+
+// Mobile application header: keep the brand mark visible, with the existing
+// live account selector and Transfer / login actions grouped on the right.
+@media (max-width: 1023px) {
+    .layout .deriv-header.app-header--mobile {
+        padding-inline: max(8px, env(safe-area-inset-left, 0px)) max(8px, env(safe-area-inset-right, 0px));
+        gap: 6px; flex-shrink: 0; overflow: visible;
+        > * { min-width: 0; }
+        > :first-child { flex: 0 1 auto; gap: 4px; }
+        > :last-child { flex: 1 1 auto; justify-content: flex-end; }
+        .auth-actions { min-width: 0; gap: 6px; justify-content: flex-end; }
+        .auth-actions > button { flex: 0 0 auto; min-width: 0; min-height: 40px; padding-inline: 8px; white-space: nowrap; }
+        .account-info { flex: 0 1 auto; min-width: 0; }
+        .app-header__brand { margin: 0; min-width: 0; }
+        .app-header__logo { padding: 0; min-height: 40px; }
+        .mobile-menu { flex: 0 0 auto; }
+        .mobile-menu__toggle {
+            border: 0; padding: 0; align-items: center;
+            > button { display: grid; place-items: center; width: 36px; height: 44px; border: 0; border-radius: var(--stitch-radius-sm); background: transparent; color: var(--tt-text); }
+            > button:hover { background: var(--tt-panel); }
+        }
+    }
+}
+@media (max-width: 540px) {
+    .layout .deriv-header.app-header--mobile {
+        .app-header__brand .apex-brand-logo { width: auto !important; gap: 0; }
+        .app-header__brand .apex-brand-logo__text { display: none; }
+    }
+}
+@media (max-width: 360px) {
+    .layout .deriv-header.app-header--mobile {
+        padding-inline: 6px; gap: 4px;
+        .auth-actions { gap: 4px; }
+        .auth-actions > button { padding-inline: 6px; font-size: 11px; }
+        .mobile-menu__toggle > button { width: 32px; }
+    }
+}
+
+.app-header__auth-error {
+    position: fixed; top: 60px; right: 12px; z-index: 10002;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    width: min(400px, calc(100vw - 24px)); box-sizing: border-box;
+    padding: 12px; border: 1px solid var(--tt-line); border-radius: 8px;
+    background: var(--tt-surface); color: var(--tt-negative-text);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+    font: 500 14px/20px var(--stitch-body-font);
+    > span { flex: 1 1 240px; }
+    a { color: var(--tt-link); text-decoration: underline; }
+    button { margin-inline-start: auto; border: 0; background: transparent; color: var(--tt-text); font-size: 22px; cursor: pointer; }
+}
+
+/* Guest authentication actions: use the trading workspace's soft clay
+   surfaces and rounded geometry, without restyling Transfer or other buttons. */
+.layout .deriv-header.app-header .auth-actions--guest {
+    --auth-login-bg: #e8effa;
+    --auth-login-text: #245391;
+    --auth-login-border: #c6d6ed;
+    --auth-login-hover: #dce8f8;
+    --auth-signup-bg: #d1fae5;
+    --auth-signup-text: #065f46;
+    --auth-signup-border: #a5dec3;
+    --auth-signup-hover: #bbf2d8;
+    --auth-clay-highlight: rgb(255 255 255 / .85);
+    --auth-clay-shadow: rgb(24 37 31 / .13);
+    > .auth-clay-button {
+        display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;
+        min-height: 44px; height: auto; min-width: 0; padding: 8px 15px;
+        margin: 0; border: 1px solid var(--auth-btn-border); border-radius: 12px;
+        color: var(--auth-btn-text); background: var(--auth-btn-bg);
+        box-shadow: 0 4px 10px -3px var(--auth-clay-shadow), inset 0 2px 3px var(--auth-clay-highlight), inset 0 -2px 4px var(--auth-clay-shadow);
+        font: 600 14px/20px var(--stitch-body-font, system-ui); white-space: nowrap;
+        transition: background-color .15s ease, box-shadow .15s ease, transform .15s ease;
+        touch-action: manipulation;
+        .dc-btn__text { display: inline-flex; align-items: center; gap: 6px; color: inherit; font: inherit; white-space: nowrap; }
+        &:hover:not(:disabled) { background: var(--auth-btn-hover); border-color: var(--auth-btn-border); }
+        &:active:not(:disabled) { transform: translateY(1px); box-shadow: inset 0 2px 5px var(--auth-clay-shadow); }
+        &:focus-visible { outline: 2px solid var(--auth-btn-text); outline-offset: 2px; }
+        &:disabled { opacity: .55; cursor: not-allowed; }
+    }
+    > .auth-clay-button--login {
+        --auth-btn-bg: var(--auth-login-bg); --auth-btn-text: var(--auth-login-text);
+        --auth-btn-border: var(--auth-login-border); --auth-btn-hover: var(--auth-login-hover);
+    }
+    > .auth-clay-button--signup {
+        --auth-btn-bg: var(--auth-signup-bg); --auth-btn-text: var(--auth-signup-text);
+        --auth-btn-border: var(--auth-signup-border); --auth-btn-hover: var(--auth-signup-hover);
+    }
+    .auth-clay-button__icon { width: 17px; height: 17px; flex: 0 0 17px; }
+    @media (max-width: 1023px) {
+        > .auth-clay-button { padding: 7px 10px; min-height: 44px; font-size: 13px; line-height: 18px; }
+    }
+    @media (max-width: 540px) {
+        .auth-clay-button__icon { display: none; }
+        > .auth-clay-button { padding-inline: 11px; }
+    }
+    @media (max-width: 360px) {
+        > .auth-clay-button { padding-inline: 8px; font-size: 12px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        > .auth-clay-button { transition: none; }
+        > .auth-clay-button:active:not(:disabled) { transform: none; }
+    }
+}
+body.theme--dark .layout .deriv-header.app-header .auth-actions--guest {
+    --auth-login-bg: #243b59;
+    --auth-login-text: #bfdbfe;
+    --auth-login-border: #415e80;
+    --auth-login-hover: #2e496b;
+    --auth-signup-bg: #16483b;
+    --auth-signup-text: #a7f3d0;
+    --auth-signup-border: #316c57;
+    --auth-signup-hover: #205a49;
+    --auth-clay-highlight: rgb(255 255 255 / .09);
+    --auth-clay-shadow: rgb(0 0 0 / .3);
+}

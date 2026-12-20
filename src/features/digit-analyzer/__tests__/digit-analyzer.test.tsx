@@ -1,30 +1,48 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { useMarketCatalog } from '../hooks/use-market-catalog';
 import { useLiveTicks } from '../hooks/use-live-ticks';
-// Exercise the same public entry point used by main.tsx's lazy import.
 import DigitAnalyzer from '..';
 
-// Isolate view tests from the real WebSocket; hook lifecycle has its own tests.
 jest.mock('../hooks/use-market-catalog', () => ({ useMarketCatalog: jest.fn() }));
 jest.mock('../hooks/use-live-ticks', () => ({ useLiveTicks: jest.fn() }));
 
 const selectMarket = jest.fn();
 const reloadMarkets = jest.fn();
-
 const loadingCatalog: ReturnType<typeof useMarketCatalog> = {
-    markets: [],
-    selectedSymbol: '',
-    selectMarket,
-    connectionState: 'connecting',
-    phase: 'loading',
-    error: null,
-    reloadMarkets,
-    clientRef: { current: null },
+    markets: [], selectedSymbol: '', selectMarket, connectionState: 'connecting',
+    phase: 'loading', error: null, reloadMarkets, clientRef: { current: null },
+};
+const readyCatalog = (symbol = 'R_10') => {
+    jest.mocked(useMarketCatalog).mockReturnValue({
+        ...loadingCatalog, connectionState: 'live', phase: 'ready', selectedSymbol: symbol,
+        markets: [
+            { symbol: 'R_10', displayName: 'Volatility 10 Index', isOpen: true },
+            { symbol: 'R_25', displayName: 'Volatility 25 Index', isOpen: true },
+            { symbol: 'R_50', displayName: 'Volatility 50 Index', isOpen: false },
+            { symbol: 'R_75', displayName: 'Volatility 75 Index', isOpen: true },
+        ],
+    });
+};
+const marketControls = () => screen.getByRole('region', { name: 'Market and connection controls' });
+const overview = () => screen.getByRole('region', { name: 'Observed historical frequencies' });
+const snapshot = () => screen.getByLabelText('Live market snapshot');
+const startButton = () => within(screen.getByRole('region', { name: 'Next trade preview' }))
+    .getAllByRole('button', { name: /Start Auto Trader/ })[0];
+const openTrader = () => fireEvent.click(screen.getByRole('button', { name: 'Auto Trader' }));
+const reports = () => screen.getByRole('complementary', { name: 'Next Digit Auto Trader Reports' });
+const oneTick = (digit: number, historyPhase: 'loading' | 'ready') => {
+    const tick = { id: 'R_75:1770000000:1', epoch: 1770000000, quote: '123.45' + digit, digit };
+    jest.mocked(useLiveTicks).mockReturnValue({
+        latestTick: tick, recentTicks: [tick], rollingTicks: [tick], sampleCount: 1,
+        status: 'streaming', error: null, historyPhase, historyError: null,
+    });
 };
 
 describe('Digit Analyzer feature shell', () => {
     beforeEach(() => {
         jest.clearAllMocks();
+        localStorage.clear();
+        sessionStorage.clear();
         jest.mocked(useMarketCatalog).mockReturnValue({ ...loadingCatalog });
         jest.mocked(useLiveTicks).mockReturnValue({
             latestTick: null, recentTicks: [], sampleCount: 0, rollingTicks: [],
@@ -32,195 +50,134 @@ describe('Digit Analyzer feature shell', () => {
         });
     });
 
-    it('shows Summary, Transactions and Journal immediately on Run, even when OAuth preflight fails', () => {
+    it('opens Summary, Transactions and Journal on Start even when the account is not authenticated', () => {
+        readyCatalog();
         render(<DigitAnalyzer />);
-        const run = screen.getByRole('button', { name: 'Run Auto Trader' });
+        openTrader();
+        const run = startButton();
         expect(run).toBeEnabled();
-
         fireEvent.click(run);
-
-        const reports = screen.getByRole('complementary', { name: 'Next Digit Auto Trader Reports' });
-        expect(reports).toBeInTheDocument();
-        // The mobile drawer is fixed in Bulk Trader, but MUST be inline here.
-        expect(reports).toHaveStyle({ position: 'relative', width: '100%' });
-        expect(screen.getByText('REPORTS OPEN · Select Summary, Transactions or Journal below.')).toBeInTheDocument();
-        expect(within(reports).getByRole('button', { name: 'Summary' })).toBeInTheDocument();
-        expect(within(reports).getByRole('button', { name: 'Transactions' })).toBeInTheDocument();
-        expect(within(reports).getByRole('button', { name: 'Journal' })).toBeInTheDocument();
-        expect(within(reports).getByText('Select an available Deriv market before running the auto trader.')).toBeInTheDocument();
-        fireEvent.click(within(reports).getByRole('button', { name: 'Journal' }));
-        expect(within(reports).getByText('Run requested: validating the selected Deriv account and risk limits.')).toBeInTheDocument();
-        expect(within(reports).getByText('Select an available Deriv market before running the auto trader.')).toBeInTheDocument();
+        const panel = reports();
+        expect(panel).toBeVisible();
+        for (const name of ['Summary', 'Transactions', 'Journal']) {
+            expect(within(panel).getByRole('button', { name })).toBeInTheDocument();
+        }
+        fireEvent.click(within(panel).getByRole('button', { name: 'Journal' }));
+        expect(within(panel).getByText('Run requested: validating the selected Deriv account and risk limits.')).toBeInTheDocument();
+        expect(within(panel).getByText('Log in with Deriv first.')).toBeInTheDocument();
     });
 
-    it('still allows Run to open reports when an unresolved purchase block exists', () => {
-        window.sessionStorage.setItem('next-digit:unconfirmed:', 'Test pending purchase');
-        try {
-            render(<DigitAnalyzer />);
-            const run = screen.getByRole('button', { name: 'Run Auto Trader' });
-            expect(run).toBeEnabled();
-            fireEvent.click(run);
-            expect(screen.getByRole('complementary', { name: 'Next Digit Auto Trader Reports' })).toBeVisible();
-        } finally {
-            window.sessionStorage.removeItem('next-digit:unconfirmed:');
-        }
+    it('still allows reports to open when an unresolved purchase block exists', () => {
+        readyCatalog();
+        localStorage.setItem('active_loginid', 'CR_TEST_PENDING');
+        sessionStorage.setItem('next-digit:unconfirmed:CR_TEST_PENDING', 'Test pending purchase');
+        render(<DigitAnalyzer />);
+        openTrader();
+        expect(startButton()).toBeEnabled();
+        fireEvent.click(startButton());
+        expect(reports()).toBeVisible();
+        expect(sessionStorage.getItem('next-digit:unconfirmed:CR_TEST_PENDING')).toBe('Test pending purchase');
     });
 
     it('shows an honest loading state until public market metadata arrives', () => {
         render(<DigitAnalyzer />);
-
-        expect(screen.getByRole('heading', { name: 'Digit Analyzer' })).toBeInTheDocument();
-        expect(screen.getByRole('status')).toHaveTextContent('Connecting');
-        expect(screen.getByRole('note')).toHaveTextContent('loading available synthetic markets');
-        expect(screen.getByRole('note')).toHaveTextContent('Live ticks are not streaming yet');
+        expect(screen.getByRole('heading', { name: 'Market Analysis' })).toBeInTheDocument();
+        expect(within(marketControls()).getByRole('status')).toHaveTextContent('Connecting');
+        expect(within(marketControls()).getByRole('combobox', { name: 'Market' })).toHaveAttribute('aria-busy', 'true');
+        expect(snapshot()).toHaveTextContent('0 / 1,000 ticks analyzed');
+        expect(snapshot()).toHaveTextContent('—');
     });
 
     it('mounts and unmounts without leaving analyzer content behind', () => {
         const { unmount } = render(<DigitAnalyzer />);
-        expect(screen.getByRole('heading', { name: 'Digit Analyzer' })).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'Market Analysis' })).toBeInTheDocument();
         unmount();
-        expect(screen.queryByRole('heading', { name: 'Digit Analyzer' })).not.toBeInTheDocument();
-
+        expect(screen.queryByRole('heading', { name: 'Market Analysis' })).not.toBeInTheDocument();
         render(<DigitAnalyzer />);
-        expect(screen.getByRole('status')).toHaveTextContent('Connecting');
+        expect(within(marketControls()).getByRole('status')).toHaveTextContent('Connecting');
     });
 
-    it('keeps trading/tick controls disabled while the catalog is loading', () => {
+    it('keeps unavailable market controls and Start disabled while the catalog is loading', () => {
         render(<DigitAnalyzer />);
-        expect(screen.getByRole('combobox', { name: 'Market' })).toBeDisabled();
+        expect(within(marketControls()).getByRole('combobox', { name: 'Market' })).toBeDisabled();
         expect(screen.getByRole('option', { name: 'Loading Deriv markets...' })).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Refresh' })).toBeDisabled();
-        expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
-        expect(screen.getByText('No ticks received yet')).toBeInTheDocument();
-        expect(screen.getByRole('region', { name: 'Latest tick' })).toBeInTheDocument();
+        expect(within(marketControls()).getByRole('button', { name: 'Reload market data' })).toBeDisabled();
+        openTrader();
+        expect(startButton()).toHaveAttribute('aria-disabled', 'true');
     });
 
     it('lets users configure analysis settings without inventing tick data', () => {
         render(<DigitAnalyzer />);
-
-        fireEvent.change(screen.getByRole('combobox', { name: 'Sample size' }), { target: { value: '500' } });
-        fireEvent.change(screen.getByRole('combobox', { name: 'Over/Under threshold' }), {
-            target: { value: '7' },
-        });
-        fireEvent.change(screen.getByRole('combobox', { name: 'Matches/Differs digit' }), {
-            target: { value: '2' },
-        });
-
-        expect(screen.getByRole('combobox', { name: 'Sample size' })).toHaveValue('500');
-        expect(screen.getByRole('combobox', { name: 'Over/Under threshold' })).toHaveValue('7');
-        expect(screen.getByRole('combobox', { name: 'Matches/Differs digit' })).toHaveValue('2');
-        expect(screen.getByText('Over 7')).toBeInTheDocument();
-        expect(screen.getByText('Matches 2')).toBeInTheDocument();
-        expect(screen.getAllByText('Awaiting market data')).toHaveLength(5);
+        const sample = within(marketControls()).getByRole('combobox', { name: 'Sample window' });
+        const threshold = within(overview()).getByRole('combobox', { name: 'Over and Under barrier' });
+        const digit = within(overview()).getByRole('combobox', { name: 'Matches and Differs digit' });
+        fireEvent.change(sample, { target: { value: '500' } });
+        fireEvent.change(threshold, { target: { value: '7' } });
+        fireEvent.change(digit, { target: { value: '2' } });
+        expect(sample).toHaveValue('500');
+        expect(threshold).toHaveValue('7');
+        expect(digit).toHaveValue('2');
+        expect(within(overview()).getByText('Over 7')).toBeInTheDocument();
+        expect(within(overview()).getByText('Matches 2')).toBeInTheDocument();
+        expect(within(overview()).getAllByRole('img', { name: 'No observations available' })).toHaveLength(3);
     });
 
-    it('renders the planned analysis areas without fabricating tick results', () => {
+    it('renders the current analysis areas without fabricating tick results', () => {
         render(<DigitAnalyzer />);
-        expect(screen.getAllByText('Awaiting market data')).toHaveLength(5);
-        expect(screen.getByRole('region', { name: 'Digit distribution' })).toBeInTheDocument();
-        expect(screen.getByRole('region', { name: 'Recent ticks' })).toBeInTheDocument();
+        expect(overview()).toHaveTextContent('Awaiting market data');
+        expect(within(overview()).getAllByRole('article')).toHaveLength(3);
+        expect(screen.getByRole('group', { name: 'Contract category' })).toBeInTheDocument();
+        expect(snapshot()).toHaveTextContent('0 / 1,000');
     });
 
     it('populates the market dropdown and allows changing only selectable symbols', () => {
-        jest.mocked(useMarketCatalog).mockReturnValue({
-            ...loadingCatalog,
-            connectionState: 'live',
-            phase: 'ready',
-            markets: [
-                { symbol: 'R_10', displayName: 'Volatility 10 Index', isOpen: true },
-                { symbol: 'R_25', displayName: 'Volatility 25 Index', isOpen: true },
-                { symbol: 'R_50', displayName: 'Volatility 50 Index', isOpen: false },
-            ],
-            selectedSymbol: 'R_10',
-        });
+        readyCatalog();
         render(<DigitAnalyzer />);
-
-        expect(screen.getByRole('note')).toHaveTextContent('2 synthetic markets available');
-        expect(screen.getByRole('note')).toHaveTextContent('Preparing live market stream');
-        expect(screen.getByRole('combobox', { name: 'Market' })).toHaveValue('R_10');
-        expect(screen.getByRole('option', { name: 'Volatility 50 Index (closed)' })).toBeDisabled();
-        fireEvent.change(screen.getByRole('combobox', { name: 'Market' }), { target: { value: 'R_25' } });
+        const market = within(marketControls()).getByRole('combobox', { name: 'Market' });
+        expect(market).toHaveValue('R_10');
+        expect(within(market).getByRole('option', { name: 'Volatility 50 Index (closed)' })).toBeDisabled();
+        fireEvent.change(market, { target: { value: 'R_50' } });
+        expect(selectMarket).not.toHaveBeenCalled();
+        fireEvent.change(market, { target: { value: 'R_25' } });
         expect(selectMarket).toHaveBeenCalledWith('R_25');
-        fireEvent.click(screen.getByRole('button', { name: 'Reload markets' }));
+        fireEvent.click(within(marketControls()).getByRole('button', { name: 'Reload market data' }));
         expect(reloadMarkets).toHaveBeenCalledTimes(1);
-        expect(screen.getByRole('button', { name: 'Refresh' })).toBeDisabled();
-        expect(screen.getAllByText('Awaiting market data')).toHaveLength(5);
+        expect(overview()).toHaveTextContent('Awaiting market data');
     });
 
-    it('renders real one-tick digit distribution and outcomes while history is loading', () => {
-        jest.mocked(useMarketCatalog).mockReturnValue({
-            ...loadingCatalog,
-            connectionState: 'live',
-            phase: 'ready',
-            markets: [{ symbol: 'R_75', displayName: 'Volatility 75 Index', isOpen: true }],
-            selectedSymbol: 'R_75',
-        });
-        jest.mocked(useLiveTicks).mockReturnValue({
-            latestTick: { id: 'R_75:1770000000:1', epoch: 1770000000, quote: '123.450', digit: 0 },
-            recentTicks: [{ id: 'R_75:1770000000:1', epoch: 1770000000, quote: '123.450', digit: 0 }],
-            status: 'streaming',
-            error: null,
-            sampleCount: 1,
-            rollingTicks: [{ id: 'R_75:1770000000:1', epoch: 1770000000, quote: '123.450', digit: 0 }],
-            historyPhase: 'loading',
-            historyError: null,
-        });
+    it('shows the live quote but withholds historical frequencies while history loads', () => {
+        readyCatalog('R_75');
+        oneTick(0, 'loading');
         render(<DigitAnalyzer />);
-
-        expect(screen.getByRole('note')).toHaveTextContent('Receiving live ticks');
-        expect(screen.getAllByText('123.450')).toHaveLength(2);
-        expect(screen.getByText('Loading the latest 1,000 historical ticks.')).toBeInTheDocument();
-        expect(screen.getByRole('region', { name: 'Latest tick' })).toHaveTextContent('1 / 1,000');
-        expect(screen.getByText('Most recent market tick')).toBeInTheDocument();
-        expect(screen.getByRole('region', { name: 'Recent ticks' })).toHaveTextContent('123.450');
-        expect(screen.queryByText('Awaiting market data')).not.toBeInTheDocument();
-        expect(screen.getByRole('group', { name: 'Digit 0: 1 of 1 ticks (100.0%)' })).toBeInTheDocument();
-        expect(within(screen.getByRole('region', { name: 'Even / Odd' })).getByText('Even').parentElement)
-            .toHaveTextContent('100.0%');
-        expect(within(screen.getByRole('region', { name: 'Over / Under' })).getByText('Under 5').parentElement)
-            .toHaveTextContent('100.0%');
-        expect(within(screen.getByRole('region', { name: 'Matches / Differs' })).getByText('Differs').parentElement)
-            .toHaveTextContent('100.0%');
-        expect(screen.getByRole('combobox', { name: 'Market' })).toHaveValue('R_75');
+        expect(snapshot()).toHaveTextContent('123.450');
+        expect(snapshot()).toHaveTextContent('1 / 1,000');
+        expect(within(marketControls()).getByText('Loading 1,000 historical ticks…')).toBeInTheDocument();
+        expect(within(overview()).getAllByRole('img', { name: 'No observations available' })).toHaveLength(3);
     });
 
-    it('shows the real collected tick count after a synchronized historical snapshot', () => {
-        jest.mocked(useMarketCatalog).mockReturnValue({
-            ...loadingCatalog, connectionState: 'live', phase: 'ready',
-            selectedSymbol: 'R_75',
-            markets: [{ symbol: 'R_75', displayName: 'Volatility 75 Index', isOpen: true }],
-        });
-        jest.mocked(useLiveTicks).mockReturnValue({
-            latestTick: { id: 'history:R_75:1770000000:1', quote: '987.65', epoch: 1770000000, digit: 5 },
-            recentTicks: [{ id: 'history:R_75:1770000000:1', quote: '987.65', epoch: 1770000000, digit: 5 }],
-            rollingTicks: [{ id: 'history:R_75:1770000000:1', quote: '987.65', epoch: 1770000000, digit: 5 }],
-            sampleCount: 1,
-            status: 'subscribing',
-            error: null,
-            historyPhase: 'ready',
-            historyError: null,
-        });
+    it('shows real collected counts and synchronized outcomes when the feed is ready', () => {
+        readyCatalog('R_75');
+        oneTick(5, 'ready');
         render(<DigitAnalyzer />);
-        expect(screen.getByText('Historical and live observations are synchronized into the rolling sample.')).toBeInTheDocument();
-        expect(screen.getByRole('region', { name: 'Latest tick' })).toHaveTextContent('1 / 1,000');
-        expect(screen.queryByText('Awaiting market data')).not.toBeInTheDocument();
-        expect(screen.getByRole('group', { name: 'Digit 5: 1 of 1 ticks (100.0%)' })).toBeInTheDocument();
-        expect(within(screen.getByRole('region', { name: 'Matches / Differs' })).getByText('Matches 5').parentElement)
-            .toHaveTextContent('100.0%');
+        expect(snapshot()).toHaveTextContent('1 / 1,000');
+        expect(snapshot()).toHaveTextContent('123.455');
+        expect(overview()).toHaveTextContent('Last 1 ticks of 1,000');
+        expect(within(overview()).getByRole('img', { name: 'Even 0.0%, Odd 100.0%' })).toBeInTheDocument();
+        expect(within(overview()).getByRole('img', { name: 'Over 5 0.0%, Under 5 0.0%, Equal to 5 100.0%' })).toBeInTheDocument();
+        expect(within(overview()).getByRole('img', { name: 'Matches 5 100.0%, Differs 5 0.0%' })).toBeInTheDocument();
     });
 
-    it('shows an explicit error with a Retry action instead of fake market choices', () => {
+    it('shows an explicit error and allows reloading instead of inventing market choices', () => {
         jest.mocked(useMarketCatalog).mockReturnValue({
-            ...loadingCatalog,
-            connectionState: 'error',
-            phase: 'error',
-            error: 'Public market request timed out',
+            ...loadingCatalog, connectionState: 'error', phase: 'error', error: 'Public market request timed out',
         });
         render(<DigitAnalyzer />);
-
-        expect(screen.getByRole('alert')).toHaveTextContent('Public market request timed out');
-        expect(screen.getByRole('combobox', { name: 'Market' })).toBeDisabled();
-        fireEvent.click(screen.getByRole('button', { name: 'Retry markets' }));
+        expect(within(marketControls()).getByRole('alert')).toHaveTextContent('Public market request timed out');
+        expect(within(marketControls()).getByRole('combobox', { name: 'Market' })).toBeDisabled();
+        // The recovery hook automatically retries an errored catalog on mount.
+        // A manual reload must still dispatch exactly one additional request.
         expect(reloadMarkets).toHaveBeenCalledTimes(1);
+        fireEvent.click(within(marketControls()).getByRole('button', { name: 'Reload market data' }));
+        expect(reloadMarkets).toHaveBeenCalledTimes(2);
     });
 });

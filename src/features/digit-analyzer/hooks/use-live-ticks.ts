@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { fetchHistoricalTicks } from '../services/historical-ticks';
 import { LiveTickStream } from '../services/live-tick-stream';
 import type PublicMarketDataClient from '../services/public-market-data-client';
 import SynchronizedTickWindow from '../services/synchronized-tick-window';
 import type { HistoryLoadPhase } from '../services/synchronized-tick-window';
 import type { RollingTickSnapshot } from '../services/rolling-tick-window';
-import type { AnalyzerSampleSize } from '../types/digit-analyzer.types';
+import type { AnalyzerSampleSize, AnalyzerTick } from '../types/digit-analyzer.types';
 
 export type LiveTickStatus = 'idle' | 'subscribing' | 'streaming' | 'error';
 
@@ -47,9 +47,12 @@ export const useLiveTicks = (
     client: PublicMarketDataClient | null,
     selectedSymbol: string,
     enabled: boolean,
-    sampleSize: AnalyzerSampleSize = 1000
+    sampleSize: AnalyzerSampleSize = 1000,
+    onAcceptedLive?: (tick: AnalyzerTick, snapshot: RollingTickSnapshot, historyPhase: HistoryLoadPhase) => void
 ) => {
     const [view, setView] = useState<TickView>(EMPTY_VIEW);
+    const observer = useRef(onAcceptedLive);
+    useLayoutEffect(() => { observer.current = onAcceptedLive; }, [onAcceptedLive]);
     const controller = useMemo(() => client ? new LiveTickStream(client) : null, [client]);
     const session = useMemo(
         () => client && selectedSymbol ? new SynchronizedTickWindow(selectedSymbol, sampleSize) : null,
@@ -85,9 +88,13 @@ export const useLiveTicks = (
                 // Duplicate IDs and out-of-order ticks are ignored by the
                 // synchronized window. Do not count them or repaint the UI.
                 if (!session.receiveLive(tick)) return;
+                const snapshot = session.snapshot();
+                // Notify once per accepted live event, never from a React state updater.
+                // History reconciliation is not an outcome observation.
+                observer.current?.(tick, snapshot, session.phase);
                 setView(previous => previous.owner === session ? {
                     ...previous,
-                    snapshot: session.snapshot(),
+                    snapshot,
                     status: 'streaming',
                     error: null,
                 } : previous);

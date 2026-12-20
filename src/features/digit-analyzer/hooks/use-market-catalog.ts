@@ -61,7 +61,7 @@ export const useMarketCatalog = (clientFactory: () => PublicMarketDataClient = c
             setSelectedSymbol(previous =>
                 selectable.some(market => market.symbol === previous)
                     ? previous
-                    : (selectable[0]?.symbol ?? '')
+                    : (selectable.find(market => market.symbol === 'R_100')?.symbol ?? selectable[0]?.symbol ?? '')
             );
             setError(null);
             setPhase(selectable.length > 0 ? 'ready' : 'empty');

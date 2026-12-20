@@ -82,3 +82,11 @@
         font-size: 1.2rem;
     }
 }
+
+// Keep the original brand artwork; align its typography with the Stitch header.
+.apex-brand-logo__text { font-family: var(--stitch-heading-font, system-ui, sans-serif); }
+
+@media (max-width: 1023px) {
+    .app-header--mobile .apex-brand-logo { gap: 6px; }
+    .app-header--mobile .apex-brand-logo__text { font-size: 11px; line-height: 14px; }
+}

@@ -49,7 +49,8 @@ const AppRoot = () => {
         const initializeApi = async () => {
             if (!api_base_initialized.current) {
                 try {
-                    await api_base.init();
+                    // Pitprinter's access gate restores and authorizes the broker session before mounting this route.
+                    if (!api_base.is_authorized || api_base.api?.connection?.readyState !== 1) await api_base.init();
                     api_base_initialized.current = true;
                 } catch (error) {
                     console.error('API initialization failed:', error);
@@ -78,3 +79,4 @@ const AppRoot = () => {
 };
 
 export default AppRoot;
+

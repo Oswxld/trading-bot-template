@@ -15,6 +15,7 @@ import { exitAdminTest, hydrateAdminTestBalances, isAdminTestRequested } from '@
 import SecretAdmin from '@/pages/secret-admin/secret-admin';
 import { initializeI18n, localize, TranslationProvider } from '@deriv-com/translations';
 import CoreStoreProvider from './CoreStoreProvider';
+import { PitprinterAccessGate, PitprinterOAuthState } from './PitprinterAccessGate';
 import './app-root.scss';
 
 const Layout = lazy(() => import('../components/layout'));
@@ -49,7 +50,7 @@ const router = createBrowserRouter(
                                 <LocalStorageSyncWrapper>
                                     <RoutePromptDialog />
                                     <CoreStoreProvider>
-                                        <Layout />
+                                        <PitprinterAccessGate><Layout /></PitprinterAccessGate>
                                     </CoreStoreProvider>
                                 </LocalStorageSyncWrapper>
                             </StoreProvider>
@@ -111,6 +112,8 @@ function App() {
     const { isProcessing, isValid, params, error, cleanupURL } = useOAuthCallback();
 
     const [ownerError, setOwnerError] = React.useState(false);
+    const [callbackPending, setCallbackPending] = React.useState(() => new URLSearchParams(window.location.search).has('code'));
+    const [signInFailed, setSignInFailed] = React.useState(false);
 
     // Handle account switching via URL parameter
     useAccountSwitching();
@@ -127,6 +130,7 @@ function App() {
                     } else if (response.access_token) {
                         cleanupURL();
                     } else if (response.error) {
+                        setSignInFailed(true);
                         if (response.error.startsWith('owner_')) setOwnerError(true);
                         console.error('❌ Token exchange failed:', response.error);
                         console.error('Error description:', response.error_description);
@@ -135,12 +139,18 @@ function App() {
                     }
                 })
                 .catch(error => {
+                    setSignInFailed(true);
                     console.error('❌ Token exchange request failed:', error);
                     // Clean up URL even on error
                     cleanupURL();
-                });
-        } else if (!isProcessing && error) {
-            console.error('OAuth callback error:', error);
+                })
+                .finally(() => setCallbackPending(false));
+        } else if (!isProcessing) {
+            setCallbackPending(false);
+            if (error) {
+                setSignInFailed(true);
+                console.error('OAuth callback error:', error);
+            }
         }
     }, [isProcessing, isValid, params.code, error, cleanupURL]);
 
@@ -149,7 +159,10 @@ function App() {
         <p>No live trading session was started. Check the test deployment configuration or use the manual simulator sign-in.</p>
         <a href='/secret-admin'>Open simulated trading sign-in</a>
     </main>;
-    return <AdminSessionGate><RouterProvider router={router} /></AdminSessionGate>;
+    return <PitprinterOAuthState.Provider value={{ pending: isProcessing || callbackPending, failed: signInFailed }}>
+        <AdminSessionGate><RouterProvider router={router} /></AdminSessionGate>
+    </PitprinterOAuthState.Provider>;
 }
 
 export default App;
+

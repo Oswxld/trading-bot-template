@@ -16,6 +16,7 @@ import SecretAdmin from '@/pages/secret-admin/secret-admin';
 import { initializeI18n, localize, TranslationProvider } from '@deriv-com/translations';
 import CoreStoreProvider from './CoreStoreProvider';
 import './app-root.scss';
+import { DrawdownTradesAccessGate, DrawdownTradesOAuthState } from './drawdown/DrawdownAccessGate';
 
 const Layout = lazy(() => import('../components/layout'));
 const AppRoot = lazy(() => import('./app-root'));
@@ -49,7 +50,9 @@ const router = createBrowserRouter(
                                 <LocalStorageSyncWrapper>
                                     <RoutePromptDialog />
                                     <CoreStoreProvider>
-                                        <Layout />
+                                        <DrawdownTradesAccessGate>
+                                            <Layout />
+                                        </DrawdownTradesAccessGate>
                                     </CoreStoreProvider>
                                 </LocalStorageSyncWrapper>
                             </StoreProvider>
@@ -111,13 +114,17 @@ function App() {
     const { isProcessing, isValid, params, error, cleanupURL } = useOAuthCallback();
 
     const [ownerError, setOwnerError] = React.useState(false);
+    const [exchangeDone, setExchangeDone] = React.useState(false);
+    const [exchangeFailed, setExchangeFailed] = React.useState(false);
+    const exchangeStarted = React.useRef(false);
 
     // Handle account switching via URL parameter
     useAccountSwitching();
 
     // Process the authorization code when OAuth callback is valid
     React.useEffect(() => {
-        if (!isProcessing && isValid && params.code) {
+        if (!isProcessing && isValid && params.code && !exchangeStarted.current) {
+            exchangeStarted.current = true;
             // Exchange authorization code for access token
             OAuthTokenExchangeService.exchangeCodeForToken(params.code)
                 .then(response => {
@@ -126,8 +133,9 @@ function App() {
                         window.location.replace('/');
                     } else if (response.access_token) {
                         cleanupURL();
-                    } else if (response.error) {
-                        if (response.error.startsWith('owner_')) setOwnerError(true);
+                    } else {
+                        setExchangeFailed(true);
+                        if (response.error?.startsWith('owner_')) setOwnerError(true);
                         console.error('❌ Token exchange failed:', response.error);
                         console.error('Error description:', response.error_description);
                         // Clean up URL even on error
@@ -135,10 +143,12 @@ function App() {
                     }
                 })
                 .catch(error => {
+                    setExchangeFailed(true);
                     console.error('❌ Token exchange request failed:', error);
                     // Clean up URL even on error
                     cleanupURL();
-                });
+                })
+                .finally(() => setExchangeDone(true));
         } else if (!isProcessing && error) {
             console.error('OAuth callback error:', error);
         }
@@ -149,7 +159,7 @@ function App() {
         <p>No live trading session was started. Check the test deployment configuration or use the manual simulator sign-in.</p>
         <a href='/secret-admin'>Open simulated trading sign-in</a>
     </main>;
-    return <AdminSessionGate><RouterProvider router={router} /></AdminSessionGate>;
+    return <DrawdownTradesOAuthState.Provider value={{ pending: isProcessing || (isValid && !!params.code && !exchangeDone), failed: exchangeFailed || !!error }}><AdminSessionGate><RouterProvider router={router} /></AdminSessionGate></DrawdownTradesOAuthState.Provider>;
 }
 
 export default App;

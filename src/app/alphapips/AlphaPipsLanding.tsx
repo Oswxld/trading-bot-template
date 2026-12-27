@@ -4,15 +4,15 @@ import './alphapips-landing.scss';
 
 type Mode = 'home' | 'login' | 'register';
 const illustration = {
-  "dashboard": "https://lh3.googleusercontent.com/aida/ALJJyrC75-oKHTEbs2KeRLbZiU4PE6zUcf4YSk6mTIMlPFCPJByZaKleJKwsmqUEN6JBM1AsNgUJoUFg5qYU53BHp50N0qg5qakr6nnCcx7gJe4gl6HVckR1KVLu3vEuJs6X5ZRuzP680DYPwF3kpSER0eNfieInu3uGn9IGqMmrwteN2Z1i6C79cbhHoJfTQRR6Mec_QaF3bP6AJd_gAtJj0fnnnFtYZrYt-skBumeC2Qu530zlO2_xTScUgzs8fljJ7ja77g",
-  "showcase": "https://lh3.googleusercontent.com/aida/ALJJyrBepYCnsJxyGgQpDcma4r9joMmbCxUuCyRX8T_vJiJiyFLDaxEpiqwUc7ItXnMJ3dd3WbmqzJTuULHqTziGcBBFDegHnJNyRLenEBQ-6c9HJ9yx25lM8QkU-D_uLwTfXqBMXSP8X7HCRv8CWqdUQlza1DvpdECwGLCLhKgsmUA7re840H2RGrlANlI9YIi-RoBmt-CQT0AUY0dc8yPmPOI2Ggps17AzOq_gUJGmqGEp74h7rXlHU1O6Mjyzgmft5Euf1s16nbU",
-  "step1": "https://lh3.googleusercontent.com/aida/ALJJyrCQEnXV657_k0wjUgtj35MB0IagWyRPwnFtuPHQ2JbFWPoPr5w91eDlK2QQSge3zvCsTIcbaSPQRnVdDBRtsMrIT_XbNb-DsJ3TH0oUI6L_PR-4Iwtjk5DLV-SMVM4eXYIqKEX7NoxsnicOlu_wYzeil4XUdwlnXk_aryROLWvwHlkr9TK48TYxMCyjHCYDo5fFkpYohUvEBnHGgmKpu5reF0EsG6Ef89lcpUqg8tLuBgyzmtD_GilbKh8eW5RrzvI",
-  "step2": "https://lh3.googleusercontent.com/aida/ALJJyrAvMJysof7JTccZcrLEUq4FnViIyAZB16bF5i5N0tweimhxeKFjWn8k79uHf-v33nQe1bI1pq48RE-adhtAAVCb10e4O4R3zy6bPXG3aeMU5f1vq-1hpioeSsNsaNJr952e_H_3LMigTJMw2C0F2w_2RAPkGO8fEgep0-oulNGzMwBOpLrJ9ukv-QqzyRd9PQZlHpEs3k8-I6KFL6kjDkriedIMrBWuYaMtyTp59m4SvXLl2wLrsPgSG3nl5me5",
-  "step3": "https://lh3.googleusercontent.com/aida/ALJJyrD-_y3yhmdHbSPxd-06zSmmqstgbiS5WD1nIaTOutSvVttas732wQGyPhmAgTfKIpI4H0ev417nXniXBG3scRGU-VypW6dREhMospLicYTn6GRhNbVYtz2Fci6xd6eCs8HjeAqLksq7IFXz7mS8qWbg-qu1aj6MoYs_3E7kCWnsWl2cSWnD4nVxJIrJPQPHLMuEHGS2Jxm6C5FATk7Fuz74YIjmvjuZ5A7RklXFL4z9chTlKRNj3_CW83dYzHFsZFprPseeOvyU",
-  "security": "https://lh3.googleusercontent.com/aida/ALJJyrCD6q4OoygEQanOyw0V6LgK5wtC4A_NztCG5D7o2b6wWeMj3fS960HrMsbsaZLcv70eVr_TmEwSAcedO_b1R7A9hMXXe59328CONR6kz4Y6_xsMJqjMTTl6Kadx-e1oYHb3K5_17ug42GYhKQlcHyTuayi3MmnrUDxJ1WBgEz6jLy7ymwaaMUuwOdVsJcaRRLHFZBeeFwiqAsyayuZ0V9Vws-t86EpbB7q7fHePDHF7gtGVnW09Uh3DcDkQwG3EKbZK0XY",
-  "cta": "https://lh3.googleusercontent.com/aida/ALJJyrBWNz0Wf1-_lnUZ1znCmn37nwSIxSA8T827upo0j3LPnv3yOqnI6J1fEFNXUoPgWBjcEBQtYN0gaaluNn1Jq1ktoa3vQ4MFLKtK0xdK-qV6Es9ejmrW8N8xhwkjKj-iHQJZhjqTjaPlEJkzRlrLe17uTsXnDQPf4dLlPl1gonqUZDKBu28Ziuk7ZFengpgehNbFzZj642sFxdrnDy1R96Kbtd-65QLUc9en_ECDdrfbPITHnYyagvohLLdH4hJePGW5QoIQ",
-  "login": "https://lh3.googleusercontent.com/aida/ALJJyrB4-uoVzNWIC2BFwN69-rUThMhjlJYIYldoBZf5m49aJgMa_GWpPfRAgguwGpfK4PvEwKaFSfTGlBdgQboWeXWjnv74c7ZcQjCsVk3kxzVknx_H_gcgibLclAqdFnepovu4DgbWftd364Gj8B5N-33EuEJOR7igrlnn035gOVYAB8P4Wf21b2CgaF6ItilO2njgMXbZXiCcS7TtVaFww6G1TdJKTPUpcds7Xu7jqT0tF4mmFYWBljccX6HNog",
-  "registration": "https://lh3.googleusercontent.com/aida/ALJJyrAvMJysof7JTccZcrLEUq4FnViIyAZB16bF5i5N0tweimhxeKFjWn8k79uHf-v33nQe1bI1pq48RE-adhtAAVCb10e4O4R3zy6bPXG3aeMU5f1vq-1hpioeSsNsaNJr952e_H_3LMigTJMw2C0F2w_2RAPkGO8fEgep0-oulNGzMwBOpLrJ9ukv-QqzyRd9PQZlHpEs3k8-I6KFL6kjDkriedIMrBWuYaMtyTp59m4SvXLl2wLrsPgSG3nl5me5"
+  "dashboard": "/alphapips-landing/hero-dashboard.webp",
+  "showcase": "/alphapips-landing/workspace-showcase.webp",
+  "step1": "/alphapips-landing/verified-profile.webp",
+  "step2": "/alphapips-landing/connection-rings.webp",
+  "step3": "/alphapips-landing/mini-dashboard.webp",
+  "security": "/alphapips-landing/security.webp",
+  "cta": "/alphapips-landing/cta.webp",
+  "login": "/alphapips-landing/login.webp",
+  "registration": "/alphapips-landing/registration-rings.webp"
 };
 type ArtworkKind = keyof typeof illustration;
 
@@ -43,7 +43,9 @@ function Artwork({ kind }: { kind: ArtworkKind }) {
                 <div className="ap-preview-bottom"><span>Market analysis</span><span>Trading controls</span></div>
             </div> : kind === 'security' ? <div className="ap-security-art" aria-hidden="true"><div>✓</div><strong>Deriv OAuth</strong><span>Secure account connection</span></div> :
             <div className="ap-art-fallback" aria-hidden="true"><span>{kind === 'step1' ? '＋' : kind === 'step2' || kind === 'registration' ? '↔' : kind === 'step3' ? '▦' : '▥'}</span></div>}
-        {(kind === 'dashboard' || kind === 'showcase') && <small className="ap-art-caption">Illustrative dashboard · Not live market data</small>}
+        {(kind === 'dashboard' || kind === 'showcase' || kind === 'step3') && <small className="ap-art-caption">Illustrative dashboard · Not live market data</small>}
+        {kind === 'login' && <small className="ap-art-caption">Illustration only · Authorization is handled by Deriv</small>}
+        {kind === 'step1' && <small className="ap-art-caption">Illustrative profile · Not a real member</small>}
     </div>;
 }
 

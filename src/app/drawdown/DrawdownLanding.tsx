@@ -4,12 +4,12 @@ import './drawdown-landing.scss';
 
 type Mode = 'home' | 'login' | 'register';
 const illustration = {
-  "showcase": "https://lh3.googleusercontent.com/aida/ALJJyrBhFYEecCKaGXeJgskM7nPjFNNroBTokOe-vAlC1wAWMx0m9gBqsBFEN4HGvxc-hMmvlL3hXq39tNd1rDo222N_NN4zcWHTqq9nlOhkAqiADcIq0uAa1YMI1xgl_45VmBAy2uVaLwm8Dw8tOQyp0W_PlfuMuYZHcyuHG0iSdwmEIgU6EeFnvbj06snO8AzIxRtEAK0MCXBhC2xjCbg8etYEDDOVno3G-uddVrXu1fMdUKda2iz7dyYQKvF2r2ZA53B7HlkyQA",
-  "step1": "https://lh3.googleusercontent.com/aida/ALJJyrDyhj1SvTk0EZuiQ_g6OmDuIsq70Ax9s7lQekkSTde0UULraAqoqIt8dTlQUQymfjMhIy9K7EM2peqWo9uq321qfMPenLjQvuSaHJ-8UPJ6M6mxcvzwdxedrZnliKJTYvaisqbS9aeoNJsIIeLqe0Ef2ohd771VDxrOn5gzHjbfRwNzT0cC3t-oNlXTpj17WGY5niRnhszIDLF06zO2ihwjb5HFxovoXL6kWwQIzBYlsqn28YCIpfsTz1UhonPuxw",
-  "step2": "https://lh3.googleusercontent.com/aida/ALJJyrB8b5I8SUXTiroM-xUsao3JwwAf4JGMzJGhl06PeXX9nulYO22XhjnZsXOvx1wlGdBuy2ubtv5wED0f5R-fBamcyS-SiY6tSHReHPvU8aJZI-riAr8UY8dFXVtXRtYaQEfusM8bJ3hQ1bfjer4kSGCjQcASf9Ca1Hhb4p0nSJe825UNloiBYjYbe3PLY11ZFG-zLpa5wPUZBcNKX8Qzc1W5cIJGfOyzcVS6_kmwVboPzN4-N97vrI1iI0l447Q",
-  "step3": "https://lh3.googleusercontent.com/aida/ALJJyrDeTUVsEMbPuxeMknQXvJI_zVN8lkJErhsJ57vp0SYPltYclt5sbjybDMmqOrdNlOMmZ6UN-LiSbZxcwlKiGnWIcbvZMVT1deI_TjddG9_P0hOpZ9Z-Qjw2dhfKTi00wZsXG2w48D3QzkxFvVb80TgNyzR4f1FznQ_f3cl2TavkqwkAYnwvaH7C8U7qYUGUimhzVxhpMBg4aguqOGujAa_pa5HaangnPL3YU3dc3r9SKwPl-PXxxdzfDE9RrUs9pCVuzCnfhHA",
-  "security": "https://lh3.googleusercontent.com/aida/ALJJyrDg8uhYIAuGStcPQHyyi40cp8QOp8UeUVOgoML7P4gxcKnYl84vN2x7NmJNyX9TVVUAYi0WIL06NDdHsE2skP2eCZtElWqqpcpAtO2Eq2noz5goj-7HKXpLPaD7Dex7aRcjncmqD-t9ZpCiJiBtyRfv29BfoPXWBJ-bW-lQU5DassKlFOI6XIXmD0AUxnFn5b6nLqE0zvH0upNt60MBc7NMgB9GgD6skaoTgD43AcJBSnJIz1eLhL0a6uRVIyV1Jp3n9A",
-  "cta": "https://lh3.googleusercontent.com/aida/ALJJyrCvsKUACqf-w4nm6SO3XPEbR83xZVGWXyJHTpEr2to9EZYIVzfpYmf_LCfv7znidg4SdWF7UgMpeV7WZ-LW62NWP47iD4TeAZODTabN0-MydI5JVGPVp5Qewv_9IiP91NwT0ARlJ_aZD_TGJaXGeJ1_B17zOc9J4FC97pKB6_gHLMkPst588y16dIDLVA7akJx6r4lZ4nWLDw313goNo4fhLiSCuKW-blzyTFfwhC9EcoUi78QgtVRcegMPGW7icrR4jA",
+  "showcase": "/drawdown-landing/workspace-showcase.webp",
+  "step1": "/drawdown-landing/verified-profile.webp",
+  "step2": "/drawdown-landing/connection-rings.webp",
+  "step3": "/drawdown-landing/mini-dashboard.webp",
+  "security": "/drawdown-landing/security.webp",
+  "cta": "/drawdown-landing/cta.webp",
   "dashboard": "/drawdown-landing/hero-dashboard.webp",
   "registration": "/drawdown-landing/registration-rings.webp"
 };

@@ -81,7 +81,7 @@
     .dd-icon--sage { background: var(--dd-sage); color: var(--dd-primary); }
     .dd-step > div { justify-content: space-between; }
     .dd-step > .dd-art { display: block; background: var(--dd-tint); width: 100%; }
-    .dd-step > .dd-art > img { aspect-ratio: 16/9; object-fit: cover; }
+    .dd-step > .dd-art > img { aspect-ratio: 4/3; object-fit: contain; }
     .dd-art-fallback { min-height: 128px; display: grid; place-items: center; background: var(--dd-tint); }
     .dd-art-fallback span { display: grid; place-items: center; width: 76px; height: 76px; border-radius: 22px; background: var(--dd-sage); color: var(--dd-primary); box-shadow: var(--dd-shadow); font-size: 38px; font-weight: 700; }
     .dd-cta .dd-art-fallback { background: #1d4ed8; }
@@ -170,13 +170,13 @@
         .dd-cta-wrap { padding-block: 32px; }
         .dd-cta { padding: 24px; grid-template-columns: 1fr; text-align: left; }
         .dd-cta .dd-art { order: 2; }
-        .dd-step > .dd-art > img { aspect-ratio: 16/8; }
+        .dd-step > .dd-art > img { aspect-ratio: 4/3; }
         .dd-footer-main { flex-direction: column; }
         .dd-auth { grid-template-columns: 1fr; min-height: 0; gap: 24px; padding-block: 24px 40px; }
         .dd-auth-context { gap: 0; }
         .dd-auth-description { display: none; }
         .dd-auth-art { padding: 16px; }
-        .dd-auth-art .dd-art > img { max-height: 176px; object-fit: cover; }
+        .dd-auth-art .dd-art > img { max-height: 240px; object-fit: contain; }
         .dd-auth-art .dd-security-art { min-height: 150px; padding: 12px; }
         .dd-auth-art .dd-security-art > div { width: 56px; height: 65px; font-size: 30px; }
         .dd-auth-card { padding: 24px; }

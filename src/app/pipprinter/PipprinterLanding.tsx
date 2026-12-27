@@ -4,15 +4,15 @@ import './pipprinter-landing.scss';
 
 type Mode = 'home' | 'login' | 'register';
 const illustration = {
-    "dashboard": "https://lh3.googleusercontent.com/aida/ALJJyrAfxHYvtG1OXzBenS1xmCxndQ42_7AvRvd9S9PqqD8s8h5eWAbrncWU_YXqb6qDdu-GVVv7PahEgyikje_SdsWOJt6b-9XQ0SN_pMTFB_tfxZoCSpjzJGyKeouUodZ_ivROu0EQ_qPXT5Jj8AJ9Qw92gqWsvpeXigwQrh4Tjr3Y3SWiiMzby7qGhUsJ1ZchLo00I_1wo5RaJz9s8K8LO8_VtTEpdzfCbo9Y6XXUvj74bKo-7N2UC8QWcC6MZnSMgRMTyZU",
-    "showcase": "https://lh3.googleusercontent.com/aida/ALJJyrATQQR8v4RY4UmXPjDhJsDwJo52Mc_AQP4OchnXGB1MbKYdAb-mJJjRRoQv9MSRZAWfUy_dw7Unus_nxJiluL9DkQMK-HtSQasHwDM0HcDDC1bsGHuL7IkhlUvOMmZIMPdfsh8dFr0SB93Em1r90TKbY5uLBlr2z-1YSQF-C3hQKgBIGdeXOirFnXqD0Y3O9tz94am8IrI2xSpoQp0ziOJjOXlpX0pg99rKuWworgfbq822CBbEq2AKK1mRELdYZ85rucC1wAs",
-    "step1": "https://lh3.googleusercontent.com/aida/ALJJyrDKyRENhCRvDPavxP54JXJ9OMfFhSEs7sgWS_VCagf2xcu0U2FSKzNpWW8ijotC_0nEJhKqfFk6h_I7R0aXiNsrn3lw8_MhTlpheEmebuh_cGredn_yziRZPmkS_wSZqsa4CA9dxVdn7m_KBxgjLIXKsv7m5s-NDPXNb_pfZHUiM9Ml4g00kc8sg39KhH7SD2E-lSetoTSRzZcUeZKwwtf-V8p1u_g6MreCrUrma17EPe7EvzF3cYH3hd-Pub-0coZV",
-    "step2": "https://lh3.googleusercontent.com/aida/ALJJyrDrOPTqgnZYvIH5q_BX_orDLcMF6n4Z6TVAeUCSCznXAsc8wfUh9sohLab9weLKekIl7WPEvifpkUhZvWGzGzfgnQ-rYIoRLRg2NT740AIKHwRfa6trVgsPJGrKMC90G1Bj2ZnLh-rHw7i-sx-ZRklxjY_FlpX-5bBiEQnKr9Vc_Lfb1JhAUTewEJgo01vX6o6ymUsHOJH66khWpL5bANUx99AgCCPgSBJPHfeJI10hGpcxdk6yMrvHu_gUglRc",
-    "step3": "https://lh3.googleusercontent.com/aida/ALJJyrB7e2dJJbGLG0UAU0-BuVEJwUzcSgA3vOLMo96LogD_dkT4IPx7FWuQGZX5GWSIYfe3AWJ7P9jDBrQMNnbqPA6ydlUtGw4BPzF5q4pzqwqbsOsly-VRBmBsq1CQRKT-On2Nqb4-iAPgQQeJ0ceDekMMoeeVp4CxR_-7v4xLH7wg0oeELl_xuk3W5P5zp_YTrrTpWxNTp9Oc8KhkOQ5Ds5xO48bLCe7U3r_W0zKOjNoF057qOGCnZUOiotF3CSCBDxpwMpOiowLo",
-    "security": "https://lh3.googleusercontent.com/aida/ALJJyrCO2Fc8T7c2wHtmyD1_fWkZ27o_f-QqSgDscOp3XPcAyJ-GxM-Od_QZ8ZNPA1IncvmA9To2sAgaufpI40iSbUjlHuzG2j0jrAg8JyqdB-9JlRqkJkV4D38E73lm79zOWztqmrFHiSwPqxczacSTBfrvSneRmhDHmB8L6A2nbqQWplHi4nvhjW9f02tM0aaq2xP4PLzo62Gx5perwBQVeYiVlIQA-9XsVb4b2HaCUoN3Jxk7XFKhJpg0ncRjnbnilrvQSg",
-    "cta": "https://lh3.googleusercontent.com/aida/ALJJyrD_6FsX5W1nTed5TC6RDZ9hUm26ppv-RuGMxRsSUNSDiAZpJwx3lum9Op5A_uYZLvqcZVInceojZ5X_OIgJ1XHrsNG64eV4RSENaZZi_yjvT1XIDAcgh4JNuwATgJrfFY7WyAJpk08quhE--fpprSCIGR10jD7hUGI-Z7X0yWT0S2rwP8FFvytaAwUdSrymr3XuaZRiWcwhGMmVqCd0JrOOff7QOvraOqd_8l8BW80N9UucQ5BExhZR1QYoLY6B_0PfKRz7JQ",
-    "login": "https://lh3.googleusercontent.com/aida/ALJJyrAT2iWQj1F2pw_4j7AxIbj07U43NOnAYZaEv0Jiv7XiCy_3AWTqAOgs81_64Stqet3mK8W09kEx673Z2XJUZID5Jn9NpZ38Ewosc2YPv3eKQkPmyc3J-RUkjTrU5yTYE1z726lPD0AYkVrPikPK-1IO3g3jpK_tUAw4PLWwmF_V4QpULLEgddFYUqYfRumQ4gVXYB1JsXDNBH1em0XYzc8hMow36BGKqxUlFGOCDPmxO2a-ydk8khjIqFoB85h1",
-    "registration": "https://lh3.googleusercontent.com/aida/ALJJyrBQkWNX3GveZkFPqoFBBiQ2Z8gsgJ8EA-JqbewCvelxynHptVwdQFC8m1rOJ6NN5adUpaWILTKHgFbIhGvUsNg7b_LBsGHL-7pdbPixHqSYTPVOyaQIjoQC9M7054Oy08dm1zKG4HjfhflkNbdqp_QRrgIliqd4iQLLoge_nW-QT1JJ6Gc5sgURhKya3thlEv1bu7WOcTc6RNrafVyJ_YME--63jTKy8Ad86ph28BLoZ_QJyPNFhYY1nthX0ZVOK_p3"
+    "dashboard": "/pipprinter-landing/dashboard.webp",
+    "showcase": "/pipprinter-landing/showcase.webp",
+    "step1": "/pipprinter-landing/step1.webp",
+    "step2": "/pipprinter-landing/step2.webp",
+    "step3": "/pipprinter-landing/step3.webp",
+    "security": "/pipprinter-landing/security.webp",
+    "cta": "/pipprinter-landing/cta.webp",
+    "login": "/pipprinter-landing/login.webp",
+    "registration": "/pipprinter-landing/registration.webp"
 };
 type ArtworkKind = keyof typeof illustration;
 const artworkAlt: Record<ArtworkKind, string> = {
@@ -51,7 +51,7 @@ function Artwork({ kind }: { kind: ArtworkKind }) {
     useEffect(() => setFailed(false), [kind]);
     return <div className={'pp-art pp-art--' + kind}>
         {failed ? <div className="pp-art-fallback" role="img" aria-label={artworkAlt[kind]}><span aria-hidden="true">{kind === 'step1' || kind === 'security' ? '✓' : kind === 'step2' || kind === 'registration' ? '⇄' : '▥'}</span></div> :
-            <img src={illustration[kind]} alt={artworkAlt[kind]} referrerPolicy="no-referrer" onError={() => setFailed(true)} decoding="async" loading={['dashboard','login','registration'].includes(kind) ? 'eager' : 'lazy'} />}
+            <img src={illustration[kind]} alt={artworkAlt[kind]} onError={() => setFailed(true)} decoding="async" loading={['dashboard','login','registration'].includes(kind) ? 'eager' : 'lazy'} />}
     </div>;
 }
 export default function PipprinterLanding({ authError = false }: { authError?: boolean }) {

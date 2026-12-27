@@ -4,15 +4,15 @@ import './yolo-landing.scss';
 
 type Mode = 'home' | 'login' | 'register';
 const illustration = {
-  "dashboard": "https://lh3.googleusercontent.com/aida/ALJJyrDl81MTUr9Gc0GkVMKv77ZFVy7VOhGZsrpLknGnMPgXEdqhHpcGljJX_LvAo2vgBbalbW1dA3K3kNXZAGsRZlUTOcqcn6cKErvn3jc6qetqQrIXb08yjxrjJL9Ej0-hkKkHIUa50rCTwlfT3vQRlZAhe0niRF0DVEXJAOo6u-HN9IT5fe_7LDpRRuArJdOCiSHH-Mdqu7BOSFD4Onzu1LFyzfE1dEfTT-RMGEvbOkfGUbVEOImEgszGhD7v8k4qVcevmNl0",
-  "showcase": "https://lh3.googleusercontent.com/aida/ALJJyrAqbMIk6lytRmhALlBejwfYoFLLoTMK8A2gdjFz6NZ4yamFtgbNBmDoPaJpKz9-81OJqUxycMz92uY6k3UCdxq7-JZXu7oWITBrVLi5uQayekYj6qAfh5HXFBYbEz2Iy16N2HdheJfYzFlRbib5B6hL8VxbXGmYMa0dtBfFlJAQSQZuH1hEuA27P5O0oKQ1Yk65c60dQOIshOnojIjH3E5ZS6X6AO0s_zMsPnHfTcdBcdZpdTq0K_FzZKBTP9ZykEFCC-P0rx7rog",
-  "step1": "https://lh3.googleusercontent.com/aida/ALJJyrBrnKgyPcPq3xU3bm8qMRD8_Mk8eF7FKpxld1Ff1ej_DAZqDhX0-mThiUBD4MctPuIdfN04C2wuZ-POJijPt5Hg3ILXTnaNl-I9KRVUCX6jsx65bvwtYKwQWSYvoTb_NQ6MGDAbRh5eGUQCyBN6ts4auSNBer7qamYqNQ0gm8VtM62xs-eZSc7NS_8lDoS9qzlpzFLrkxkBgs7bcM91mvVbVeSSX_UWuq_qt5mdFbImkmJwQYFYqTGe_V4W2gcvn58a",
-  "step2": "https://lh3.googleusercontent.com/aida/ALJJyrDiP1PufX_iNbT25q4J8gHhhMHNR9iCwU3GKRyTdgBWg1o4vqFe1wjXnqpJlv71QI0QzT9ydCaPP_WM_2h5mU-IWchNzLyphACZgWRqjFaAzq_ftzfGu17Jvjlm78nbAYqocfr_yNGKk-2F_NEyNNZ5Dy2fNGcSAglYJ3gf4gCp2jeAX0Dc41cr-BPCFMmIPAiw4QJX_hY0fuFgjvSVhpLRtlM0ZUPwEGItWSZE7FpF6TNX_hOiPYY88mxJ6byR6VM",
-  "step3": "https://lh3.googleusercontent.com/aida/ALJJyrB97YuE_HrI49FlBPK6lJTJXW-9H6jNHb7sdWxb7SLVGMjxKqv9WWvR2pCuwy_9ILSS8EIsfGlpDY8MAPAl6mbGuWh88NYKs54nfYd8PEHneNcEF70Uoro5DLmsw8bflKy1vtLIo6wqKDihx7JvXDuxqsCHe3mTLOVXeCPyeKopsfIhJy1wLM2WIVFI5CmCVNXcO5lcnR4KTPkuzAH3YSTHDWXDuHCpRFxUs_GkWzlEEfMMsAXsJCk-Xpzk1PopNtPiq-1n95BRSXfC",
-  "security": "https://lh3.googleusercontent.com/aida/ALJJyrDG8EdPt3mKtY17qny2U2_L7RywRkd_361vzUs5kvh8GNBl8WNEErA0ehVLrzFiJ5P3r9AQDiWj2r9LtdiR59IXRp3rEbg7Y_H_boceq169SlJ3AFJzIHQ_7lWECq-KJFXwnScqdmNWQoYB6Vv2_jvkxqlXvDbUlFSiy-EtzDiujpaFPgO9IvPnbFhzL7ca1CUc4_wV21ZZ6xhxo7DFq4V8bNZpiJvchD_pqOTfYFF4liNIiBz5PfLS1rkrWndiE1FxqcvGkA",
-  "cta": "https://lh3.googleusercontent.com/aida/ALJJyrAZrP6RhF9_16G7S_f2gdCGaM6y7ushk5XRiPIw76Ima5nS3HTpsi8t8CeOElIVbGZM8CAFDP8LyiJR7bXayAnSHsoyR0Vd7cdAODaYJNjqsgabB4phHrN1SYiM7bNa5UAkbqyXvexGwMjQU1O1jFJcl2SWvr4lXv4uyhg6TLCfAW09XdnQ0K2quQUFhiS1XYSitV2YrbhPTsDsVyNaJ2KdB8jFYuZDaEYVory8ponnk0socjW8oZkhyYiSEXtFKUweQCimTtQ",
-  "login": "https://lh3.googleusercontent.com/aida/ALJJyrADpbYKmMkpdZ6it57lV-VBVn3BT93UeiTdjuL5Tzo1SVW_b6DNa2d4gp9wZdgUtPqfh_TkNTBbaWEO7K9Pdzkl9Xe-i8sYUFFCquPUoFnzCtg2_sHCHWH1r5AzCXfcNRQmO1gg_DGIObBuyoPNf5Lyq0sGtWf5TuLRS_9aIQwt_E8duvuLbZElOakTib0KheY-t9oJSerLjpETpZrZggDXocYYJTGOxGtmqnTt4Ozfx0BbUjPw9C0JwpfaPdKlEw",
-  "registration": "https://lh3.googleusercontent.com/aida/ALJJyrA1jYNH9ycStLiRbkMTKBFEfraVEbxQUVgsYGjo1WuK5bt7jPHdPc7rfZqx69aGU3y1vhCYPEJlp5TidBm7TDEvawCn5cEFh8cxphUG78aWc4Vi6ChKPp-P0UaKnT-A2LpelPHQVpoXlpgOlse2vl-O_2TZ1Wr30KZ8WTAUEWsY1UbDvf-zVxlmUxomhxqVHS6o0FBIPVzGWISQftyxBQA6N759kzAvXt1UiWt6aM1VQdgf1-fnZmV64E3wtUwwXBAGJg"
+  "dashboard": "/yolo-landing/dashboard.webp",
+  "showcase": "/yolo-landing/showcase.webp",
+  "step1": "/yolo-landing/step1.webp",
+  "step2": "/yolo-landing/step2.webp",
+  "step3": "/yolo-landing/step3.webp",
+  "security": "/yolo-landing/security.webp",
+  "cta": "/yolo-landing/cta.webp",
+  "login": "/yolo-landing/login.webp",
+  "registration": "/yolo-landing/registration.webp"
 };
 type ArtworkKind = keyof typeof illustration;
 

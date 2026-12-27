@@ -4,12 +4,12 @@ import './apexwealth-landing.scss';
 
 type Mode = 'home' | 'login' | 'register';
 const illustration = {
-  "showcase": "https://lh3.googleusercontent.com/aida/ALJJyrCoFynHYsog2ln9Tou2gUuInb5HIxrNcvzH3RUKwSzqpVn1mxGYpvI-M3tgO_yuXnZOr_0AV-L6FmVR1R29ogBkE8l4byCI0nsVFuLfm0iB2iQ3B4Nr37NUYQE3JnbYpAgv_bBPXFLJp8iAjwtIMNsjxAa4IPdcEW5w2oVirdljl-u7vKHvHkpH0xEWltVRfTFn3wzc2hmBPKsVJSvUXciz0huAjN6GbkYUqTReq8znsBhw-vE31-oJ75TurRs23CzEqBH3H74",
-  "step1": "https://lh3.googleusercontent.com/aida/ALJJyrDSJYk7IzwNb6Ow4fi-wpaiPqlbRvlk5X1I-phIfyFwsltx5xdz2lYQxm-fsQcP7abFSJsEXNoAAVyO1GR_u-fEb8cJDwhHaG_ytQoYihIMUjioaN9dU0tQLp6CUpLzBMXlHe88xuFxKDBRyuagcaNjUQewk8gz4Mke9zGiUj6pwM1FD9UmYkjtli0JfiNyWYqe1RuENnBnaYU0qsMgOutHj0CrJidQpeOnEJx5fNzlmI3VA48yikU_HGLX9kVKA77J",
-  "step2": "https://lh3.googleusercontent.com/aida/ALJJyrDUsk96SFnRt911l2kClwhfbpbSDIjW1WBEVxYPxxOT38L3rREfTcU23wkjBE2hQJ8Lh9Z7BJZvDUsbg0LR3oZw7DcvBTZ88MHGRmg4ETnA-dwIHck-0ip7lVYuvgAqvbv34FdvBBShhygvdQj4396ekpZvBopRqqDhf18k7oLM1svwJLkhtZY6FdaUzegO0Ebln7vNgZMA4BlkSBELVXjjTKj3ysjKIzAvMXoc8BeQXjMme614jaQ7PXVCK2iTFQ",
-  "step3": "https://lh3.googleusercontent.com/aida/ALJJyrAKpnZik4aPpWkuy41UpCEbeFuPY-xX-FyPpTSdyTMTQ_fYOMsRNYVSRqRt7H379m49tZUFMlXdLskhlcTcSuAL9ew-rUvG2jcdV_18iEWRdb1X0rJY1OyqnI2bgZdkfrd9qmZUPhHoRgcAAa1dAF3CzJlbA8alnUEIwcYFOUN4tJ6JPIbBaQiRYy7FQ-L789LOYKb5eZbHwLG5Wohz4YspWGtQaHe_tBrndUEoQXsSSii6_gtlyYQR1nouR8BnqRNd39lYNx4Lqw",
-  "security": "https://lh3.googleusercontent.com/aida/ALJJyrDCscTtnWQmG4OlYi1zrXGXKGQXUTKMWFnomwagRg2lBNycswz7RQNGpRRhJ1azKAGNdCAnjzkY2MC5wSmYi2izCix_WkrxSQ4YTNU5lxzve5rRD1XNVmOCUtxD4fhFV0QX6RuMrPnpZCfPfIILvK9SnEzXFD2BL3Kts9xEGH46vsOWLWOXUj25v3egN4m1EbyhXARTYm6wj2tlZtks0-UBICuvscqGyRq5i4dMgwu1lDQdb76pDfO3yawA5NP8Rg8S_8R-",
-  "cta": "https://lh3.googleusercontent.com/aida/ALJJyrCaYeG7xa4gBELfph10L6s2QjdI1mQKLwc08vYOQxAl0dROoVdjOmLP6i1FasyfmQIacMDANQ904BkO67IzYKhDHFy05qO1fpUOfLY4JcT1FKyp2V6jxY67EnWwxbZwolwqGiNZgfpsnI6iImQb9Xj-2664FoNLEzp5pXmKPkfBVIjIjEb5E4vdFC1JqtNVOMbgUqM5MmqcU6WmZ384FD4X87_VeY-xBVZGxoblLKKv1CPUVh2tdvnKlgpig9PX9W8x1HZUYg",
+  "showcase": "/apexwealth-landing/showcase.webp",
+  "step1": "/apexwealth-landing/step1.webp",
+  "step2": "/apexwealth-landing/step2.webp",
+  "step3": "/apexwealth-landing/step3.webp",
+  "security": "/apexwealth-landing/security.webp",
+  "cta": "/apexwealth-landing/cta.webp",
   "dashboard": "/apexwealth-landing/hero.webp",
   "login": "/apexwealth-landing/auth.webp",
   "registration": "/apexwealth-landing/auth.webp"

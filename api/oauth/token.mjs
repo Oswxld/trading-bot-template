@@ -20,6 +20,34 @@ const respond = (data, status) =>
 const isNonEmpty = (value, maxLength) =>
     typeof value === 'string' && value.length > 0 && value.length <= maxLength;
 
+// Temporary YOLO failure diagnostics. Only emit fixed categories and numeric metrics.
+// Never log tokens, account data, response bodies, headers, or raw exception messages.
+const logOwnerFailure = (origin, stage, start, response, payload, error, scope) => {
+    if (origin !== 'https://www.yolotraders.site' || Date.now() >= Date.parse('2026-12-29T19:35:00Z')) return;
+    try {
+        const code = payload?.errors?.[0]?.code ?? payload?.error?.code ?? payload?.error_code ?? payload?.error;
+        const knownCodes = ['Unauthorized', 'UnauthorizedAccess', 'AccessDenied', 'AccountNotFound',
+            'ValidationError', 'BadInputRequest', 'RateLimit', 'InternalServerError', 'InvalidToken',
+            'InvalidAppID', 'InvalidAppId', 'PermissionDenied', 'InsufficientScope', 'InvalidScope',
+            'invalid_token', 'insufficient_scope', 'invalid_credentials', 'over_request_rate_limit'];
+        const network = error?.cause?.code ?? error?.code;
+        const kind = error?.name === 'TimeoutError' ? 'timeout'
+            : error?.name === 'AbortError' ? 'aborted'
+            : error instanceof SyntaxError ? 'invalid_json'
+            : error ? 'exception' : !response?.ok ? 'http_error' : 'unexpected_response';
+        console.warn('[YOLO owner verification]', JSON.stringify({
+            stage, kind, elapsedMs: Date.now() - start, status: response?.status ?? null,
+            tradeScope: typeof scope === 'string' ? scope.split(/\s+/).includes('trade') : null,
+            html: response?.headers?.get('content-type')?.includes('text/html') ?? false,
+            providerCode: knownCodes.includes(code) ? code : null,
+            networkCode: ['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND', 'ECONNREFUSED',
+                'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET'].includes(network) ? network : null,
+        }));
+    } catch {
+        // Diagnostics must never affect sign-in.
+    }
+};
+
 export default {
     async fetch(request) {
         if (request.method !== 'POST') {
@@ -109,20 +137,28 @@ export default {
                 ownerConfigured: Boolean(ownerId),
                 ownerIdSuffix: ownerId ? ownerId.slice(-4) : null,
             });
-            if ( ownerId) {
+            if (ownerId) {
+                let stage = 'deriv_accounts';
+                let start = Date.now();
+                let response;
+                const logFailure = (payload, error) =>
+                    logOwnerFailure(expectedOrigin, stage, start, response, payload, error, result.scope);
                 try {
                     const accountsResponse = await fetch('https://api.derivws.com/trading/v1/options/accounts', {
                         headers: { Authorization: `Bearer ${result.access_token}` },
                         signal: AbortSignal.timeout(10000),
                     });
+                    response = accountsResponse;
                     const accountData = await accountsResponse.json();
                     diagnostic('account_list_response', {
                         httpStatus: accountsResponse.status,
                         isArray: Array.isArray(accountData?.data),
                     });
                     if (!accountsResponse.ok || !Array.isArray(accountData?.data)) {
+                        logFailure(accountData);
                         return respond({ error: 'owner_verification_failed' }, 502);
                     }
+                    stage = 'account_comparison';
                     const owner = accountData.data.find(account =>
                         account?.account_id === ownerId && account?.account_type === 'real'
                     );
@@ -138,6 +174,8 @@ export default {
                         realAccountMatch: Boolean(owner),
                     });
                     if (owner) {
+                        stage = 'supabase_config';
+                        response = undefined;
                         const email = process.env.ADMIN_SUPABASE_EMAIL?.trim();
                         const password = process.env.ADMIN_SUPABASE_PASSWORD;
                         const url = process.env.PUBLIC_SUPABASE_URL?.trim().replace(/\/$/, '');
@@ -149,12 +187,15 @@ export default {
                         if (!email || !password || !url || !/^https:\/\/[a-z0-9.-]+$/i.test(url) || !key) {
                             return respond({ error: 'owner_simulation_not_configured' }, 503);
                         }
+                        stage = 'supabase_auth';
+                        start = Date.now();
                         const authResponse = await fetch(`${url}/auth/v1/token?grant_type=password`, {
                             method: 'POST',
                             headers: { apikey: key, 'Content-Type': 'application/json' },
                             body: JSON.stringify({ email, password }),
                             signal: AbortSignal.timeout(10000),
                         });
+                        response = authResponse;
                         const session = await authResponse.json();
                         diagnostic('supabase_auth_response', {
                             httpStatus: authResponse.status,
@@ -163,6 +204,7 @@ export default {
                         });
                         if (!authResponse.ok || typeof session?.access_token !== 'string' ||
                             typeof session?.refresh_token !== 'string') {
+                            logFailure(session);
                             return respond({ error: 'owner_simulation_auth_failed' }, 403);
                         }
                         // No live Deriv access token is delivered for this test-only session.
@@ -176,7 +218,8 @@ export default {
                             },
                         }, 200);
                     }
-                } catch {
+                } catch (error) {
+                    logFailure(undefined, error);
                     diagnostic('owner_verification_exception');
                     return respond({ error: 'owner_verification_failed' }, 502);
                 }

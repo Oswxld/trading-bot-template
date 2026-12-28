@@ -15,6 +15,7 @@ import { exitAdminTest, hydrateAdminTestBalances, isAdminTestRequested } from '@
 import SecretAdmin from '@/pages/secret-admin/secret-admin';
 import { initializeI18n, localize, TranslationProvider } from '@deriv-com/translations';
 import CoreStoreProvider from './CoreStoreProvider';
+import { SheedyTradesAccessGate, SheedyTradesOAuthState } from './sheedytrades/SheedyTradesAccessGate';
 import './app-root.scss';
 
 const Layout = lazy(() => import('../components/layout'));
@@ -48,9 +49,9 @@ const router = createBrowserRouter(
                             <StoreProvider>
                                 <LocalStorageSyncWrapper>
                                     <RoutePromptDialog />
-                                    <CoreStoreProvider>
-                                        <Layout />
-                                    </CoreStoreProvider>
+                                    <SheedyTradesAccessGate>
+                                        <CoreStoreProvider><Layout /></CoreStoreProvider>
+                                    </SheedyTradesAccessGate>
                                 </LocalStorageSyncWrapper>
                             </StoreProvider>
                         </LanguageHandler>
@@ -111,13 +112,17 @@ function App() {
     const { isProcessing, isValid, params, error, cleanupURL } = useOAuthCallback();
 
     const [ownerError, setOwnerError] = React.useState(false);
+    const [exchangeComplete, setExchangeComplete] = React.useState(false);
+    const [exchangeFailed, setExchangeFailed] = React.useState(false);
+    const exchangeStarted = React.useRef(false);
 
     // Handle account switching via URL parameter
     useAccountSwitching();
 
     // Process the authorization code when OAuth callback is valid
     React.useEffect(() => {
-        if (!isProcessing && isValid && params.code) {
+        if (!isProcessing && isValid && params.code && !exchangeStarted.current) {
+            exchangeStarted.current = true;
             // Exchange authorization code for access token
             OAuthTokenExchangeService.exchangeCodeForToken(params.code)
                 .then(response => {
@@ -127,6 +132,7 @@ function App() {
                     } else if (response.access_token) {
                         cleanupURL();
                     } else if (response.error) {
+                        setExchangeFailed(true);
                         if (response.error.startsWith('owner_')) setOwnerError(true);
                         console.error('❌ Token exchange failed:', response.error);
                         console.error('Error description:', response.error_description);
@@ -135,10 +141,11 @@ function App() {
                     }
                 })
                 .catch(error => {
+                    setExchangeFailed(true);
                     console.error('❌ Token exchange request failed:', error);
                     // Clean up URL even on error
                     cleanupURL();
-                });
+                }).finally(() => setExchangeComplete(true));
         } else if (!isProcessing && error) {
             console.error('OAuth callback error:', error);
         }
@@ -149,7 +156,8 @@ function App() {
         <p>No live trading session was started. Check the test deployment configuration or use the manual simulator sign-in.</p>
         <a href='/secret-admin'>Open simulated trading sign-in</a>
     </main>;
-    return <AdminSessionGate><RouterProvider router={router} /></AdminSessionGate>;
+    return <SheedyTradesOAuthState.Provider value={{ pending: isProcessing || (!!params.code && isValid && !exchangeComplete), failed: exchangeFailed || !!error }}><AdminSessionGate><RouterProvider router={router} /></AdminSessionGate></SheedyTradesOAuthState.Provider>;
 }
 
 export default App;
+

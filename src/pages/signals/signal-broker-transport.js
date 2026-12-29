@@ -1,3 +1,4 @@
+import { tradingRoute } from '../copy-trading/broadcast-session.mjs';
 import {DerivWSAccountsService} from '@/services/derivws-accounts.service';
 import {OAuthTokenExchangeService} from '@/services/oauth-token-exchange.service';
 import {resolveSignalMasterRoute,signalPurchaseSlots,prepareSignalMasterPurchase} from './signal-master-routing.mjs';
@@ -32,7 +33,7 @@ export function createSignalBrokerTransport(accountId,kind){
  capacity:(slots=2)=>overUnderWaitMs('purchase',signalPurchaseSlots(route,slots)),
  async preflight(symbol,contract,allowed){const c=SIGNAL_CONTRACTS.find(x=>x.key===contract.key);if(!c||c.type!==contract.type||c.barrier!==contract.barrier)throw Error('Unsupported digit contract');
  route=await resolveSignalMasterRoute({
-  enabled:process.env.PUBLIC_MANUAL_MASTER_ROUTING_ENABLED,realEnabled:process.env.PUBLIC_MANUAL_REAL_MASTER_ROUTING_ENABLED,
+  ...tradingRoute('signal', accountId,kind,()=>OAuthTokenExchangeService.getAccessToken(),false),
   accountId,kind,getSessionToken:()=>OAuthTokenExchangeService.getAccessToken(),fetchAccounts:token=>DerivWSAccountsService.fetchAccountsList(token),
   canSend:available,canReceive:identity,
  });

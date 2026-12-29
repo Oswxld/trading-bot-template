@@ -1,3 +1,4 @@
+import { tradingRoute } from '../../../../../pages/copy-trading/broadcast-session.mjs';
 import { DerivWSAccountsService } from '@/services/derivws-accounts.service';
 import { OAuthTokenExchangeService } from '@/services/oauth-token-exchange.service';
 import { isAdminTestActive } from '@/services/admin-test-kit';
@@ -29,24 +30,34 @@ export default Engine =>
             if (this.store.getState().scope !== BEFORE_PURCHASE) return Promise.resolve();
             // No role lookup or live credentials for the existing Admin Test Kit.
             if (api_base.api?.isAdminSimulation === true) return this.purchaseLegacy(contract_type);
-            const enabled = process.env.PUBLIC_MANUAL_MASTER_ROUTING_ENABLED;
-            const realEnabled = process.env.PUBLIC_MANUAL_REAL_MASTER_ROUTING_ENABLED;
             const accountId = this.accountInfo?.loginid;
-            let pending;
+            let pending, routing;
             try {
-                if (accountId) pending = readBotMasterPending(localStorage, accountId);
+                if (!accountId) throw botMasterError('Bot account could not be verified. No purchase sent.');
+                pending = readBotMasterPending(localStorage, accountId);
+                // Always reconcile previous purchases, even after Stop Broadcasting.
+                if (!pending) {
+                    // Keep a bot on its original route until the next engine initialization.
+                    if (!this.executionRoute || this.executionRoute.run !== this.initArgs) {
+                        this.executionRoute = { run: this.initArgs, accountId,
+                            routing: tradingRoute('bot', accountId, undefined, () => OAuthTokenExchangeService.getAccessToken()) };
+                    }
+                    routing = this.executionRoute.routing;
+                    if (this.executionRoute.accountId !== accountId || (routing.broadcast && !routing.broadcast.isCurrent()))
+                        throw botMasterError('Broadcast or account changed. Stop and restart the bot.');
+                } else routing = {};
             } catch (error) {
                 return Promise.reject(error);
             }
-            if (enabled !== 'true' && realEnabled !== 'true' && !pending) return this.purchaseLegacy(contract_type);
             if (this.masterPurchaseInFlight) return this.masterPurchaseInFlight;
-            const task = this.purchaseWithMasterRoute(contract_type, enabled, realEnabled, pending)
+            if (!routing.broadcast && !pending) return this.purchaseLegacy(contract_type);
+            const task = this.purchaseWithMasterRoute(contract_type, routing, pending)
                 .finally(() => { if (this.masterPurchaseInFlight === task) this.masterPurchaseInFlight = null; });
             this.masterPurchaseInFlight = task;
             return task;
         }
 
-        async purchaseWithMasterRoute(contract_type, enabled, realEnabled, pending) {
+        async purchaseWithMasterRoute(contract_type, routing, pending) {
             try {
                 const api = api_base.api, socket = api?.connection;
                 const accountId = this.accountInfo?.loginid, currency = this.accountInfo?.currency;
@@ -80,7 +91,7 @@ export default Engine =>
                     try { observedQuote = this.selectMasterProposal(contract_type); } catch { /* Only master route needs this evidence. */ }
                 }
                 const dispatchTick = this.masterDispatchTick;
-                const route = await resolveBotMasterRoute({ enabled, realEnabled, accountId, currency, getSessionToken,
+                const route = await resolveBotMasterRoute({ ...routing, accountId, currency, getSessionToken,
                     fetchAccounts: token => DerivWSAccountsService.fetchAccountsList(token), canSend, canReceive: identity });
                 if (!route.isCurrent()) throw botMasterError('Master bot account changed. No purchase sent.');
                 if (route.kind === 'direct') return Promise.resolve().then(() => {

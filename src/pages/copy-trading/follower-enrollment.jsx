@@ -83,9 +83,9 @@ export default function FollowerEnrollment({accountId,accountType,enabled=false,
  const canRevoke=!!recordId&&['registered','pending'].includes(status);
  const canRegisterAgain=enabled&&['absent','revoked'].includes(status);
  return <section className='ct-card ct-enrollment' aria-label='Follower Authorisation'>
-  <header className='ct-section-header'><h2>Follower Authorisation</h2><span className='ct-badge'>{canRevoke?'Pending activation':status==='revoked'?'Revoked':!enabled?'Registration unavailable':'Not active'}</span></header>
-  {!enabled&&<p className='ct-muted'>Authorisation is not available yet. Do not submit an API token.</p>}
-  {enabled&&<><p>Register a separate Deriv token for the selected <strong>{accountType.toUpperCase()}</strong> account. This does not activate copying.</p>
+  <header className='ct-section-header'><h2>Follower Authorisation</h2><span className='ct-badge'>{canRevoke&&masterAccountId?'Registered':canRevoke?'Pending activation':status==='revoked'?'Revoked':!enabled?'Registration unavailable':'Not active'}</span></header>
+  {!enabled&&!canRevoke&&<p className='ct-muted'>Authorisation is not available yet. Do not submit an API token.</p>}
+  {enabled&&!canRevoke&&<><p>Register a separate Deriv token for the selected <strong>{accountType.toUpperCase()}</strong> account. This does not activate copying.</p>
   {accountType==='real'&&<p className='ct-real-warning'>Real-money trading can result in losses. Registering a token does not authorise any order until you separately enable copying.</p>}</>}
   {enabled&&status==='idle'&&<form onSubmit={submit} autoComplete='off'>
    <p className='ct-muted'>Use only a token you created yourself with the required trade permission. Do not submit your password or a token with withdrawal or account-management permissions. The server will verify access and encrypt the credential.</p>

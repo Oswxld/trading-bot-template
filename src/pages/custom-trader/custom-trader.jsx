@@ -1,3 +1,4 @@
+import { tradingRoute } from '../copy-trading/broadcast-session.mjs';
 import { notifyTradingExecutionError } from '@/services/trading-execution-errors';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { observer } from 'mobx-react-lite';
@@ -181,13 +182,15 @@ const Trader = observer(({ id, client, simulated }) => {
         }
         try {
             setError('');
-            preview.suspend();
-            const routeRequired = requiresManualMasterRoute({ enabled: process.env.PUBLIC_MANUAL_MASTER_ROUTING_ENABLED, realEnabled: process.env.PUBLIC_MANUAL_REAL_MASTER_ROUTING_ENABLED, simulated, mode });
+            const routing = tradingRoute('custom', id, mode, () => OAuthTokenExchangeService.getAccessToken(), simulated);
+            const routeRequired = requiresManualMasterRoute({ ...routing, simulated, mode });
             const resolvePurchaseRoute = routeRequired ? ({ canSend, canReceive }) => resolveManualPurchaseRoute({
-                accountId: id, mode, canSend, canReceive, getSessionToken: () => OAuthTokenExchangeService.getAccessToken(),
+                accountId: id, mode, broadcast: routing.broadcast, canSend, canReceive, getSessionToken: () => OAuthTokenExchangeService.getAccessToken(),
             }) : undefined;
+            preview.suspend();
             control.current = startCustomRun({
                 api, accountId: id, config, currency, simulated, identitySafe, save, resolvePurchaseRoute,
+                broadcasting: Boolean(routing.broadcast),
                 publish: snapshot => {
                     setState(snapshot);
                     if (!snapshot.running) clearTimeout(timer.current);

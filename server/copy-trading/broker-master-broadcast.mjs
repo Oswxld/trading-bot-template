@@ -48,3 +48,12 @@ export async function masterBroadcastGate({env,query,mode,receipt}){
  if(!eligible(start))return ()=>Promise.resolve(false);
  return async()=>{try{return eligible(await readMasterBroadcast({env,query,mode}));}catch{return false;}};
 }
+
+// Bind each managed master request to the broadcast the user joined.
+// An old tab must not purchase into a different broadcast after stop/start.
+export async function matchesBroadcastRevision({env,query,mode,revision}){
+ if(env.COPY_TRADING_MASTER_BROADCAST_CONTROLS!=='true')return revision===null||revision==='0';
+ if(typeof revision!=='string'||!(/^[1-9]\d{0,9}$/).test(revision))return false;
+ const state=await readMasterBroadcast({env,query,mode});
+ return state.configured&&state.state==='active'&&String(state.revision)===revision;
+}

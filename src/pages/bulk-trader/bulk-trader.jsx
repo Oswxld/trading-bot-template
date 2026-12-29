@@ -1,3 +1,4 @@
+import { tradingRoute } from '../copy-trading/broadcast-session.mjs';
 import { notifyTradingExecutionError } from '@/services/trading-execution-errors';
 import { useEffect, useRef, useState } from 'react';
 import { observer } from 'mobx-react-lite';
@@ -608,7 +609,10 @@ const BulkTrader = observer(() => {
             return;
         }
         const previousUnconfirmed = recordsRef.current.some(item => item.status === 'unconfirmed');
-        const routeRequired = requiresManualMasterRoute({enabled:process.env.PUBLIC_MANUAL_MASTER_ROUTING_ENABLED,realEnabled:process.env.PUBLIC_MANUAL_REAL_MASTER_ROUTING_ENABLED,simulated:isSimulated,mode:accountMode});
+        let routing;
+        try { routing = tradingRoute('bulk', activeAccountId, accountMode, () => OAuthTokenExchangeService.getAccessToken(), isSimulated); }
+        catch (error) { showExecutionError(messageFor(error)); return; }
+        const routeRequired = requiresManualMasterRoute({...routing,simulated:isSimulated,mode:accountMode});
         // Unconfirmed records are never retried. A live demo trader can submit
         // an entirely NEW batch once the old operations have finished, without
         // having to erase their journal. Real-money accounts must reconcile
@@ -667,7 +671,7 @@ const BulkTrader = observer(() => {
                 setMessage('Verifying '+(isReal?'real':'demo')+' purchase route…');
                 try{
                     purchaseRoute=validateBulkPurchaseRoute(await resolveManualPurchaseRoute({
-                        accountId:activeAccountId,mode:accountMode,getSessionToken:()=>OAuthTokenExchangeService.getAccessToken(),
+                        accountId:activeAccountId,mode:accountMode,broadcast:routing.broadcast,getSessionToken:()=>OAuthTokenExchangeService.getAccessToken(),
                         canSend:()=>canDispatch(),canReceive:identitySafe,
                     }));
                 }catch(error){if(intentSafe())showExecutionError(messageFor(error));return;}

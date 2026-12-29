@@ -3,6 +3,7 @@ import {render,screen,fireEvent,waitFor} from '@testing-library/react';
 import CopyTrading,{parseCopyRole} from '../copy-trading';
 import {OAuthTokenExchangeService} from '@/services/oauth-token-exchange.service';
 import {isAdminTestRequested} from '@/services/admin-test-kit';
+jest.mock('@/external/bot-skeleton',()=>({api_base:{is_running:false}}));
 jest.mock('@/services/oauth-token-exchange.service',()=>({OAuthTokenExchangeService:{getAuthInfo:jest.fn()}}));
 jest.mock('@/services/admin-test-kit',()=>({isAdminTestRequested:jest.fn()}));
 const auth={access_token:'fixture-only',expires_at:Date.now()+3600000};
@@ -192,21 +193,41 @@ test('master dashboard loads broker ledger and sends revision-bound broadcast co
   activity:[],matchingFollowers:1,totalActivity:0,offset:0,tradeOffset:0,asOf:'2026-12-17T00:00:00Z'}});
  global.fetch.mockResolvedValueOnce({ok:true,json:async()=>({...role('master'),dashboardEnabled:true})});
  global.fetch.mockResolvedValueOnce({ok:true,json:async()=>receipt('inactive',0)});
- global.fetch.mockResolvedValueOnce({ok:true,json:async()=>({success:true,broadcast:{state:'active',revision:1}})});
+ global.fetch.mockResolvedValueOnce({ok:true,json:async()=>({success:true,broadcast:{configured:true,managed:true,state:'active',revision:1}})});
  global.fetch.mockResolvedValueOnce({ok:true,json:async()=>receipt('active',1)});
- global.fetch.mockResolvedValueOnce({ok:true,json:async()=>({success:true,broadcast:{state:'paused',revision:2}})});
+ global.fetch.mockResolvedValueOnce({ok:true,json:async()=>({success:true,broadcast:{configured:true,managed:true,state:'paused',revision:2}})});
  global.fetch.mockResolvedValueOnce({ok:true,json:async()=>receipt('paused',2)});
  render(<CopyTrading accountId='DOT100' authorized onLogin={jest.fn()}/>);
  await screen.findByText('Broker broadcasting: inactive');
  expect(screen.getByText('DOT200')).toBeInTheDocument();
  expect(screen.getByRole('button',{name:'Check balance DOT200'})).toBeDisabled();
- fireEvent.click(screen.getByRole('button',{name:'Start Broadcasting'}));
+ const start=screen.getByRole('button',{name:'Start Broadcasting'});
+ expect(start).toBeDisabled();
+ const custom=screen.getByRole('checkbox',{name:'Custom Trader'});
+ const bulk=screen.getByRole('checkbox',{name:'Bulk Trader'});
+ expect(custom).not.toBeChecked();
+ fireEvent.click(custom);
+ fireEvent.click(bulk);
+ expect(start).toBeEnabled();
+ fireEvent.click(screen.getByRole('button',{name:'Clear selection'}));
+ expect(start).toBeDisabled();
+ fireEvent.click(custom);
+ expect(global.fetch).toHaveBeenCalledTimes(2);
+ fireEvent.click(start);
  await screen.findByText('Broker broadcasting: active');
+ expect(custom).toBeDisabled();
+ expect(custom).toBeChecked();
+ expect(bulk).not.toBeChecked();
  expect(JSON.parse(global.fetch.mock.calls[2][1].body)).toEqual({accountId:'DOT100',accountType:'demo',action:'broadcast',command:'start',expectedRevision:0});
  fireEvent.click(screen.getByRole('button',{name:'Pause All'}));
  await screen.findByText('Broker broadcasting: paused');
  expect(global.fetch.mock.calls[4][0]).toBe('/api/copy-trading/dashboard');
- expect(screen.getByRole('button',{name:'Resume All'})).toBeEnabled();
+ const resume=screen.getByRole('button',{name:'Resume All'});
+ expect(resume).toBeEnabled();
+ fireEvent.click(custom);
+ expect(resume).toBeDisabled();
+ fireEvent.click(bulk);
+ expect(resume).toBeEnabled();
 });
 
 test('Demo follower opts into broker-backed copying with saved settings and may pause',async()=>{
@@ -391,6 +412,7 @@ test('bulk workspace selects a registered master, binds the token consent to its
   throw Error('unexpected endpoint');
  });
  render(<CopyTrading accountId='VRTC123' authorized onLogin={jest.fn()}/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Copy a trader'}));
  await screen.findByRole('button',{name:'Select master'});
  expect(screen.queryByLabelText('Deriv trade token')).not.toBeInTheDocument();
  fireEvent.click(screen.getByRole('button',{name:'Select master'}));
@@ -398,6 +420,9 @@ test('bulk workspace selects a registered master, binds the token consent to its
  fireEvent.click(screen.getByRole('checkbox',{name:/I consent.*DOTMASTER/}));
  fireEvent.click(screen.getByRole('button',{name:'Register authorisation'}));
  await screen.findByText(/You are registered to follow/);
+ fireEvent.click(screen.getByRole('button',{name:'Personal trading'}));
+ expect(screen.getByText(/Incoming copies/)).toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button',{name:'My trader'}));
  const [,opts]=global.fetch.mock.calls.find(([url])=>url==='/api/copy-trading/enroll');
  expect(JSON.parse(opts.body)).toEqual({accountId:'VRTC123',accountType:'demo',masterAccountId:'DOTMASTER',pat:'fixture-pat-only',consent:{accepted:true,version:'copy-trading-consent-v1',accountId:'VRTC123',accountType:'demo',masterAccountId:'DOTMASTER'}});
  expect(screen.queryByRole('button',{name:'Become a master'})).not.toBeInTheDocument();
@@ -411,4 +436,22 @@ test('bulk profile management disabled does not fetch a directory or request a t
  await screen.findByText('Copy trading registration is not enabled on this website.');
  expect(global.fetch).toHaveBeenCalledTimes(1);
  expect(screen.queryByLabelText('Deriv trade token')).not.toBeInTheDocument();
+});
+
+test('bulk navigation opens personal tools without registering a master, authorising copies or buying',async()=>{
+ const open=jest.fn();
+ global.fetch.mockResolvedValueOnce({ok:true,json:async()=>({...role('follower'),provider:'bulk',managementEnabled:true})});
+ global.fetch.mockResolvedValueOnce({ok:true,json:async()=>({success:true,executionEnabled:false,workspace:{
+  accountId:'VRTC123',accountType:'demo',currency:'USD',profile:null,relationship:null,masters:[],offset:0,hasMore:false,
+ }})});
+ render(<CopyTrading accountId='VRTC123' authorized onLogin={jest.fn()} onOpenTrader={open}/>);
+ expect(await screen.findByRole('button',{name:'Personal trading'})).toHaveAttribute('aria-pressed','true');
+ for(const label of ['Custom Trader','Bulk Trader','Manual Trader'])fireEvent.click(screen.getByRole('button',{name:label}));
+ expect(open.mock.calls).toEqual([['custom'],['bulk'],['manual']]);
+ fireEvent.click(screen.getByRole('button',{name:'Become a master'}));
+ expect(screen.getByRole('button',{name:'Register as master'})).toBeDisabled();
+ fireEvent.click(screen.getByRole('button',{name:'Copy a trader'}));
+ expect(screen.getByText(/No masters are accepting/)).toBeInTheDocument();
+ expect(screen.queryByLabelText('Deriv trade token')).not.toBeInTheDocument();
+ expect(global.fetch).toHaveBeenCalledTimes(2);
 });

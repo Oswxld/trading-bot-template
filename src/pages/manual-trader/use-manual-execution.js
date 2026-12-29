@@ -1,3 +1,4 @@
+import { tradingRoute } from '../copy-trading/broadcast-session.mjs';
 import {useEffect,useRef,useState} from 'react';
 import {api_base} from '@/external/bot-skeleton';
 import {DerivWSAccountsService} from '@/services/derivws-accounts.service';
@@ -60,8 +61,9 @@ export function useManualExecution({id,simulated,client}){
             // an unresolved record. The shared engine takes the account lock.
             const rows=readManualRecords(localStorage,id,simulated);
             if(hasUnresolvedManualTrade(rows))throw Error('Outstanding trade: check your Deriv account statement.');
-            const routeRequired=requiresManualMasterRoute({enabled:process.env.PUBLIC_MANUAL_MASTER_ROUTING_ENABLED,realEnabled:process.env.PUBLIC_MANUAL_REAL_MASTER_ROUTING_ENABLED,simulated,mode});
-            const resolvePurchaseRoute=routeRequired?({canSend})=>resolveManualPurchaseRoute({accountId:id,mode,canSend,getSessionToken:()=>OAuthTokenExchangeService.getAccessToken()}):undefined;
+            const routing=tradingRoute('manual', id,mode,()=>OAuthTokenExchangeService.getAccessToken(),simulated);
+            const routeRequired=requiresManualMasterRoute({...routing,simulated,mode});
+            const resolvePurchaseRoute=routeRequired?({canSend})=>resolveManualPurchaseRoute({accountId:id,mode,broadcast:routing.broadcast,canSend,getSessionToken:()=>OAuthTokenExchangeService.getAccessToken()}):undefined;
             const result=await executeManualTrade({...order,api,accountId:id,currency,simulated,records:rows,localId:globalThis.crypto.randomUUID(),
                 identitySafe:()=>activeIdentity(id,simulated,api,socket,currency),
                 canPurchase:()=>mounted.current,

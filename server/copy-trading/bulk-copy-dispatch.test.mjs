@@ -96,7 +96,8 @@ import {MASTER_ORDER_CLAIM,REAL_MASTER_ORDER_CLAIM} from './master-order-claim.m
 import {DEMO_COPY_CANDIDATES,DEMO_COPY_OPEN,DEMO_COPY_RESERVE,DEMO_COPY_CREDENTIAL,DEMO_COPY_CURRENT,DEMO_COPY_RECEIPT} from './demo-copy-orders.mjs';
 import {REAL_COPY_CANDIDATES,REAL_COPY_OPEN,REAL_COPY_RESERVE,REAL_COPY_CREDENTIAL,REAL_COPY_CURRENT,REAL_COPY_RECEIPT} from './real-copy-orders.mjs';
 import {sealFollowerCredential} from './credential-vault.mjs';
-for(const mode of ['demo','real'])test(mode+' actual server endpoint uses registered master, encrypted follower and Bulk Purchase instead of old dispatch',async()=>{
+for(const mode of ['demo','real'])for(const streaming of [false,true])test(mode+' registered master and encrypted follower via Bulk Purchase '+(streaming?'with an early receipt':'with JSON'),{timeout:4000},async()=>{
+ const hold=Promise.withResolvers(),entered=Promise.withResolvers();
  const env={...base,COPY_TRADING_CREDENTIAL_KEY:Buffer.alloc(32,42).toString('base64')};
  const recordId='22222222-2222-4222-8222-222222222222',orderId='33333333-3333-4333-8333-333333333333';
  const frames=[],bulk=[],claims=new Set();
@@ -125,6 +126,7 @@ for(const mode of ['demo','real'])test(mode+' actual server endpoint uses regist
   if(url.endsWith('/otp'))return Response.json({data:{url:'wss://api.derivws.com/trading/v1/options/ws/'+mode+'?otp='+(url.includes('/FOLLOWER/')?'follower':'master')}});
   assert.equal(url,'https://api.derivws.com/trading/v1/options/contracts/bulk-purchase/'+mode);
   const body=JSON.parse(opts.body);bulk.push(body);
+  if(streaming){entered.resolve();await hold.promise;}
   return Response.json({data:{transactions:[{account_id:'FOLLOWER',contract_id:124,transaction_id:457,buy_price:.75}]}});
  };
  const scoped=await verifyBulkMasterContext({env,query,accountId:'MASTER',mode,accessToken:'fixture-master',fetcher});
@@ -148,11 +150,45 @@ for(const mode of ['demo','real'])test(mode+' actual server endpoint uses regist
  assert.equal(role.role,'master');assert.equal(role[mode==='demo'?'manualMasterOrderEnabled':'manualRealMasterOrderEnabled'],true);
  const body={accountId:'MASTER',accountType:mode,simulated:false,operationId:orderId,payload:{buy:'1',price:.5,parameters:{amount:.5,basis:'stake',contract_type:'DIGITOVER',currency:'USD',duration:1,duration_unit:'t',underlying_symbol:'R_100',barrier:'7'}}};
  const handler=mode==='demo'?createManualMasterOrderHandler(deps):createRealMasterOrderHandler(deps),path=mode==='demo'?'manual-master-order':'real-master-order';
- const response=await handler(req(path,body));assert.equal(response.status,200);
- const out=await response.json();assert.equal(out[mode+'Copy'].confirmed,1,JSON.stringify({out,frames,bulk:bulk.length,saved}));
+ const request=revision=>{
+  const r=req(path,body);
+  if(streaming)r.headers.set('Accept','application/x-ndjson');
+  if(revision!==undefined)r.headers.set('X-Broadcast-Revision',revision);
+  return r;
+ };
+ for(const revision of [undefined,'0','2','01']){
+  const stale=await handler(request(revision));
+  assert.equal(stale.status,409);
+  assert.equal((await stale.json()).code,'BROADCAST_CHANGED');
+ }
+ assert.equal(claims.size,0);assert.equal(frames.length,0);assert.equal(bulk.length,0);
+ const response=await handler(request('1'));assert.equal(response.status,200);
+ if(streaming){
+  const reader=response.body.getReader(),decode=new TextDecoder();
+  try{
+   await entered.promise;
+   const first=JSON.parse(decode.decode((await reader.read()).value));
+   assert.equal(first.type,'master_receipt');
+   assert.equal(first.operationId,orderId);
+   assert.equal(first.brokerContractVerified,false);
+   assert.equal(first.contractId,'123');
+   assert.equal(saved,0);
+   assert.equal((await handler(request('1'))).status,503);
+   assert.equal(bulk.length,1);
+  }finally{hold.resolve();}
+  const final=JSON.parse(decode.decode((await reader.read()).value));
+  assert.equal(final.type,'copy_result');
+  assert.equal(final.operationId,orderId);
+  assert.equal(final.confirmed,1);
+  assert.equal(final.brokerContractVerified,true);
+  assert.doesNotMatch(JSON.stringify(final),/fixture-|FOLLOWER|credential/);
+  assert.equal((await reader.read()).done,true);
+ }else{
+  const out=await response.json();assert.equal(out[mode+'Copy'].confirmed,1,JSON.stringify({out,frames,bulk:bulk.length,saved}));
+ }
  assert.equal(saved,1);assert.equal(bulk.length,1);assert.equal(bulk[0].contract_parameters.amount,.75);
  assert.deepEqual(bulk[0].accounts,[{account_id:'FOLLOWER',token:'fixture-follower'}]);
  assert.equal(frames.filter(x=>x.r.buy).length,1);
  assert.equal(frames.filter(x=>x.other&&x.r.buy).length,0);
- assert.equal((await handler(req(path,body))).status,503);assert.equal(bulk.length,1);
+ assert.equal((await handler(request('1'))).status,503);assert.equal(bulk.length,1);
 });

@@ -81,3 +81,42 @@ test('lost purchase response is not retried or returned as success',async()=>{
  assert.equal((await run(req())).status,503);
  assert.equal(f.frames.filter(r=>r.buy).length,1);
 });
+
+function streamRequest() {
+    const request = req();
+    request.headers.set('Accept', 'application/x-ndjson');
+    request.headers.set('X-Broadcast-Revision', '0');
+    return request;
+}
+test('demo sends one sanitized buy receipt then a separate copy result, never an early duplicate', async () => {
+    const f = fixture();
+    const run = createManualMasterOrderHandler({ ...f.deps, env: { ...env,
+        COPY_TRADING_DEMO_CONTROLS: 'true', COPY_TRADING_DEMO_ORDER_DISPATCH: 'true' } });
+    const response = await run(streamRequest());
+    assert.match(response.headers.get('content-type'), /^application\/x-ndjson/);
+    const text = await response.text();
+    assert.doesNotMatch(text, /fixture-token|credential|Bearer|accessToken|wss:/i);
+    const records = text.trim().split('\n').map(line => JSON.parse(line));
+    assert.equal(records.length, 2);
+    assert.deepEqual(records[0], { type: 'master_receipt', success: true, operationId: body.operationId,
+        accountId: 'DOT100', accountType: 'demo', currency: 'USD', buyPrice: .5, contractId: '123', transactionId: '456',
+        purchaseResponseCorrelated: true, brokerContractVerified: false, retryAllowed: false, copyExecutionAuthorized: false });
+    assert.equal(records[1].type, 'copy_result');
+    assert.equal(records[1].operationId, body.operationId);
+    const duplicate = await run(streamRequest());
+    assert.equal(duplicate.status, 503);
+    assert.equal((await duplicate.json()).retryAllowed, false);
+    assert.equal(f.frames.filter(frame => frame.buy).length, 1);
+});
+test('unconfirmed demo orders and stale broadcasts keep ordinary error responses', async () => {
+    for (const options of [{ missing: true }, { claimFailure: true }, { owner: false }, { currency: 'EUR' }, {}]) {
+        const f = fixture(options);
+        const request = streamRequest();
+        if (!Object.keys(options).length) request.headers.set('X-Broadcast-Revision', '3');
+        const response = await createManualMasterOrderHandler(f.deps)(request);
+        assert.equal(response.ok, false);
+        assert.match(response.headers.get('content-type'), /^application\/json/);
+        assert.equal((await response.json()).retryAllowed, false);
+        assert.equal(f.frames.filter(frame => frame.buy).length, options.missing ? 1 : 0);
+    }
+});

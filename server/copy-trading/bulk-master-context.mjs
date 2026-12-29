@@ -1,8 +1,13 @@
 // Server-only master context, bound to a verified site and broker account.
+import {createHash} from 'node:crypto';
 import {bulkManagementEnabled,bulkProfileIdentity,readBulkProfile,readBulkRelationship} from './bulk-profile-store.mjs';
 import {verifyBulkSite} from './bulk-site-registry.mjs';
 import {verifyFollowerAccountOwnership} from './follower-account-ownership.mjs';
 const scopes=new WeakMap();
+// Only the specific server-created environment for one order can consume
+// the ownership result. Dashboard, follower and other scopes never inherit it.
+const orderChecks = new WeakMap();
+const tokenId = token => createHash('sha256').update(token).digest('hex');
 const fail=()=>Object.assign(Error('BULK_MASTER_UNVERIFIED'),{code:'BULK_MASTER_UNVERIFIED'});
 export const BULK_MASTER_READ=`select account_id,account_type,currency,active from copy_trading_private.master_profiles
  where tenant_role=session_user and account_id=$1 and account_type=$2`;
@@ -18,14 +23,37 @@ async function registered(query,accountId,mode,currency){
  if(r.account_id!==accountId||r.account_type!==mode||r.currency!==currency||typeof r.active!=='boolean')throw fail();
  return r.active;
 }
-export async function verifyBulkMasterContext({env,query,accountId,mode,accessToken,fetcher=fetch}){
+export async function verifyBulkMasterContext({env,query,accountId,mode,accessToken,fetcher=fetch,operationId,revision}){
  if(!bulkModeEnabled(env,mode))throw fail();
  const site=await verifyBulkSite({env,query});
  const {currency}=await verifyFollowerAccountOwnership({accountId,accountType:mode,accessToken},{fetcher,requireCurrency:true});
+ const verifiedAt=Date.now();
  if(!await registered(query,accountId,mode,currency))throw fail();
  const scoped=Object.freeze({...env});
  scopes.set(scoped,Object.freeze({kind:'master',site,accountId,mode,currency}));
+ if(operationId && typeof revision === 'string' && /^[1-9]\d{0,9}$/.test(revision)) {
+  orderChecks.set(scoped, { operationId, revision, tokenId: tokenId(accessToken), verifiedAt });
+ }
  return scoped;
+}
+
+export async function verifyMasterOrderAccount({env, accountId, accountType, accessToken, operationId, fetcher}) {
+ const check = orderChecks.get(env);
+ if (!check) return verifyFollowerAccountOwnership({accountId, accountType, accessToken}, {fetcher, requireCurrency:true});
+ orderChecks.delete(env);
+ const scope = bulkMasterScope(env);
+ if (!scope || scope.accountId !== accountId || scope.mode !== accountType ||
+     operationId !== check.operationId || tokenId(accessToken) !== check.tokenId) throw fail();
+ const age = Date.now() - check.verifiedAt;
+ if (age < 0 || age >= 2000) {
+  // A slow registry/revision lookup must not turn into a stale authorization.
+  return verifyFollowerAccountOwnership({accountId, accountType, accessToken}, {fetcher, requireCurrency:true});
+ }
+ const reuse = env.COPY_TRADING_WARM_MASTER_SESSIONS !== 'false' && env.COPY_TRADING_WARM_BROKER_SESSIONS !== 'false';
+ const sessionKey = reuse ? createHash('sha256').update(JSON.stringify([
+  scope.site, scope.accountId, scope.mode, scope.currency, check.revision, check.tokenId,
+ ])).digest('hex') : undefined;
+ return {currency:scope.currency, sessionKey};
 }
 export async function bulkMasterCurrent(env,query){
  const scope=bulkMasterScope(env);

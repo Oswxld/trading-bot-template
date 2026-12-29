@@ -1,4 +1,6 @@
+import {broadcasts} from './broadcast-session.mjs';
 import React,{useEffect,useRef,useState} from 'react';
+import {Icon, PersonalPanel, WorkspaceNavigation} from './workspace-navigation';
 import MasterConsole from './master-console';
 import FollowerConsole from './follower-console';
 
@@ -18,7 +20,9 @@ export function parseBulkWorkspace(data,accountId,mode){
  (w.profile?.active&&w.relationship)||w.masters.some(m=>!validMaster(m,mode)||!m.active||!m.acceptingFollowers))return null;
  return w;
 }
-export default function BulkCopyWorkspace({accountId,accountType,managementEnabled,copyModeConfigured,enrollmentEnabled,dashboardEnabled,getSessionToken,refreshRole}){
+export default function BulkCopyWorkspace({accountId,accountType,managementEnabled,copyModeConfigured,enrollmentEnabled,dashboardEnabled,getSessionToken,refreshRole,onOpenTrader}){
+ const [page,setPage]=useState(null);
+ const [confirmLeave,setConfirmLeave]=useState(false);
  const [workspace,setWorkspace]=useState(null),[selection,setSelection]=useState(null),[search,setSearch]=useState(''),[query,setQuery]=useState(''),
  [name,setName]=useState(''),[listing,setListing]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const pending=useRef(null),tokenRef=useRef(getSessionToken),roleRef=useRef(refreshRole);
@@ -43,10 +47,14 @@ export default function BulkCopyWorkspace({accountId,accountType,managementEnabl
    if(action==='read'){
     const w=parseBulkWorkspace(data,accountId,accountType);if(!w)throw Error('Unverified profile response.');
     setWorkspace(w);setName(w.profile?.displayName??'');setListing(w.profile?.acceptingFollowers===true);
-    if(w.relationship||w.profile?.active)setSelection(null);
+    setSelection(null);
+    setConfirmLeave(false);
+    // An existing role determines the initial view. Switching views never changes that role.
+    setPage(current=>current??(w.profile?.active?'master':w.relationship?'follow':'personal'));
    }else{
     const p=data?.workspace?.profile;
     if(data?.success!==true||data.executionEnabled!==false||!validMaster(p,accountType)||p.accountId!==accountId)throw Error('Profile update unconfirmed. Refresh before retrying.');
+    if(action==='deactivate'&&!p.active)broadcasts.clear(accountId);
     setWorkspace(null);roleRef.current?.();
    }
   }catch(e){
@@ -56,47 +64,120 @@ export default function BulkCopyWorkspace({accountId,accountType,managementEnabl
  const load=(offset=0,q=query)=>request('read',{search:q,offset});
  useEffect(()=>{if(managementEnabled)void load(0,'');},[managementEnabled,accountId,accountType]);
  if(!managementEnabled)return <section className='ct-card ct-gate'><h1>Copy Trading</h1><p>Copy trading registration is not enabled on this website.</p></section>;
- const profile=workspace?.profile,relationship=workspace?.relationship,master=relationship?.master??selection;
- return <>
-  <section className='ct-card'>
-   <header className='ct-section-header'><div><h1>Copy Trading</h1><p><span className='ct-account'>{accountId}</span> · {accountType.toUpperCase()}</p></div><button type='button' disabled={busy} onClick={()=>load(workspace?.offset??0)}>{busy?'Working…':'Refresh'}</button></header>
-   {error&&<p role='alert'>{error}</p>}
-   {!workspace&&!error&&<p role='status'>Loading your copy trading profile…</p>}
-   {workspace&&profile?.active&&<>
-    <h2>Master profile</h2>
-    <form className='ct-enrollment' onSubmit={e=>{e.preventDefault();void request('update',{displayName:name.trim(),acceptingFollowers:listing});}}>
-     <label>Display name<input value={name} maxLength={80} required disabled={busy} onChange={e=>setName(e.target.value)}/></label>
-     <label className='ct-consent'><input type='checkbox' checked={listing} disabled={busy} onChange={e=>setListing(e.target.checked)}/><span>Accept new followers in this website's {accountType} master directory.</span></label>
-     <div className='ct-controls'><button className='ct-primary' type='submit' disabled={busy||!name.trim()}>Save profile</button><button type='button' disabled={busy} onClick={()=>request('deactivate')}>Leave master role</button></div>
-     <p className='ct-muted'>Stop your trading bots and broadcasting before leaving the master role. Closing enrollment does not stop existing followers.</p>
-    </form>
-   </>}
-   {workspace&&!profile?.active&&!relationship&&<>
-    <h2>Become a master</h2>
-    <form className='ct-enrollment' onSubmit={e=>{e.preventDefault();void request('register',{displayName:name.trim()});}}>
-     <label>Master display name<input required maxLength={80} value={name} disabled={busy} onChange={e=>setName(e.target.value)} placeholder='Your trading name'/></label>
-     <button className='ct-primary' type='submit' disabled={busy||!name.trim()}>Become a master</button>
-     <p className='ct-muted'>Stop any running bots before registering. Registration does not start broadcasting.</p>
-    </form>
-   </>}
-   {relationship&&<p>You are registered to follow <strong>{relationship.master.displayName}</strong>. Revoke that authorisation before choosing a different master or becoming a master.</p>}
-  </section>
-  {workspace&&profile?.active&&<MasterConsole accountId={accountId} accountType={accountType} dashboardEnabled={dashboardEnabled} getSessionToken={getSessionToken}/>}
-  {workspace&&!profile?.active&&!relationship&&<section className='ct-card'>
-   <header className='ct-section-header'><h2>Choose a master to follow</h2></header>
-   <form className='ct-tools' onSubmit={e=>{e.preventDefault();setQuery(search.trim());void load(0,search.trim());}}>
-    <input type='search' aria-label='Find masters' placeholder='Name or account ID' value={search} maxLength={128} onChange={e=>setSearch(e.target.value)}/><button type='submit' disabled={busy}>Search</button>
-   </form>
-   <div className='ct-table-scroll'><table><thead><tr><th>Master</th><th>Account</th><th>Action</th></tr></thead><tbody>
-    {workspace.masters.filter(m=>m.accountId!==accountId).map(m=><tr key={m.masterId}><td>{m.displayName}{m.isDefault&&<span className='ct-badge'>Official</span>}</td><td>{m.accountId}</td><td><button type='button' disabled={busy} onClick={()=>setSelection(m)}>{selection?.masterId===m.masterId?'Selected':'Select master'}</button></td></tr>)}
-    {!workspace.masters.some(m=>m.accountId!==accountId)&&<tr><td colSpan={3}>No masters accepting followers on this website.</td></tr>}
-   </tbody></table></div>
-   <div className='ct-controls'><button type='button' disabled={busy||workspace.offset===0} onClick={()=>load(Math.max(0,workspace.offset-25))}>Previous</button><button type='button' disabled={busy||!workspace.hasMore} onClick={()=>load(workspace.offset+25)}>Next</button></div>
-  </section>}
-  {workspace&&!profile?.active&&master&&<FollowerConsole key={master.masterId+':'+(relationship?.recordId??'new')} accountId={accountId} accountType={accountType}
-   masterAccountId={master.accountId} masterName={master.displayName} initialRecordId={relationship?.recordId??null}
-   enrollmentEnabled={enrollmentEnabled&&master.active&&master.acceptingFollowers}
-   dashboardEnabled={dashboardEnabled&&!!relationship} activationAvailable={copyModeConfigured&&master.active} getSessionToken={getSessionToken}
-   onEnrollmentChanged={()=>{setSelection(null);void load(workspace.offset??0);}}/>}
- </>;
+ const profile=workspace?.profile;
+ const registered=!!profile?.active;
+ const relationship=workspace?.relationship;
+ const master=relationship?.master??selection;
+ const directory=workspace?.masters.filter(item=>item.accountId!==accountId)??[];
+ const view=page??'personal';
+ function changeView(next){
+  if(next===view||busy)return;
+  setSelection(null);
+  setConfirmLeave(false);
+  setPage(next);
+ }
+ const account={accountId,accountType,getSessionToken};
+ const profileForm=<form className='ct-enrollment ct-profile-form' onSubmit={e=>{
+  e.preventDefault();
+  if(!name.trim()||confirmLeave)return;
+  void request(registered?'update':'register',{displayName:name.trim(),...(registered?{acceptingFollowers:listing}:{})});
+ }}>
+  <label>Master display name
+   <input type='text' required maxLength={80} placeholder='Your trading name' value={name} disabled={busy} onChange={e=>setName(e.target.value)}/>
+  </label>
+  {registered&&<label className='ct-consent'>
+   <input type='checkbox' checked={listing} disabled={busy} onChange={e=>setListing(e.target.checked)}/>
+   <span>Accept new followers in the {accountType} directory. Existing followers keep their access if you close enrollment.</span>
+  </label>}
+  <div className='ct-controls'>
+   <button className='ct-primary' type='submit' disabled={busy||!name.trim()||confirmLeave}>{registered?'Save profile':'Register as master'}</button>
+   {registered&&!confirmLeave&&<button type='button' disabled={busy} onClick={()=>setConfirmLeave(true)}>Leave master role</button>}
+  </div>
+  {confirmLeave&&<div className='ct-revoke-confirm'>
+   <p>Stop your bots and broadcast before leaving. Your profile will no longer be available to followers.</p>
+   <div className='ct-controls'>
+    <button type='button' className='ct-danger' disabled={busy} onClick={()=>request('deactivate')}>Confirm leaving</button>
+    <button type='button' disabled={busy} onClick={()=>setConfirmLeave(false)}>Cancel</button>
+   </div>
+  </div>}
+ </form>;
+
+ return <div className='ct-hub'>
+  <header className='ct-heading'>
+   <h1>Copy Trading</h1>
+   <div className='ct-ident'>
+    <span className={'ct-pill ct-'+accountType}>{accountType.toUpperCase()}</span>
+    <span className='ct-account'>{accountId}</span>
+    <button aria-label='Refresh profile' title='Refresh profile' type='button' disabled={busy} onClick={()=>load(workspace?.offset??0)}>
+     <Icon name='refresh'/>
+    </button>
+   </div>
+  </header>
+  {error&&<p role='alert'>{error}</p>}
+  {!workspace&&!error&&<p role='status'>Loading your copy trading profile…</p>}
+  {workspace&&<>
+   <WorkspaceNavigation view={view} onView={changeView} registered={registered} following={!!relationship} busy={busy}/>
+   {view==='personal'&&<PersonalPanel {...account} onView={changeView} following={relationship?.master.displayName} onOpenTrader={onOpenTrader}/>}
+   {view==='master'&&relationship&&<section className='ct-card ct-switch'>
+    <h2>You’re following {relationship.master.displayName}</h2>
+    <p>Revoke your follower authorisation before registering as a master. Pausing copying keeps the authorisation in place.</p>
+    <button type='button' onClick={()=>changeView('follow')}>Manage authorisation</button>
+   </section>}
+   {view==='master'&&!relationship&&!registered&&<section className='ct-card ct-registration'>
+    <div>
+     <h2>Create your master profile</h2>
+     <p>Stop any running bots first. Registration alone won’t broadcast your trades.</p>
+     {profileForm}
+    </div>
+    <aside>
+     <h2>How broadcasting works</h2>
+     <ol>
+      <li>Choose the name followers will see.</li>
+      <li>Open enrollment when you’re ready to accept followers.</li>
+      <li>Start broadcasting from this tab. Followers must authorise copying separately.</li>
+     </ol>
+    </aside>
+   </section>}
+   {registered&&<div className='ct-pane' hidden={view!=='master'}>
+    <details className='ct-card ct-profile'>
+     <summary>Master profile <span>{profile.displayName}</span><small>{profile.acceptingFollowers?'Enrollment open':'Enrollment closed'}</small></summary>
+     {profileForm}
+    </details>
+    <MasterConsole {...account} dashboardEnabled={dashboardEnabled}/>
+   </div>}
+   {view==='follow'&&registered&&<section className='ct-card ct-switch'>
+    <h2>This account is a master</h2>
+    <p>Stop broadcasting and leave the master role before following another trader.</p>
+    <button type='button' onClick={()=>changeView('master')}>Manage master profile</button>
+   </section>}
+   {view==='follow'&&!registered&&!master&&<section className='ct-card ct-directory'>
+    <header className='ct-section-header'>
+     <div><h2>Choose a master to follow</h2><p className='ct-muted'>Selecting a trader opens setup. Copying requires your approval.</p></div>
+     <form className='ct-tools' onSubmit={e=>{e.preventDefault();setQuery(search.trim());void load(0,search.trim());}}>
+      <input type='search' aria-label='Find masters' placeholder='Name or account ID' value={search} maxLength={128} onChange={e=>setSearch(e.target.value)}/>
+      <button type='submit' disabled={busy}>Search</button>
+     </form>
+    </header>
+    {directory.map(m=><div className='ct-person' key={m.masterId}>
+     <span className='ct-mark' aria-hidden='true'>{m.displayName.slice(0,1).toUpperCase()}</span>
+     <div><strong>{m.displayName}</strong>{m.isDefault&&<span className='ct-badge'>Official</span>}<p className='ct-account'>{m.accountId}</p></div>
+     <button type='button' disabled={busy} onClick={()=>setSelection(m)}>Select master</button>
+    </div>)}
+    {!directory.length&&<div className='ct-empty' role='status'>{query?'No matching masters. Try another name or account ID.':'No masters are accepting followers on this page.'}</div>}
+    {(workspace.offset>0||workspace.hasMore)&&<div className='ct-controls'>
+     <button type='button' disabled={busy||workspace.offset===0} onClick={()=>load(Math.max(0,workspace.offset-25))}>Previous</button>
+     <button type='button' disabled={busy||!workspace.hasMore} onClick={()=>load(workspace.offset+25)}>Next</button>
+    </div>}
+   </section>}
+   {!registered&&master&&<div className='ct-pane' hidden={view!=='follow'}>
+    {!relationship&&<button type='button' className='ct-back' disabled={busy} onClick={()=>setSelection(null)}>← Back to traders</button>}
+    {relationship&&<p>You are registered to follow <strong>{master.displayName}</strong>. Check your copying permission below.</p>}
+    <FollowerConsole {...account} key={master.masterId+':'+(relationship?.recordId??'new')}
+     masterAccountId={master.accountId} masterName={master.displayName} initialRecordId={relationship?.recordId??null}
+     enrollmentEnabled={enrollmentEnabled&&master.active&&master.acceptingFollowers}
+     dashboardEnabled={dashboardEnabled&&!!relationship} activationAvailable={copyModeConfigured&&master.active}
+     onEnrollmentChanged={()=>{setSelection(null);void load(workspace.offset??0);}}/>
+   </div>}
+  </>}
+ </div>;
 }

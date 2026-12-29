@@ -1,3 +1,5 @@
+import {withMasterReceipt} from '../../server/copy-trading/master-receipt-stream.mjs';
+import {matchesBroadcastRevision} from '../../server/copy-trading/broker-master-broadcast.mjs';
 // Real master endpoint: explicit user-initiated order; server-only follower path.
 import {isApprovedIdentityRequest} from '../../server/third-party/identity-origin.mjs';
 import {bulkModeEnabled,verifyBulkMasterContext} from '../../server/copy-trading/bulk-master-context.mjs';
@@ -29,7 +31,7 @@ async function readBody(request){
 }
 
 export function createRealMasterOrderHandler({env=process.env,fetcher=fetch,makeDatabase,socketFactory,clock,timeoutMs}={}){
- return async request=>{
+ return withMasterReceipt(async (request,forOrder)=>{
   if(request.method!=='POST')return fail('METHOD_NOT_ALLOWED',405);
   const url=new URL(request.url);
   if(url.pathname!=='/api/copy-trading/real-master-order'||url.search||!isApprovedIdentityRequest(request,env))return fail('FORBIDDEN',403);
@@ -53,11 +55,14 @@ export function createRealMasterOrderHandler({env=process.env,fetcher=fetch,make
   try{
    const factory=makeDatabase??(await import('../../server/copy-trading/production-credential-database.mjs')).createProductionCredentialDatabase;
    db=factory({env,reuseClient:true});
-   const scopedEnv=bulk?await verifyBulkMasterContext({env,query:db.query,accountId:body.accountId,mode:'real',accessToken,fetcher}):env;
-   // The transport independently verifies broker ownership/currency and claims
+   const revision=request.headers.get('x-broadcast-revision');
+   const scopedEnv=bulk?await verifyBulkMasterContext({env,query:db.query,accountId:body.accountId,mode:'real',accessToken,fetcher,operationId,revision}):env;
+   if(!await matchesBroadcastRevision({env:scopedEnv,query:db.query,mode:'real',revision}))
+    return fail('BROADCAST_CHANGED',409,{operationId});
+   // The transport consumes this order’s verified ownership and claims
    // the operation ID in the restricted database before any buy is sent.
    const claimMasterOrder=createRealMasterOrderClaim({env:scopedEnv,query:db.query});
-   const result=await executeServerMasterRealOrder(order,{env:scopedEnv,fetcher,claimMasterOrder,query:db.query,getAccessToken:()=>accessToken,socketFactory,clock,timeoutMs});
+   const result=await executeServerMasterRealOrder(order,{env:scopedEnv,fetcher,claimMasterOrder,query:db.query,getAccessToken:()=>accessToken,onPurchase:forOrder?.(order),socketFactory,clock,timeoutMs});
    // Claim conflicts or transport failures may correspond to an earlier buy.
    // Never advertise a retry or provide a browser-socket fallback instruction.
    if(order.entry&&result.state==='entry_stale'&&result.operationId===operationId)return respond({success:false,code:'MASTER_ENTRY_STALE',
@@ -75,6 +80,6 @@ export function createRealMasterOrderHandler({env=process.env,fetcher=fetch,make
    if(['FOLLOWER_ACCOUNT_NOT_VERIFIED','BULK_MASTER_UNVERIFIED'].includes(e?.code))return fail('REAL_MASTER_REQUIRED',403,{operationId});
    return fail('MASTER_PURCHASE_UNCONFIRMED',503,{operationId});
   }finally{try{await db?.close?.();}catch{}}
- };
+ });
 }
 export default {fetch:createRealMasterOrderHandler()};

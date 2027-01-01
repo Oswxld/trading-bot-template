@@ -1,3 +1,5 @@
+import { connectBotReports } from '@/services/bot-report-recovery';
+import { isAdminTestActive } from '@/services/admin-test-kit';
 import React, { useEffect } from 'react';
 import { observer } from 'mobx-react-lite';
 import { ToastContainer } from 'react-toastify';
@@ -6,7 +8,7 @@ import useLiveChat from '@/components/chat/useLiveChat';
 import ChunkLoader from '@/components/loader/chunk-loader';
 import { getUrlBase } from '@/components/shared';
 import TransactionDetailsModal from '@/components/transaction-details';
-import { api_base, ApiHelpers, ServerTime } from '@/external/bot-skeleton';
+import { api_base, ApiHelpers, ServerTime, observer as botObserver } from '@/external/bot-skeleton';
 import { CONNECTION_STATUS } from '@/external/bot-skeleton/services/api/observables/connection-status-stream';
 import { useApiBase } from '@/hooks/useApiBase';
 import useDevMode from '@/hooks/useDevMode';
@@ -33,10 +35,7 @@ const AppContent = observer(() => {
     const { app, transactions, common, client } = store;
     const { is_dark_mode_on } = useThemeSwitcher();
 
-    const { recovered_transactions, recoverPendingContracts } = transactions;
-    const is_subscribed_to_msg_listener = React.useRef(false);
-    const msg_listener = React.useRef(null);
-    const { connectionStatus } = useApiBase();
+    const { connectionStatus, isAuthorized, isAuthorizing, activeLoginid } = useApiBase();
 
     // Initialize dev mode keyboard shortcuts
     useDevMode();
@@ -74,40 +73,32 @@ const AppContent = observer(() => {
         html?.setAttribute('dir', current_language.toLowerCase() === 'ar' ? 'rtl' : 'ltr');
     }, [current_language, html]);
 
-    const handleMessage = React.useCallback(
-        ({ data }) => {
-            if (data?.msg_type === 'proposal_open_contract' && !data?.error) {
-                const { proposal_open_contract } = data;
-                if (
-                    proposal_open_contract?.status !== 'open' &&
-                    !recovered_transactions?.includes(proposal_open_contract?.contract_id)
-                ) {
-                    recoverPendingContracts(proposal_open_contract);
-                }
-            }
-        },
-        [recovered_transactions, recoverPendingContracts]
-    );
-
     React.useEffect(() => {
         setSmartChartsPublicPath(getUrlBase('/js/smartcharts/'));
     }, []);
 
     React.useEffect(() => {
-        // Check if api is initialized and then subscribe to the api messages
-        // Also we should only subscribe to the messages once user is logged in
-        // And is not already subscribed to the messages
-        if (!is_subscribed_to_msg_listener.current && client.is_logged_in && is_api_initialized && api_base?.api) {
-            is_subscribed_to_msg_listener.current = true;
-            msg_listener.current = api_base.api.onMessage()?.subscribe(handleMessage);
+        const api = api_base.api;
+        const account = client.loginid;
+        if (!is_api_initialized || !api || !account || !client.is_logged_in) return;
+        if (isAdminTestActive()) {
+            const subscription = api.onMessage().subscribe(({ data }) => {
+                if (data?.msg_type === 'proposal_open_contract' && data.proposal_open_contract?.is_sold) {
+                    transactions.recoverAdminTestReports();
+                }
+            });
+            return () => subscription.unsubscribe();
         }
-        return () => {
-            if (is_subscribed_to_msg_listener.current && msg_listener.current) {
-                is_subscribed_to_msg_listener.current = false;
-                msg_listener.current.unsubscribe?.();
-            }
-        };
-    }, [is_api_initialized, client.is_logged_in, client.loginid, handleMessage, connectionStatus]);
+        if (isAuthorizing || !isAuthorized || activeLoginid !== account ||
+            connectionStatus !== CONNECTION_STATUS.OPENED) return;
+        const socket = api.connection;
+        const current = () => api_base.api === api && api.connection === socket && socket.readyState === 1 &&
+            api_base.is_authorized && !api.isAdminSimulation && !isAdminTestActive() &&
+            api_base.account_id === account && client.loginid === account &&
+            localStorage.getItem('active_loginid') === account;
+        return connectBotReports({ api, account, current, observer: botObserver, transactions });
+    }, [is_api_initialized, client, client.is_logged_in, client.loginid, transactions,
+        activeLoginid, connectionStatus, isAuthorized, isAuthorizing]);
 
     const init = () => {
         ServerTime.init(common);

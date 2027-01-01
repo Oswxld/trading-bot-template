@@ -1,3 +1,5 @@
+import { observer as globalObserver } from '../../../utils/observer';
+import { botReceipt } from './bot-receipt';
 import { tradingRoute } from '../../../../../pages/copy-trading/broadcast-session.mjs';
 import { DerivWSAccountsService } from '@/services/derivws-accounts.service';
 import { OAuthTokenExchangeService } from '@/services/oauth-token-exchange.service';
@@ -147,7 +149,11 @@ export default Engine =>
                     throw error;
                 }
                 const confirmed = recordBotMasterReceipt(localStorage, record, response?.buy);
-                if (!running()) return; // Receipt survives Stop/account navigation.
+                if (!running()) {
+                    // A late receipt is evidence of a purchase, never a reason to restart.
+                    this.reportReceipt(response.buy, contract_type, api);
+                    return;
+                }
                 this.masterReceipt = confirmed;
                 this.masterIdentity = identity;
                 this.handlePurchaseSuccess(response, contract_type);
@@ -178,8 +184,25 @@ export default Engine =>
             }
         }
 
-        handlePurchaseSuccess(response, contract_type) {
+        reportReceipt(buy, type, owner) {
+            if (!owner || owner.isAdminSimulation || isAdminTestActive()) return;
+            const receipt = botReceipt(buy, this.accountInfo, this.tradeOptions, type);
+            if (!receipt) return;
+            this.botReceipt = receipt;
+            this.receiptApi = owner;
+            // Reporting is separate from the interpreter's run/stop listeners.
+            // Never let a view error turn a confirmed buy into a retry.
+            try {
+                globalObserver.emit('bot.receipt', { receipt, engine: this, owner });
+            } catch {
+                console.warn('Bot Builder could not display the receipt. Check the Deriv statement.');
+            }
+        }
+
+        handlePurchaseSuccess(response, contract_type, owner = api_base.api) {
             const { buy } = response;
+            this.reportReceipt(buy, contract_type, owner);
+            if (!owner?.isAdminSimulation && (owner !== api_base.api || this.$scope.stopped)) return;
             contractStatus({ id: 'contract.purchase_received', data: buy.transaction_id, buy });
             this.contractId = buy.contract_id;
             this.store.dispatch(purchaseSuccessful());
@@ -196,7 +219,8 @@ export default Engine =>
         }
 
         purchaseLegacy(contract_type) {
-            const onSuccess = response => this.handlePurchaseSuccess(response, contract_type);
+            const owner = api_base.api;
+            const onSuccess = response => this.handlePurchaseSuccess(response, contract_type, owner);
 
             if (this.is_proposal_subscription_required) {
                 const { id, askPrice } = this.selectProposal(contract_type);

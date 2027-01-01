@@ -1,17 +1,17 @@
-import { action, computed, makeObservable, observable, reaction } from 'mobx';
+import { action, computed, makeObservable, observable } from 'mobx';
 import { formatDate, isEnded } from '@/components/shared';
 import { LogTypes } from '@/external/bot-skeleton';
 import { getAdminTestContracts, isAdminTestActive, markAdminTestBotReportCleared } from '@/services/admin-test-kit';
 import { ProposalOpenContract } from '@deriv/api-types';
-import { TPortfolioPosition, TStores } from '@deriv/stores/types';
+import { TStores } from '@deriv/stores/types';
 import { TContractInfo } from '../components/summary/summary-card.types';
 import { transaction_elements } from '../constants/transactions';
-import { getStoredItemsByKey, getStoredItemsByUser, setStoredItemsByKey } from '../utils/session-storage';
+import { getStoredItemsByKey, setStoredItemsByKey } from '../utils/session-storage';
 import RootStore from './root-store';
 
 type TTransaction = {
     type: string;
-    data?: string | TContractInfo;
+    data?: string | (TContractInfo & { settlement_delayed?: boolean });
 };
 
 type TElement = {
@@ -21,43 +21,33 @@ type TElement = {
 export default class TransactionsStore {
     root_store: RootStore;
     core: TStores;
-    disposeReactionsFn: () => void;
+    // Run-panel unmount keeps the account-owned report subscription alive.
+    disposeReactionsFn = () => undefined;
 
     constructor(root_store: RootStore, core: TStores) {
         this.root_store = root_store;
         this.core = core;
         this.is_transaction_details_modal_open = false;
-        this.disposeReactionsFn = this.registerReactions();
 
         makeObservable(this, {
             elements: observable,
             active_transaction_id: observable,
-            recovered_completed_transactions: observable,
-            recovered_transactions: observable,
-            is_called_proposal_open_contract: observable,
             is_transaction_details_modal_open: observable,
             transactions: computed,
             active_report_account: computed,
             onBotContractEvent: action.bound,
             pushTransaction: action.bound,
+            markSettlementDelayed: action.bound,
             recoverAdminTestReports: action.bound,
             clear: action.bound,
-            registerReactions: action.bound,
             recoverPendingContracts: action.bound,
-            updateResultsCompletedContract: action.bound,
-            sortOutPositionsBeforeAction: action.bound,
-            recoverPendingContractsById: action.bound,
         });
     }
     TRANSACTION_CACHE = 'transaction_cache';
 
-    elements: TElement = isAdminTestActive()
-        ? getStoredItemsByKey(this.TRANSACTION_CACHE, {})
-        : getStoredItemsByUser(this.TRANSACTION_CACHE, this.core?.client?.loginid, []);
+    // Hydrate the account map, not an individual row array before login.
+    elements: TElement = getStoredItemsByKey(this.TRANSACTION_CACHE, {});
     active_transaction_id: null | number = null;
-    recovered_completed_transactions: number[] = [];
-    recovered_transactions: number[] = [];
-    is_called_proposal_open_contract = false;
     is_transaction_details_modal_open = false;
 
     // OAuth-backed client state can be populated AFTER a local simulator
@@ -86,15 +76,12 @@ export default class TransactionsStore {
                 const profit = Number(contract.profit) || 0;
                 const is_completed = contract.is_completed || false;
                 const buy_price = Number(contract.buy_price) || 0;
-                const payout = isAdminTestActive()
-                    ? Number((contract as any).sell_price ?? 0)
-                    : Number(contract.payout) || Number(contract.bid_price) || 0;
-                const bid_price = Number(contract.bid_price) || 0;
+                const payout = Number(contract.sell_price ?? contract.payout ?? contract.bid_price ?? 0);
 
                 if (is_completed) {
                     if (profit > 0) {
                         stats.won_contracts += 1;
-                        stats.total_payout += payout ?? bid_price ?? 0;
+                        stats.total_payout += payout;
                     } else {
                         stats.lost_contracts += 1;
                     }
@@ -126,37 +113,38 @@ export default class TransactionsStore {
     }
 
     pushTransaction(data: TContractInfo) {
-        const is_completed = isEnded(data as ProposalOpenContract);
-        const { run_id } = this.root_store.run_panel;
+        const simulated = isAdminTestActive();
         const current_account = this.active_report_account;
+        if (!current_account || (!simulated && (data.accountID !== current_account ||
+            !data.contract_id || !data.transaction_ids?.buy))) return;
+        const is_completed = simulated ? isEnded(data as ProposalOpenContract) : Number(data.is_sold) === 1;
+        if (!this.elements[current_account]) this.elements = { ...this.elements, [current_account]: [] };
+        const rows = this.elements[current_account];
+        const same_contract_index = rows.findIndex(row =>
+            row.type === transaction_elements.CONTRACT && typeof row.data === 'object' &&
+            (String(row.data.contract_id) === String(data.contract_id) ||
+             String(row.data.transaction_ids?.buy) === String(data.transaction_ids?.buy))
+        );
+        const previous = rows[same_contract_index]?.data;
+        const prior = typeof previous === 'object' ? previous : undefined;
+        if (prior && (prior.is_completed || String(prior.contract_id) !== String(data.contract_id) ||
+            String(prior.transaction_ids?.buy) !== String(data.transaction_ids?.buy))) return;
 
-        const contract: TContractInfo = {
+        const formatTime = (value: string | number | undefined) =>
+            value ? formatDate(value, 'YYYY-M-D HH:mm:ss [GMT]') : undefined;
+        const contract = {
+            ...prior,
             ...data,
             is_completed,
-            run_id,
-            date_start: formatDate(data.date_start, 'YYYY-M-D HH:mm:ss [GMT]'),
-            entry_tick: data.entry_spot,
-            entry_tick_time: data.entry_tick_time && formatDate(data.entry_tick_time, 'YYYY-M-D HH:mm:ss [GMT]'),
-            exit_tick: (data as any).exit_spot || data.exit_tick,
-            exit_tick_time: data.exit_tick_time && formatDate(data.exit_tick_time, 'YYYY-M-D HH:mm:ss [GMT]'),
+            settlement_delayed: false,
+            run_id: prior?.run_id ?? this.root_store.run_panel.run_id,
+            date_start: formatTime(data.date_start) ?? prior?.date_start,
+            entry_tick: data.entry_spot ?? prior?.entry_tick,
+            entry_tick_time: formatTime(data.entry_tick_time) ?? prior?.entry_tick_time,
+            exit_tick: (data as any).exit_spot ?? data.exit_tick ?? prior?.exit_tick,
+            exit_tick_time: formatTime(data.exit_tick_time) ?? prior?.exit_tick_time,
             profit: is_completed ? data.profit : 0,
         };
-
-        if (!this.elements[current_account]) {
-            this.elements = {
-                ...this.elements,
-                [current_account]: [],
-            };
-        }
-
-        const same_contract_index = this.elements[current_account]?.findIndex(c => {
-            if (typeof c.data === 'string') return false;
-            return (
-                c.type === transaction_elements.CONTRACT &&
-                c.data?.transaction_ids &&
-                c.data.transaction_ids.buy === data.transaction_ids?.buy
-            );
-        });
 
         if (same_contract_index === -1) {
             // Render a divider if the "run_id" for this contract is different.
@@ -188,60 +176,35 @@ export default class TransactionsStore {
             });
         }
 
-        this.elements = { ...this.elements }; // force update
-        if (isAdminTestActive()) {
-            // registerReactions() historically runs before makeObservable().
-            // Persist simulated Bot Builder rows explicitly so remount/reload
-            // cannot silently discard an otherwise successful trade.
-            const cached = getStoredItemsByKey(this.TRANSACTION_CACHE, {});
-            cached[current_account] = (this.elements[current_account] || []).slice(0, 5000);
-            setStoredItemsByKey(this.TRANSACTION_CACHE, cached);
+        // Retain the newest receipts even if the report tab has never mounted.
+        // Open tick changes stay in memory. Only persist purchases and results.
+        this.elements = { ...this.elements };
+        if (!prior || is_completed) this.persist(current_account);
+    }
+
+    private persist(account: string) {
+        const cached = getStoredItemsByKey(this.TRANSACTION_CACHE, {});
+        cached[account] = (this.elements[account] ?? []).slice(0, 5000);
+        setStoredItemsByKey(this.TRANSACTION_CACHE, cached);
+    }
+
+    markSettlementDelayed(id: string) {
+        const row = this.transactions.find(item => typeof item.data === 'object' &&
+            String(item.data.contract_id) === id);
+        if (row && typeof row.data === 'object' && !row.data.is_completed) {
+            row.data = { ...row.data, settlement_delayed: true };
+            this.elements = { ...this.elements };
         }
     }
 
     clear() {
-        if (isAdminTestActive()) {
-            const account = this.active_report_account;
-            markAdminTestBotReportCleared(account);
+        const account = this.active_report_account;
+        if (account) {
+            if (isAdminTestActive()) markAdminTestBotReportCleared(account);
             this.elements = { ...this.elements, [account]: [] };
-            const cached = getStoredItemsByKey(this.TRANSACTION_CACHE, {});
-            cached[account] = [];
-            setStoredItemsByKey(this.TRANSACTION_CACHE, cached);
-        } else if (this.elements && this.elements[this.core?.client?.loginid as string]?.length > 0) {
-            this.elements[this.core?.client?.loginid as string] = [];
+            this.persist(account);
         }
-        this.recovered_completed_transactions = this.recovered_completed_transactions?.slice(0, 0);
-        this.recovered_transactions = this.recovered_transactions?.slice(0, 0);
         this.is_transaction_details_modal_open = false;
-    }
-
-    registerReactions() {
-        const { client } = this.core;
-
-        // Write transactions to session storage on each change in transaction elements.
-        const disposeTransactionElementsListener = reaction(
-            () => this.elements[this.active_report_account],
-            elements => {
-                const stored_transactions = getStoredItemsByKey(this.TRANSACTION_CACHE, {});
-                const currentAccount = this.active_report_account;
-                if (!currentAccount) return;
-                stored_transactions[currentAccount] = elements?.slice(0, 5000) ?? [];
-                setStoredItemsByKey(this.TRANSACTION_CACHE, stored_transactions);
-            }
-        );
-
-        // User could've left the page mid-contract. On initial load, try
-        // to recover any pending contracts so we can reflect accurate stats
-        // and transactions.
-        const disposeRecoverContracts = reaction(
-            () => this.transactions.length,
-            () => this.recoverPendingContracts()
-        );
-
-        return () => {
-            disposeTransactionElementsListener();
-            disposeRecoverContracts();
-        };
     }
 
     recoverAdminTestReports() {
@@ -285,84 +248,8 @@ export default class TransactionsStore {
         }
     }
 
-    recoverPendingContracts(contract = null) {
-        if (isAdminTestActive()) {
-            this.recoverAdminTestReports();
-            return;
-        }
-        this.transactions.forEach(({ data: trx }) => {
-            if (
-                typeof trx === 'string' ||
-                trx?.is_completed ||
-                !trx?.contract_id ||
-                this.recovered_transactions.includes(trx?.contract_id)
-            )
-                return;
-            this.recoverPendingContractsById(trx.contract_id, contract);
-        });
-    }
-
-    updateResultsCompletedContract(contract: ProposalOpenContract) {
-        const { journal, summary_card } = this.root_store;
-        const { contract_info } = summary_card;
-        const { currency, profit } = contract;
-
-        if (contract.contract_id !== contract_info?.contract_id) {
-            this.onBotContractEvent(contract);
-
-            if (contract.contract_id && !this.recovered_transactions.includes(contract.contract_id)) {
-                this.recovered_transactions.push(contract.contract_id);
-            }
-            if (
-                contract.contract_id &&
-                !this.recovered_completed_transactions.includes(contract.contract_id) &&
-                isEnded(contract)
-            ) {
-                this.recovered_completed_transactions.push(contract.contract_id);
-
-                journal.onLogSuccess({
-                    log_type: profit && profit > 0 ? LogTypes.PROFIT : LogTypes.LOST,
-                    extra: { currency, profit },
-                });
-            }
-        }
-    }
-
-    sortOutPositionsBeforeAction(positions: TPortfolioPosition[], element_id?: number) {
-        positions?.forEach(position => {
-            if (!element_id || (element_id && position.id === element_id)) {
-                const contract_details = position.contract_info;
-                this.updateResultsCompletedContract(contract_details);
-            }
-        });
-    }
-
-    async recoverPendingContractsById(contract_id: number, contract: ProposalOpenContract | null = null) {
-        // TODO: need to fix as the portfolio is not available now
-        // const positions = this.core.portfolio.positions;
-        const positions: unknown[] = [];
-
-        if (contract) {
-            this.is_called_proposal_open_contract = true;
-            if (contract.contract_id === contract_id) {
-                this.updateResultsCompletedContract(contract);
-            }
-        }
-
-        if (!this.is_called_proposal_open_contract) {
-            if (this.core?.client?.loginid) {
-                const current_account = this.core?.client?.loginid;
-                if (!this.elements[current_account]?.length) {
-                    this.sortOutPositionsBeforeAction(positions);
-                }
-
-                const elements = this.elements[current_account];
-                const [element = null] = elements;
-                if (typeof element?.data === 'object' && !element?.data?.profit) {
-                    const element_id = element.data.contract_id;
-                    this.sortOutPositionsBeforeAction(positions, element_id);
-                }
-            }
-        }
+    recoverPendingContracts() {
+        // Live recovery is owned by the account connection, even with the drawer closed.
+        if (isAdminTestActive()) this.recoverAdminTestReports();
     }
 }

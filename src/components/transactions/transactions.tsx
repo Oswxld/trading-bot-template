@@ -3,7 +3,6 @@ import classnames from 'classnames';
 import { observer } from 'mobx-react-lite';
 import Download from '@/components/download';
 import Button from '@/components/shared_ui/button';
-import DataList from '@/components/shared_ui/data-list';
 import Text from '@/components/shared_ui/text';
 import { TContractInfo } from '@/components/summary/summary-card.types';
 import { contract_stages } from '@/constants/contract-stage';
@@ -55,6 +54,7 @@ const TransactionItem = ({ row = false, onClickTransaction, active_transaction_i
 };
 
 const Transactions = observer(({ is_drawer_open }: TTransactions) => {
+    const [visibleRows, setVisibleRows] = React.useState(100);
     const [active_transaction_id, setActiveTransactionId] = React.useState<number | null>(null);
     const { run_panel, transactions } = useStore();
     const { contract_stage } = run_panel;
@@ -136,65 +136,25 @@ const Transactions = observer(({ is_drawer_open }: TTransactions) => {
             >
                 <div className='transactions__scrollbar'>
                     {transaction_list?.length ? (
-                        isAdminTestActive() ? (
-                            // Local paper trading may open Transactions before
-                            // react-virtualized AutoSizer has a measurable
-                            // height. That left a populated ledger and cached
-                            // rows behind an empty screen. Render the local
-                            // bounded report directly; leave live Deriv's
-                            // virtualized list completely unchanged.
-                            <div className='transactions__local-rows' data-testid='admin-simulated-transactions' data-row-count={transaction_list.length}>
-                                {transaction_list.slice(0, 300).map((row, index) => (
-                                    <TransactionItem
-                                        key={row.type === transaction_elements.CONTRACT &&
-                                            typeof row.data === 'object'
-                                            ? row.data?.transaction_ids?.buy : `divider-${index}`}
-                                        row={row as TTransactionItem['row']}
-                                        onClickTransaction={onClickTransaction}
-                                        active_transaction_id={active_transaction_id}
-                                    />
-                                ))}
-                            </div>
-                        ) : (
-                        <DataList
-                            className='transactions'
-                            data_source={transaction_list}
-                            rowRenderer={props => (
+                        <div
+                            className='transactions__local-rows'
+                            data-testid={isAdminTestActive() ? 'admin-simulated-transactions' : 'live-bot-transactions'}
+                            data-row-count={transaction_list.length}
+                        >
+                            {transaction_list.slice(0, visibleRows).map((row, index) => (
                                 <TransactionItem
+                                    key={typeof row.data === 'object' ? row.data.contract_id : `divider-${index}`}
+                                    row={row as TTransactionItem['row']}
                                     onClickTransaction={onClickTransaction}
                                     active_transaction_id={active_transaction_id}
-                                    {...props}
                                 />
+                            ))}
+                            {transaction_list.length > visibleRows && (
+                                <Button secondary onClick={() => setVisibleRows(count => count + 100)}>
+                                    <Localize i18n_default_text='Show older trades' />
+                                </Button>
                             )}
-                            keyMapper={row => {
-                                switch (row.type) {
-                                    case transaction_elements.CONTRACT: {
-                                        return row.data.transaction_ids.buy;
-                                    }
-                                    case transaction_elements.DIVIDER: {
-                                        return row.data;
-                                    }
-                                    default: {
-                                        return null;
-                                    }
-                                }
-                            }}
-                            getRowSize={({ index }) => {
-                                const row = transaction_list?.[index];
-                                switch (row.type) {
-                                    case transaction_elements.CONTRACT: {
-                                        return 50;
-                                    }
-                                    case transaction_elements.DIVIDER: {
-                                        return 21;
-                                    }
-                                    default: {
-                                        return 0;
-                                    }
-                                }
-                            }}
-                        />
-                        )
+                        </div>
                     ) : (
                         <>
                             {contract_stage >= contract_stages.STARTING ? (

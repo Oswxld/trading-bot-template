@@ -1,0 +1,307 @@
+// node --test tests/drawdown-bot-reports.test.cjs
+// Real purchase handlers, reducer, status request correlation, report store and JSX.
+// Fake account messages, timers and transport: never opens a broker connection.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const ts = require('typescript');
+const React = require('react');
+const { renderToStaticMarkup } = require('react-dom/server');
+const trade = 'src/external/bot-skeleton/services/tradeEngine/trade/';
+const compiled = new Map();
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false } = {}) {
+    let selected = account, timerId = 0, sequence = 0;
+    const listeners = new Set(), timers = new Map(), events = new Map(), sent = [], totals = [];
+    const bus = {
+        register(name, fn) { if (!events.has(name)) events.set(name, new Set()); events.get(name).add(fn); },
+        unregister(name, fn) { events.get(name)?.delete(fn); },
+        emit(name, data) { events.get(name)?.forEach(fn => fn(data)); },
+    };
+    const storage = { getItem: k => k === 'active_loginid' ? selected : null };
+    const api = {
+        connection: Object.assign(new EventTarget(), { readyState: 1 }), isAdminSimulation: simulated,
+        onMessage: () => ({ subscribe: fn => { listeners.add(fn); return { unsubscribe: () => listeners.delete(fn) }; } }),
+        emit: data => listeners.forEach(fn => fn({ data })),
+        send: async payload => {
+            sent.push(payload);
+            if (payload.buy) {
+                sequence++;
+                return { buy: { contract_id: 100 + sequence, transaction_id: 200 + sequence, buy_price: 0.35 } };
+            }
+            assert.equal(payload.proposal_open_contract, 1);
+            return { req_id: payload.req_id, proposal_open_contract: await api.read(payload) };
+        },
+    };
+    const base = { api, account_id: account, account_info: { loginid: account, currency: 'USD' },
+        is_running: true, is_authorized: true, pushSubscription() {} };
+    const passthrough = ({ children }) => children ?? null;
+    const blank = () => null;
+    const imports = {
+        react: { ...React, default: React }, 'react/jsx-runtime': require('react/jsx-runtime'),
+        classnames: { default: () => '' }, 'mobx-react-lite': { observer: fn => fn },
+        mobx: { makeObservable() {}, action: {}, observable: {}, computed: {} },
+        '@/services/admin-test-kit': { isAdminTestActive: () => simulated },
+        '../utils/session-storage': { getStoredItemsByKey: (k, d) => structuredClone(cache[k] ?? d),
+            setStoredItemsByKey: (k, v) => cache[k] = structuredClone(v) },
+        '@/external/bot-skeleton': { observer: bus, getContractTypeName: () => type, LogTypes: {} },
+        '@/components/shared': { formatDate: String, isEnded: c => !!c.is_sold },
+        '../../../utils/observer': { observer: bus }, '../../api/api-base': { api_base: base },
+        '../../../constants/messages': { LogTypes: {} },
+        '../utils/broadcast': { contractStatus() {}, log() {}, info() {}, contract: c => bus.emit('bot.contract', c) },
+        '../utils/helpers': { doUntilDone: fn => fn(), tradeOptionToBuy: () => ({ buy: 1, price: 0.35 }) },
+        '@/services/trading-request-budget': { sendTradingRequestWithinBudget: async (_, send, allowed) => {
+            if (allowed()) send();
+        }, isTradingRateLimitError: () => false },
+        './bulk-request-safety': { makeBulkRequestError: message => new Error(message) },
+        '@/components/shared_ui/money': { default: ({ amount }) => String(amount) },
+        '@deriv-com/translations': { Localize: p => p.i18n_default_text, localize: String },
+        '@/constants/z-indexes': { popover_zindex: { TRANSACTION: 1 } },
+        '@/external/bot-skeleton/utils/workspace': { isDbotRTL: () => false },
+        '@/utils/symbol-display-name': { getSymbolDisplayNameSync: String },
+        '@deriv/quill-icons': { LegacyRadioOffIcon: blank, LegacyRadioOnIcon: blank },
+        '../market/market-icon': { MarketIcon: blank }, '../trade-type/trade-type-icon': { TradeTypeIcon: blank },
+        '../shared_ui/popover': { default: passthrough }, './transaction-loaders': { TransactionFieldLoader: blank },
+        '@/components/download': { default: blank }, '@/components/shared_ui/button': { default: passthrough },
+        '@deriv-com/ui': { useDevice: () => ({ isDesktop: true }) },
+    };
+    function load(path) {
+        if (!compiled.has(path)) compiled.set(path, ts.transpileModule(fs.readFileSync(path, 'utf8'), {
+            fileName: path.replace('.mjs', '.js'),
+            compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+        }).outputText);
+        const exports = {};
+        vm.runInNewContext(compiled.get(path), {
+            exports, require: key => imports[key] ?? {}, console, localStorage: storage, queueMicrotask,
+            setTimeout: (run, delay) => { timers.set(++timerId, { run, delay }); return timerId; },
+            clearTimeout: id => timers.delete(id),
+        }, { filename: path });
+        return exports;
+    }
+    imports['../constants/transactions'] = imports['@/constants/transactions'] = load('src/constants/transactions.ts');
+    imports['../constants'] = imports['./state/constants'] = load(trade + 'state/constants.js');
+    imports['./state/actions'] = load(trade + 'state/actions/index.js');
+    const reduce = load(trade + 'state/reducers/index.js').default;
+    imports['@/pages/bulk-trader/bulk-api-request'] = load('src/pages/bulk-trader/bulk-api-request.js');
+    imports['./bot-receipt'] = imports['@/external/bot-skeleton/services/tradeEngine/trade/bot-receipt'] =
+        load(trade + 'bot-receipt.js');
+    imports['./bot-master-routing.mjs'] = load(trade + 'bot-master-routing.mjs');
+    const { connectBotReports } = load('src/services/bot-report-recovery.js');
+    const Store = load('src/stores/transactions-store.ts').default;
+    const root = { run_panel: { run_id: 'run-a' } };
+    const transactions = new Store(root, { client: { loginid: account } });
+    bus.register('bot.contract', c => transactions.onBotContractEvent(c));
+    const close = simulated ? () => {} : connectBotReports({ api, account, transactions, observer: bus,
+        current: () => account === selected && api === base.api && api.connection.readyState === 1 });
+    const Purchase = load(trade + 'Purchase.js').default, Open = load(trade + 'OpenContract.js').default;
+    class Engine extends Purchase(Open(class {})) {
+        accountInfo = base.account_info;
+        tradeOptions = { symbol: 'R_100', currency: 'USD', amount: .35 };
+        options = { timeMachineEnabled: false };
+        $scope = { stopped: false };
+        data = {};
+        updateAndReturnTotalRuns() { return sequence; }
+        updateTotals(c) { totals.push(c); }
+        state = { scope: 'BEFORE_PURCHASE', proposalsReady: true };
+        store = { getState: () => this.state, dispatch: action => {
+            if (typeof action === 'function') return action(this.store.dispatch, this.store.getState);
+            this.state = reduce(this.state, action);
+        } };
+    }
+    const engine = new Engine();
+    engine.observeOpenContract();
+    imports['@/hooks/useStore'] = { useStore: () => ({ transactions, ...root }) };
+    imports['./transaction'] = load('src/components/transactions/transaction.tsx');
+    const List = load('src/components/transactions/transactions.tsx').default;
+    const closed = { contract_id: '101', transaction_ids: { buy: '201', sell: '301' }, currency: 'USD',
+        contract_type: type, underlying_symbol: 'R_100', is_sold: '1', status: 'won', buy_price: '0.35',
+        sell_price: '0.67', profit: '0.32', entry_spot: 125.7, exit_spot: 127.1 };
+    api.read = () => closed;
+    return {
+        engine, api, sent, close, transactions, timers, totals, closed, bus,
+        html: () => renderToStaticMarkup(React.createElement(List, { is_drawer_open: true })),
+        buy: () => engine.purchaseLegacy(type),
+        change: id => { selected = id; },
+        contract: (c = closed) => api.emit({ msg_type: 'proposal_open_contract', proposal_open_contract: c }),
+        sell: () => api.emit({ msg_type: 'transaction', transaction: { action: 'sell', contract_id: '101' } }),
+        fire: async () => {
+            const [id, timer] = [...timers].sort((a, b) => a[1].delay - b[1].delay)[0];
+            timers.delete(id);
+            await timer.run();
+            await tick();
+        },
+    };
+}
+
+for (const [bot, type] of [['moving-average', 'CALL'], ['rsi-direction', 'PUT']]) {
+    test(bot + ' receipt renders immediately and settles once across duplicate frames', async () => {
+        const xml = fs.readFileSync('src/xml/ready-bots/' + bot + '.xml', 'utf8');
+        assert.ok(xml.includes('name="PURCHASE_LIST">' + type));
+        const f = fixture({ type });
+        await f.buy();
+        assert.match(f.html(), /Pending/);
+        assert.match(f.html(), /0\.35/);
+        assert.equal(f.transactions.statistics.number_of_runs, 0);
+        f.contract({ ...f.closed, is_sold: '0', status: 'open' });
+        assert.equal(f.engine.isSold, false);
+        f.contract();
+        f.contract();
+        await tick();
+        assert.doesNotMatch(f.html(), /Pending/);
+        assert.match(f.html(), /0\.32/);
+        assert.equal(f.transactions.transactions.length, 1);
+        assert.equal(f.transactions.statistics.won_contracts, 1);
+        assert.equal(f.engine.state.scope, 'STOP');
+        assert.equal(f.totals.length, 1);
+        assert.equal(f.timers.size, 0);
+        assert.equal(f.sent.length, 1);
+    });
+}
+
+test('sell hint alone recovers by receipt ID without placing a second order', async () => {
+    const f = fixture();
+    await f.buy();
+    f.sell();
+    await f.fire();
+    assert.equal(f.sent.length, 2);
+    assert.equal(f.sent[1].contract_id, 101);
+    assert.equal(f.sent[1].proposal_open_contract, 1);
+    assert.equal(f.totals.length, 1);
+    assert.equal(f.transactions.statistics.total_profit, .32);
+});
+
+test('settlement before acknowledgement and no further ticks', async () => {
+    const f = fixture();
+    f.contract();
+    assert.equal(f.transactions.transactions.length, 0);
+    await f.buy();
+    await f.fire();
+    assert.equal(f.totals.length, 1);
+    assert.equal(f.engine.state.scope, 'STOP');
+});
+
+test('invalid, foreign or inconsistent results leave the receipt pending', async () => {
+    const f = fixture();
+    await f.buy();
+    for (const patch of [{ contract_id: 999 }, { currency: 'KES' }, { loginid: 'D' },
+        { transaction_ids: { buy: 999, sell: 301 } }, { profit: '' }, { sell_price: 0 }, { is_sold: 'false' }]) {
+        f.contract({ ...f.closed, ...patch });
+    }
+    await tick();
+    assert.equal(f.totals.length, 0);
+    assert.match(f.html(), /Pending/);
+    f.contract({ ...f.closed, sell_price: 0, profit: -.35, status: 'lost' });
+    assert.equal(f.transactions.statistics.lost_contracts, 1);
+    assert.equal(f.transactions.statistics.total_profit, -.35);
+});
+
+test('stopped bot updates the report only', async () => {
+    const f = fixture();
+    await f.buy();
+    f.engine.$scope.stopped = true;
+    await f.fire();
+    assert.equal(f.transactions.statistics.number_of_runs, 1);
+    assert.equal(f.totals.length, 0);
+    assert.equal(f.sent.filter(x => x.buy).length, 1);
+});
+
+test('reload resumes pending reports without restarting the strategy or mixing accounts', async () => {
+    const cache = {};
+    const first = fixture({ cache });
+    await first.buy();
+    first.close();
+    assert.equal(first.timers.size, 0);
+    const other = fixture({ cache, account: 'D' });
+    assert.equal(other.timers.size, 0);
+    assert.equal(other.transactions.transactions.length, 0);
+    const f = fixture({ cache });
+    await f.fire();
+    assert.equal(f.transactions.statistics.number_of_runs, 1);
+    assert.equal(f.totals.length, 0);
+    assert.equal(f.sent.filter(x => x.buy).length, 0);
+    const restored = fixture({ cache });
+    assert.equal(restored.transactions.statistics.total_profit, .32);
+    assert.equal(restored.timers.size, 0);
+});
+
+test('clear and account changes invalidate outstanding reads', async () => {
+    for (const change of [f => f.change('D'), f => f.transactions.clear()]) {
+        const f = fixture();
+        await f.buy();
+        f.api.read = () => { change(f); return f.closed; };
+        await f.fire();
+        assert.equal(f.totals.length, 0);
+        assert.equal(f.transactions.statistics.number_of_runs, 0);
+        assert.equal(f.timers.size, 0);
+    }
+});
+
+test('persistent read errors stop automatically, check status remains read-only', async () => {
+    const f = fixture();
+    await f.buy();
+    f.api.read = () => { throw Error('offline'); };
+    for (let i = 0; i < 13; i++) await f.fire();
+    assert.equal(f.timers.size, 0);
+    assert.match(f.html(), /Check status/);
+    f.api.read = () => f.closed;
+    f.bus.emit('bot.retry_status', 101);
+    await f.fire();
+    assert.equal(f.sent.filter(x => x.buy).length, 1);
+    assert.equal(f.totals.length, 1);
+});
+
+test('master monitoring stays exclusive and simulation receives no live recovery reads', async () => {
+    const f = fixture();
+    f.engine.masterReceipt = { contractId: 101 };
+    f.engine.masterIdentity = () => false;
+    await f.buy();
+    f.contract();
+    await f.fire();
+    assert.equal(f.sent.length, 1);
+    assert.equal(f.totals.length, 0);
+    const sim = fixture({ simulated: true });
+    await sim.buy();
+    assert.equal(sim.timers.size, 0);
+    assert.equal(sim.sent.length, 1);
+});
+
+test('a live settlement wins the race with a delayed status reply', async () => {
+    const f = fixture();
+    await f.buy();
+    let release;
+    f.api.read = () => new Promise(done => release = done);
+    const read = f.fire();
+    await tick();
+    f.contract();
+    await tick();
+    release({ ...f.closed, status: 'open', is_sold: 0 });
+    await read;
+    assert.equal(f.totals.length, 1);
+    assert.equal(f.transactions.statistics.number_of_runs, 1);
+    assert.equal(f.timers.size, 0);
+    assert.doesNotMatch(f.html(), /Pending/);
+});
+
+test('consecutive trades keep separate receipt IDs, cumulative totals and one buy per run', async () => {
+    const f = fixture();
+    await f.buy();
+    f.contract();
+    await tick();
+    f.engine.state = { scope: 'BEFORE_PURCHASE', proposalsReady: true };
+    await f.buy();
+    f.contract(); // Duplicate from the prior trade
+    assert.equal(f.transactions.statistics.number_of_runs, 1);
+    assert.match(f.html(), /Pending/);
+    f.contract({ ...f.closed, contract_id: 102, transaction_ids: { buy: 202, sell: 302 }, status: 'lost',
+        sell_price: 0, profit: -.35 });
+    await tick();
+    assert.equal(f.transactions.transactions.length, 2);
+    assert.equal(f.transactions.statistics.won_contracts, 1);
+    assert.equal(f.transactions.statistics.lost_contracts, 1);
+    assert.equal(f.transactions.statistics.total_stake, .7);
+    assert.equal(f.totals.length, 2);
+    assert.equal(f.sent.length, 2);
+    assert.equal(f.timers.size, 0);
+});

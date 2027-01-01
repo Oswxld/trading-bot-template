@@ -51,13 +51,10 @@ const watchScope = ({ store, stopScope, passScope, passFlag, masterRouted = fals
         const unsubscribe = store.subscribe(() => {
             const newState = store.getState();
 
-            // In the simulator a contract can settle on the last emitted
-            // price tick and its retained market clock can immediately stop.
-            // Waiting for ANOTHER tick before acknowledging STOP can strand
-            // Martingale forever after its first completed contract.
-            // State transitions are authoritative; only trade-entry signals
-            // require a new price tick.
-            if ((api_base.api?.isAdminSimulation || masterRouted) && newState.scope === stopScope) {
+            // A terminal status read may be the final message. Acknowledge
+            // settlement without waiting for an unrelated market tick.
+            // Entry signals still require the normal before-purchase checks.
+            if ((stopScope === constants.STOP || api_base.api?.isAdminSimulation || masterRouted) && newState.scope === stopScope) {
                 unsubscribe();
                 resolve(false);
                 return;
@@ -138,7 +135,9 @@ export default class TradeEngine extends Balance(Purchase(Sell(OpenContract(Prop
             // response, if there's none after x seconds. Send an explicit request, which _should_
             // solve the issue. This is a backup!
             const subscription = api_base.api.onMessage().subscribe(({ data }) => {
-                if (data.msg_type === 'transaction' && data.transaction.action === 'sell') {
+                // The live account report handles sell hints by confirmed receipt ID
+                // even when the first open-contract frame never arrived.
+                if (api_base.api?.isAdminSimulation && data.msg_type === 'transaction' && data.transaction?.action === 'sell') {
                     this.transaction_recovery_timeout = setTimeout(() => {
                         const { contract } = this.data;
                         const is_same_contract = contract.contract_id === data.transaction.contract_id;

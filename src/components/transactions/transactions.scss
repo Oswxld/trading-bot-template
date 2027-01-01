@@ -140,6 +140,20 @@
         }
     }
 
+    &__pending, &__retry {
+        color: var(--text-prominent);
+        font-size: 1.2rem;
+        font-weight: 600;
+    }
+
+    &__retry {
+        background: transparent;
+        border: 0;
+        padding: 0;
+        text-decoration: underline;
+        cursor: pointer;
+    }
+
     &__local-rows {
         height: 100%;
         overflow-y: auto;

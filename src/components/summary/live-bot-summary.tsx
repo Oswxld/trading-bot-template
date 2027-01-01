@@ -1,0 +1,116 @@
+import { observer } from 'mobx-react-lite';
+import { getCardLabels, getCurrentTick } from '@/components/shared';
+import ContractCard from '../shared_ui/contract-card';
+import Money from '@/components/shared_ui/money';
+import { contract_stages } from '@/constants/contract-stage';
+import { getContractTypeName, observer as botObserver } from '@/external/bot-skeleton';
+import { useStore } from '@/hooks/useStore';
+import { getSymbolDisplayNameSync } from '@/utils/symbol-display-name';
+import { localize } from '@deriv-com/translations';
+import SummaryCard from './summary-card';
+
+const finite = (raw: unknown) =>
+    (typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '')) && Number.isFinite(Number(raw))
+        ? Number(raw) : undefined;
+
+// A view of the receipt owned by the account connection. Mounting this tab
+// never starts a subscription, changes the bot stage or starts a purchase.
+const LiveBotSummary = observer(() => {
+    const { transactions, run_panel, summary_card, common } = useStore();
+    const trade = transactions.latest_bot_contract;
+    const { is_running, contract_stage } = run_panel;
+    const buying = is_running && contract_stage === contract_stages.PURCHASE_SENT;
+    if (!trade || (buying && trade.is_completed)) {
+        const message = buying ? localize('Waiting for purchase confirmation')
+            : is_running ? localize('Bot running · Waiting for an entry signal')
+            : localize('Run your bot to see its trades here.');
+        return <div className='bot-live-summary bot-live-summary--waiting' role='status'>{message}</div>;
+    }
+
+    const done = !!trade.is_completed;
+    const delayed = !done && trade.settlement_delayed;
+    const profit = finite(done ? trade.profit : trade.floating_profit);
+    const stream = Array.isArray(trade.tick_stream) ? trade.tick_stream : [];
+    const lastTick = stream[stream.length - 1];
+    const currentSpot = done ? finite(trade.exit_spot ?? trade.exit_tick)
+        : finite(trade.current_spot) ?? finite(lastTick?.tick);
+    const ticks = finite(trade.tick_count);
+    const passed = finite(trade.tick_passed) ?? (stream.length
+        ? getCurrentTick(trade as Parameters<typeof getCurrentTick>[0]) : undefined);
+    const expiry = finite(trade.date_expiry);
+    const now = common.server_time?.unix?.();
+    const remaining = !done && !ticks && expiry && now ? Math.max(0, expiry - now) : undefined;
+    const state = done ? (is_running ? localize('Settled · Bot running') : localize('Settled'))
+        : delayed ? localize('Settlement delayed')
+        : remaining === 0 || Number(trade.is_expired) === 1 ? localize('Awaiting settlement')
+        : trade.has_update ? localize('Open') : localize('Purchased');
+    const symbol = trade.underlying_symbol || trade.underlying || '';
+    const currency = trade.currency;
+    const money = (amount?: number) => amount == null || !currency ? '—'
+        : <Money amount={amount} currency={currency} show_currency />;
+    const snapshot = summary_card.contract_info;
+    // Keep the original detailed contract card and its controls only when
+    // the engine and the account report describe the same current contract.
+    const matching = snapshot && String(snapshot.contract_id) === String(trade.contract_id) &&
+        String(snapshot.transaction_ids?.buy) === String(trade.transaction_ids?.buy) &&
+        (Number(snapshot.is_sold) === 1) === done && !delayed &&
+        (done || is_running) && snapshot.currency === currency && snapshot.contract_type === trade.contract_type;
+    const detailed = snapshot && matching && (summary_card.is_multiplier || summary_card.is_accumulator ||
+        (typeof snapshot.shortcode === 'string' && snapshot.shortcode && snapshot.purchase_time &&
+            (snapshot.date_expiry || snapshot.tick_count) && finite(snapshot.profit) != null &&
+            finite(snapshot.payout) != null && (done || finite(snapshot.bid_price) != null)));
+
+    return (
+        <section className='bot-live-summary' aria-label={localize('Bot trade summary')}>
+            <div className='bot-live-summary__status'>
+                <strong role='status'>{state}</strong>
+                <span>#{trade.contract_id}</span>
+            </div>
+            <div className='bot-live-summary__spot'>
+                <span>{done ? localize('Exit spot') : localize('Current spot')} <b>{currentSpot ?? '—'}</b></span>
+                {!done && ticks != null && ticks > 0 && passed != null &&
+                    <span>{Math.min(ticks, Math.max(0, passed))} / {ticks} {localize('ticks')}</span>}
+                {remaining != null && remaining > 0 && <span>{remaining} {localize('seconds left')}</span>}
+            </div>
+            {detailed && snapshot ? (
+                <SummaryCard key={trade.contract_id} contract_info={snapshot} is_contract_loading={false} />
+            ) : (
+                <>
+                    <div className='bot-live-summary__market'>
+                        {getSymbolDisplayNameSync(symbol) || symbol} · {getContractTypeName(trade)}
+                    </div>
+                    <dl className='bot-live-summary__values'>
+                        <div><dt>{localize('Stake')}</dt><dd>{money(finite(trade.buy_price))}</dd></div>
+                        <div>
+                            <dt>{done ? localize('Final P/L') : localize('Floating P/L')}</dt>
+                            <dd className={profit != null && profit > 0 ? 'summary__amount--positive'
+                                : profit != null && profit < 0 ? 'summary__amount--negative' : undefined}>{money(profit)}</dd>
+                        </div>
+                        <div><dt>{localize('Entry spot')}</dt><dd>{finite(trade.entry_spot ?? trade.entry_tick) ?? '—'}</dd></div>
+                        <div>
+                            <dt>{done ? localize('Payout') : localize('Contract value')}</dt>
+                            <dd>{money(finite(done ? trade.sell_price : trade.bid_price))}</dd>
+                        </div>
+                    </dl>
+                    {matching && snapshot && !done && Number(snapshot.is_valid_to_sell) === 1 && (
+                        <ContractCard.Footer
+                            contract_info={snapshot}
+                            getCardLabels={getCardLabels}
+                            is_multiplier={false}
+                            is_sell_requested={run_panel.is_sell_requested}
+                            onClickSell={run_panel.onClickSell}
+                        />
+                    )}
+                </>
+            )}
+            {delayed && (
+                <button type='button' className='bot-live-summary__retry'
+                    onClick={() => botObserver.emit('bot.retry_status', trade.contract_id)}>
+                    {localize('Check status')}
+                </button>
+            )}
+        </section>
+    );
+});
+
+export default LiveBotSummary;

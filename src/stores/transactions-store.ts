@@ -9,9 +9,15 @@ import { transaction_elements } from '../constants/transactions';
 import { getStoredItemsByKey, setStoredItemsByKey } from '../utils/session-storage';
 import RootStore from './root-store';
 
+type TReportContract = TContractInfo & {
+    settlement_delayed?: boolean;
+    floating_profit?: number;
+    has_update?: boolean;
+};
+
 type TTransaction = {
     type: string;
-    data?: string | (TContractInfo & { settlement_delayed?: boolean });
+    data?: string | TReportContract;
 };
 
 type TElement = {
@@ -34,6 +40,7 @@ export default class TransactionsStore {
             active_transaction_id: observable,
             is_transaction_details_modal_open: observable,
             transactions: computed,
+            latest_bot_contract: computed,
             active_report_account: computed,
             onBotContractEvent: action.bound,
             pushTransaction: action.bound,
@@ -62,6 +69,18 @@ export default class TransactionsStore {
     get transactions(): TTransaction[] {
         const account = this.active_report_account;
         return account ? this.elements[account] ?? [] : [];
+    }
+
+    // Both tabs follow the same validated receipt. An older trade can
+    // settle in place without becoming the current trade again.
+    get latest_bot_contract(): TReportContract | undefined {
+        const row = this.transactions[0];
+        const data = row?.data;
+        if (row?.type !== transaction_elements.CONTRACT || !data || typeof data !== 'object' ||
+            data.accountID !== this.active_report_account || !data.contract_id || !data.transaction_ids?.buy) return;
+        const run = this.root_store.run_panel;
+        if (run.is_running && data.run_id !== run.run_id) return;
+        return data;
     }
 
     get statistics() {
@@ -138,13 +157,26 @@ export default class TransactionsStore {
         if (prior && (prior.is_completed || String(prior.contract_id) !== String(data.contract_id) ||
             String(prior.transaction_ids?.buy) !== String(data.transaction_ids?.buy))) return;
 
+        // A late status read may contain an earlier tick than the live feed.
+        // Final settlement always wins, even if it has no spot timestamp.
+        if (prior && !is_completed && data.current_spot_time != null && prior.current_spot_time != null &&
+            Number(data.current_spot_time) < Number(prior.current_spot_time)) return;
+
         const formatTime = (value: string | number | undefined) =>
             value ? formatDate(value, 'YYYY-M-D HH:mm:ss [GMT]') : undefined;
+        // Keep floating P/L separate from the settled totals and never
+        // interpret a receipt without a broker valuation as a zero return.
+        const rawProfit: unknown = data.profit;
+        const floating = (typeof rawProfit === 'number' ||
+            (typeof rawProfit === 'string' && rawProfit.trim() !== '')) && Number.isFinite(Number(rawProfit))
+            ? Number(rawProfit) : undefined;
         const contract = {
             ...prior,
             ...data,
             is_completed,
             settlement_delayed: false,
+            has_update: !!prior || is_completed || data.current_spot != null || floating != null,
+            floating_profit: is_completed ? undefined : floating,
             run_id: prior?.run_id ?? this.root_store.run_panel.run_id,
             date_start: formatTime(data.date_start) ?? prior?.date_start,
             entry_tick: data.entry_spot ?? prior?.entry_tick,

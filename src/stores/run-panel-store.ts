@@ -721,7 +721,7 @@ export default class RunPanelStore {
     };
 
     onBotContractEvent = (data: { is_sold?: boolean }) => {
-        if (data?.is_sold) {
+        if (Number(data?.is_sold) === 1) {
             this.is_sell_requested = false;
             this.setContractStage(contract_stages.CONTRACT_CLOSED);
         }

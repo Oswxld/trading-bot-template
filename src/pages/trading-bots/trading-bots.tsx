@@ -74,6 +74,30 @@ const READY_BOTS: TReadyBot[] = [
     "desc": "Imported Master FX strategy with last-digit rules and stake management. Review its settings in Bot Builder."
   },
   {
+    "id": "market-smasher",
+    "label": "Market Smasher",
+    "category": "Digits",
+    "strategy": "Digit Even · Volatility 100",
+    "risk": "Fixed stake 5 · Repeats until stopped",
+    "desc": "Buys one-tick Even contracts. This bot has no built-in profit target, loss limit or trade count limit."
+  },
+  {
+    "id": "king-version-1",
+    "label": "King Version 1",
+    "category": "Digits",
+    "strategy": "Even, then Over 2 · Volatility 100",
+    "risk": "Initial stake 1 · 1.2× recovery stake",
+    "desc": "After an odd digit, buys Even. After a loss, buys Over 2 for up to six recovery steps. Checks session profit and loss at +20 and −20 after settlement."
+  },
+  {
+    "id": "experts-eo",
+    "label": "EXPERTS E&O Bot",
+    "category": "Digits",
+    "strategy": "Digit Odd · Volatility 75 (1s)",
+    "risk": "Initial stake 5 · 1.1× after a loss",
+    "desc": "Buys one-tick Odd contracts only. Resets the stake after a win and checks profit (+5) and loss (−30) after each trade."
+  },
+  {
     "id": "nexah-matches-pro",
     "label": "Nexah Matches pro",
     "category": "Rise/Fall",

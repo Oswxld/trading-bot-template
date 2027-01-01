@@ -1,3 +1,4 @@
+import { tradingRoute } from '../copy-trading/broadcast-session.mjs';
 import { notifyTradingExecutionError } from '@/services/trading-execution-errors';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { observer } from 'mobx-react-lite';
@@ -69,11 +70,22 @@ const CustomTrader = observer(() => {
     const { client } = useStore();
     const id = client?.loginid || localStorage.getItem('active_loginid') || '';
     const simulated = isAdminTestActive();
-    return <Trader key={String(simulated) + ':' + id} id={id} client={client} simulated={simulated} />;
+    const scope = String(simulated) + ':' + id;
+    const [market, setMarket] = useState(defaults.market);
+    const [settings, setSettings] = useState({});
+    const [runningScope, setRunningScope] = useState('');
+    const config = { ...(settings[scope] || defaults), market };
+    const setConfig = next => {
+        const updated = typeof next === 'function' ? next(config) : next;
+        setMarket(updated.market);
+        setSettings(previous => ({ ...previous, [scope]: updated }));
+    };
+    const preview = useCustomMarketPreview(market, runningScope !== scope && !simulated);
+    return <Trader key={scope} id={id} client={client} simulated={simulated} config={config}
+        setConfig={setConfig} preview={preview} onRunning={value => setRunningScope(value ? scope : '')} />;
 });
 
-const Trader = observer(({ id, client, simulated }) => {
-    const [config, setConfig] = useState(defaults);
+const Trader = observer(({ id, client, simulated, config, setConfig, preview, onRunning }) => {
     const [state, setState] = useState(initialMetrics);
     const [error, setError] = useState('');
     const [journal, setJournal] = useState([]);
@@ -153,7 +165,6 @@ const Trader = observer(({ id, client, simulated }) => {
     }, [id, mode, simulated, client?.is_logged_in]);
     const currency = (authorized && liveAccount?.currency) || account?.currency || client?.currency || 'USD';
     const running = Boolean(state.running);
-    const preview = useCustomMarketPreview(config.market,!running&&!simulated);
     const next = running ? (state.stopping || state.dispatched >= state.tradeLimit ? null : state.next) : { contractType: config.type, stake: initialLane(config).stake, digit: config.digit };
     const money = value => value == null || !Number.isFinite(Number(value)) ? '—'
         : Number(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 8 }) + ' ' + currency;
@@ -181,14 +192,17 @@ const Trader = observer(({ id, client, simulated }) => {
         }
         try {
             setError('');
-            preview.suspend();
-            const routeRequired = requiresManualMasterRoute({ enabled: process.env.PUBLIC_MANUAL_MASTER_ROUTING_ENABLED, realEnabled: process.env.PUBLIC_MANUAL_REAL_MASTER_ROUTING_ENABLED, simulated, mode });
+            const routing = tradingRoute('custom', id, mode, () => OAuthTokenExchangeService.getAccessToken(), simulated);
+            const routeRequired = requiresManualMasterRoute({ ...routing, simulated, mode });
             const resolvePurchaseRoute = routeRequired ? ({ canSend, canReceive }) => resolveManualPurchaseRoute({
-                accountId: id, mode, canSend, canReceive, getSessionToken: () => OAuthTokenExchangeService.getAccessToken(),
+                accountId: id, mode, broadcast: routing.broadcast, canSend, canReceive, getSessionToken: () => OAuthTokenExchangeService.getAccessToken(),
             }) : undefined;
+            preview.suspend();
             control.current = startCustomRun({
                 api, accountId: id, config, currency, simulated, identitySafe, save, resolvePurchaseRoute,
+                broadcasting: Boolean(routing.broadcast),
                 publish: snapshot => {
+                    onRunning(snapshot.running);
                     setState(snapshot);
                     if (!snapshot.running) clearTimeout(timer.current);
                 },

@@ -37,7 +37,7 @@ export const isProduction = () => {
 
 export const isLocal = () => /localhost(:\d+)?$/i.test(window.location.hostname);
 
-const getDefaultServerURL = () => {
+export const getDefaultServerURL = () => {
     const isProductionEnv = isProduction();
 
     try {

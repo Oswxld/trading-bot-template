@@ -18,7 +18,8 @@ const TICK_MAX_AGE_MS = 10000;
 const FEED_RETRY_BASE_MS = 3000;
 const FEED_RETRY_MAX_MS = 30000;
 
-export function startCustomRun({ api, accountId, currency, config, identitySafe, simulated, publish, log, save, resolvePurchaseRoute }) {
+export function startCustomRun({ api, accountId, currency, config, identitySafe, simulated, publish, log, save, resolvePurchaseRoute, broadcasting = false }) {
+    if (broadcasting && (simulated || !resolvePurchaseRoute)) throw Error('Broadcast route unavailable. No purchase sent.');
     if (!acquireBulkRun(accountId)) throw Error('Another trader is running on this account.');
     const lanes = Array.from({ length: config.concurrent ? Number(config.open) : 1 }, () => initialLane(config));
     const active = new Set();
@@ -77,7 +78,7 @@ export function startCustomRun({ api, accountId, currency, config, identitySafe,
         paused, running: !finished, apiCooldownMs:remaining, queuedRequests:throttled.size,
         status: stopping || (paused ? 'Recovery paused' : throttled.size ?
             (remaining>0?'API cooldown · ~'+Math.ceil(remaining/1000)+'s':'API queue · awaiting capacity / confirmation') :
-            feedWaiting ? feedStatus : !balanceReady ? 'Verifying account balance…' : 'Running'),
+            feedWaiting ? feedStatus : !balanceReady ? (broadcasting ? 'Checking balance and broadcast…' : 'Verifying account balance…') : 'Running'),
         });
     };
     const finish = () => {
@@ -109,13 +110,14 @@ export function startCustomRun({ api, accountId, currency, config, identitySafe,
         let phase = 'proposal';
         let quoteSubscription, settled = false;
         try {
+            const routeStart = broadcasting ? Date.now() : null;
             const details = { ...order, market: config.market, durationTicks: config.ticks, currency };
             let payload = simulated ? null : makeDirectBuy(details);
             let route, serverBuy;
             if (resolvePurchaseRoute) {
                 if (simulated) throw Error('Server routing is unavailable in simulated sessions.');
                 route = await resolvePurchaseRoute({ canSend: canBuy, canReceive: identitySafe });
-                if (!canBuy() || !route || typeof route.isCurrent !== 'function' || !route.isCurrent() || !['direct', 'server'].includes(route.kind))
+                if (!canBuy() || !route || typeof route.isCurrent !== 'function' || !route.isCurrent() || !['direct', 'server'].includes(route.kind) || (broadcasting && route.kind !== 'server'))
                     throw Error('Master purchase route unavailable. No purchase sent.');
                 if (route.kind === 'server') {
                     if (typeof route.prepare !== 'function') throw Error('Server master purchase route unavailable.');
@@ -144,7 +146,8 @@ export function startCustomRun({ api, accountId, currency, config, identitySafe,
                 throw Error('Purchase confirmation could not be verified.');
             }
             confirmed.add(id);
-            log('Order '+number+' · buy confirmation '+Math.max(0,buyConfirmedAt-buyRequestedAt)+'ms (includes API queue)');
+            log('Order '+number+' · buy confirmation '+Math.max(0,buyConfirmedAt-buyRequestedAt)+'ms (includes API queue)' +
+                (broadcasting ? ' · routing and preparation ' + Math.max(0, buyRequestedAt - routeStart) + 'ms' : ''));
             phase = 'settlement';
             record = { ...record, contractId: id, price, status: 'open' };
             save(record);
@@ -342,7 +345,15 @@ export function startCustomRun({ api, accountId, currency, config, identitySafe,
     if (!simulated) void refreshFeed();
     void (async () => {
         try {
-            const response = await request({ balance: 1 }, canBuy);
+            // Overlap read-only discovery with balance and market startup. No
+            // operation is prepared here. Each trade resolves its own guards.
+            const startup = async () => {
+                const route = await resolvePurchaseRoute({ canSend: canBuy, canReceive: identitySafe });
+                if (route?.kind !== 'server' || !route.isCurrent()) throw Error('Broadcast route unavailable. No purchase sent.');
+                log('Broadcast route verified ' + elapsed(startedAt) + 'ms after Run');
+            };
+            const walletRequest = request({ balance: 1 }, canBuy);
+            const response = broadcasting ? (await Promise.all([walletRequest, startup()]))[0] : await walletRequest;
             const wallet = response?.balance;
             const walletId = wallet?.loginid || wallet?.account_id;
             balance = Number(wallet?.balance);
@@ -352,7 +363,8 @@ export function startCustomRun({ api, accountId, currency, config, identitySafe,
             available = balance;
             if (!canBuy()) return;
             balanceReady = true;
-            log('Run started on ' + accountId + ' · market ' + config.market + ' · balance verified '+elapsed(startedAt)+'ms after Run');
+            const verified = broadcasting ? 'balance and broadcast ready' : 'balance verified';
+            log('Run started on ' + accountId + ' · market ' + config.market + ' · ' + verified + ' '+elapsed(startedAt)+'ms after Run');
             if (simulated) await refreshFeed();
             else { update(); fillEligibleSlots(); }
         } catch (error) {

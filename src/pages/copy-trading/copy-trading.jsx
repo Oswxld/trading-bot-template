@@ -6,6 +6,7 @@ import FollowerConsole from './follower-console';
 import BulkCopyWorkspace from './bulk-copy-workspace';
 import NativeCopyConsole from './native-copy-console';
 import './copy-trading.scss';
+import './workspace.css';
 
 export function parseCopyRole(data){
  if(data?.success!==true||data.executionEnabled!==false)return null;
@@ -18,7 +19,7 @@ export function parseCopyRole(data){
   return {enabled:true,role:data.role,accountType:data.accountType,enrollmentEnabled:data.role==='follower'&&data.enrollmentEnabled===true,...(data.dashboardEnabled===true?{dashboardEnabled:true}:{})};
  return null;
 }
-export default function CopyTrading({accountId,authorized,onLogin}){
+export default function CopyTrading({accountId,authorized,onLogin,onOpenTrader}){
  const simulated=isAdminTestRequested()||/_ADMIN_TEST$/i.test(accountId||'');
  const auth=authorized&&!simulated?OAuthTokenExchangeService.getAuthInfo():null;
  const token=auth?.access_token||'';
@@ -48,7 +49,7 @@ export default function CopyTrading({accountId,authorized,onLogin}){
  const current=ready&&result?.session===session?result:null;
  const getSessionToken=()=>!isAdminTestRequested()&&OAuthTokenExchangeService.getAuthInfo()?.access_token===token?token:null;
  return <section className='copy-trading' aria-label='Copy Trading'>
-  {current?.role?.provider==='legacy-native'?<NativeCopyConsole key={accountId} available={current.role.nativeConnectionAvailable} siteAccountId={accountId} getSessionToken={getSessionToken}/>:current?.role?.provider==='bulk'?<BulkCopyWorkspace key={accountId+':'+current.role.accountType} accountId={accountId} accountType={current.role.accountType} managementEnabled={current.role.managementEnabled} copyModeConfigured={current.role.copyModeConfigured} enrollmentEnabled={current.role.enrollmentEnabled} dashboardEnabled={current.role.dashboardEnabled} getSessionToken={getSessionToken} refreshRole={()=>setAttempt(a=>a+1)}/>:current?.role?.enabled&&current.role.role==='master'?<MasterConsole key={accountId+':'+current.role.accountType} accountId={accountId} accountType={current.role.accountType} dashboardEnabled={current.role.dashboardEnabled===true} getSessionToken={getSessionToken}/>:current?.role?.enabled&&current.role.role==='follower'?<FollowerConsole key={accountId+':'+current.role.accountType} accountId={accountId} accountType={current.role.accountType} enrollmentEnabled={current.role.enrollmentEnabled} dashboardEnabled={current.role.dashboardEnabled===true} getSessionToken={getSessionToken}/>:<div className='ct-card ct-gate'>
+  {current?.role?.provider==='legacy-native'?<NativeCopyConsole key={accountId} available={current.role.nativeConnectionAvailable} siteAccountId={accountId} getSessionToken={getSessionToken}/>:current?.role?.provider==='bulk'?<BulkCopyWorkspace onOpenTrader={onOpenTrader} key={accountId+':'+current.role.accountType} accountId={accountId} accountType={current.role.accountType} managementEnabled={current.role.managementEnabled} copyModeConfigured={current.role.copyModeConfigured} enrollmentEnabled={current.role.enrollmentEnabled} dashboardEnabled={current.role.dashboardEnabled} getSessionToken={getSessionToken} refreshRole={()=>setAttempt(a=>a+1)}/>:current?.role?.enabled&&current.role.role==='master'?<MasterConsole key={accountId+':'+current.role.accountType} accountId={accountId} accountType={current.role.accountType} dashboardEnabled={current.role.dashboardEnabled===true} getSessionToken={getSessionToken}/>:current?.role?.enabled&&current.role.role==='follower'?<FollowerConsole key={accountId+':'+current.role.accountType} accountId={accountId} accountType={current.role.accountType} enrollmentEnabled={current.role.enrollmentEnabled} dashboardEnabled={current.role.dashboardEnabled===true} getSessionToken={getSessionToken}/>:<div className='ct-card ct-gate'>
    <span className='ct-mark' aria-hidden='true'>▣</span>
    <h1>Copy Trading</h1>
    {simulated?<p>Copy Trading is unavailable in Admin Test Kit.</p>:!ready?<><p>Sign in with your Deriv account to verify your access.</p><button type='button' className='ct-primary' onClick={onLogin}>Sign in with Deriv</button></>:!current?<p role='status'>Verifying your Deriv account…</p>:!current.role?<><p role='alert'>Account verification unavailable.</p>{current.diagnostic&&<p>Reference: {current.diagnostic}</p>}<button type='button' onClick={()=>setAttempt(a=>a+1)}>Retry verification</button></>:!current.role.enabled?<p>Copy Trading is not configured on this website.</p>:<p>Copy Trading access unavailable.</p>}

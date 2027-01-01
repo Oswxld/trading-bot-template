@@ -5,7 +5,7 @@ const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).
 const numeric=v=>typeof v==='number'||(typeof v==='string'&&/^\d+(?:\.\d+)?$/.test(v))?Number(v):NaN;
 const proposalId=v=>typeof v==='string'&&v!=='1'&&/^[A-Za-z0-9_+/=.-]{1,256}$/.test(v);
 const tickWindow=2000,quoteWindow=4000;
-export function prepareMasterQuote(evidence,direct,clock=Date.now){
+export function prepareMasterQuote(evidence,direct,clock=Date.now,requestId=3){
  const payoutBasis=evidence&&Object.hasOwn(evidence,'requestedPayout');
  const duration=direct?.parameters?.duration;
  if(!exact(evidence,['ask','payout','quotedAt','tickEpoch','spot',...(payoutBasis?['requestedPayout']:[])])||
@@ -20,7 +20,7 @@ export function prepareMasterQuote(evidence,direct,clock=Date.now){
  // A payout-selected order keeps its original proposal basis and amount.
  // The direct snapshot represents the exact authorized actual spend only.
  const request=Object.freeze({proposal:1,...direct.parameters,
-  ...(payoutBasis?{basis:'payout',amount:expected.requestedPayout}:{}),req_id:3});
+  ...(payoutBasis?{basis:'payout',amount:expected.requestedPayout}:{}),req_id:requestId});
  const fresh=()=>{
   const now=clock();
   return Number.isSafeInteger(now)&&now>=expected.quotedAt&&now-expected.quotedAt<=quoteWindow&&

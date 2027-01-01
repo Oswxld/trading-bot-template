@@ -1,3 +1,4 @@
+import { tradingRoute } from '../../../pages/copy-trading/broadcast-session.mjs';
 import { notifyTradingExecutionError } from '@/services/trading-execution-errors';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -673,7 +674,7 @@ const NextDigitTrader = ({
                 }
             }
             const canSend=()=>!armCancel.current&&mountedRef.current&&safeSocket(current.id,current.currency,api,current.simulated)&&symbolRef.current===symbol;
-            const routeCurrent=await resolveAnalysisPurchaseGuard({enabled:process.env.PUBLIC_MANUAL_MASTER_ROUTING_ENABLED,realEnabled:process.env.PUBLIC_MANUAL_REAL_MASTER_ROUTING_ENABLED,simulated:current.simulated,mode:current.mode,accountId:current.id,getSessionToken:()=>OAuthTokenExchangeService.getAccessToken(),canSend,canReceive:()=>mountedRef.current&&safeSocket(current.id,current.currency,api,current.simulated),readTick:()=>latestRef.current,reserveQuoteCapacity:()=>reserveAnalysisMasterQuote(api)});
+            const routeCurrent=await resolveAnalysisPurchaseGuard({...tradingRoute('analysis', current.id,current.mode,()=>OAuthTokenExchangeService.getAccessToken(),current.simulated),simulated:current.simulated,mode:current.mode,accountId:current.id,getSessionToken:()=>OAuthTokenExchangeService.getAccessToken(),canSend,canReceive:()=>mountedRef.current&&safeSocket(current.id,current.currency,api,current.simulated),readTick:()=>latestRef.current,reserveQuoteCapacity:()=>reserveAnalysisMasterQuote(api)});
             if(!canSend()||!routeCurrent())throw Error(ANALYSIS_ROUTE_CHANGED);
             const masterBatchError=analysisMasterBatchError({master:!!routeCurrent.prepareQuote,...config});
             if(masterBatchError)throw Error(masterBatchError);

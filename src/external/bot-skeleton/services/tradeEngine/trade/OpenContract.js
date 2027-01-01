@@ -1,3 +1,4 @@
+import { matchBotContract } from './bot-receipt';
 import { getRoundedNumber } from '@/components/shared';
 import { api_base } from '../../api/api-base';
 import { contract as broadcastContract, contractStatus } from '../utils/broadcast';
@@ -8,7 +9,9 @@ export default Engine =>
     class OpenContract extends Engine {
         observeOpenContract() {
             if (!api_base.api) return;
-            const subscription = api_base.api.onMessage().subscribe(({ data }) => {
+            const api = api_base.api;
+            const subscription = api.onMessage().subscribe(({ data }) => {
+                if (api !== api_base.api || data?.error) return;
                 if (data.msg_type === 'proposal_open_contract') {
                     this.acceptOpenContract(data.proposal_open_contract);
                 }
@@ -18,6 +21,13 @@ export default Engine =>
 
         acceptOpenContract(contract) {
             if (!contract || !this.expectedContractId(contract.contract_id)) return;
+            if (this.botReceipt && (this.receiptApi !== api_base.api || this.$scope.stopped ||
+                this.botReceipt.accountID !== api_base.account_id ||
+                this.botReceipt.accountID !== localStorage.getItem('active_loginid'))) return;
+            if (this.botReceipt && !this.masterReceipt) {
+                contract = matchBotContract(this.botReceipt, contract);
+                if (!contract) return;
+            }
             if (this.masterReceipt) {
                 if (!this.masterIdentity?.() || this.$scope.stopped ||
                     !matchesBotMasterContract(this.masterReceipt, contract)) return;
@@ -43,6 +53,8 @@ export default Engine =>
 
             if (this.isSold) {
                 this.contractId = '';
+                this.botReceipt = null;
+                this.receiptApi = null;
                 clearTimeout(this.transaction_recovery_timeout);
                 this.updateTotals(contract);
                 contractStatus({ id: 'contract.sold', data: contract.transaction_ids.sell, contract });
@@ -69,7 +81,7 @@ export default Engine =>
         }
 
         expectedContractId(contractId) {
-            return this.contractId && (this.masterReceipt ? String(contractId) === String(this.contractId) : contractId === this.contractId);
+            return this.contractId && String(contractId) === String(this.contractId);
         }
 
         getSellPrice() {

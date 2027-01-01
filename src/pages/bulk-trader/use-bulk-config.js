@@ -18,7 +18,14 @@ export function useBulkConfig(scope) {
     const [state, setState] = useState(() => ({ scope, config: read(scope) }));
     let current = state;
     if (state.scope !== scope) {
-        current = { scope, config: read(scope) };
+        const config = read(scope);
+        // The chart stays on the same market. Stake, duration and batch
+        // settings are loaded from the destination account only.
+        if (scope?.startsWith('authenticated:') && state.scope?.startsWith('authenticated:')) {
+            config.market = state.config.market;
+            config.sampleSize = state.config.sampleSize;
+        }
+        current = { scope, config };
         setState(current);
     }
     const config = current.config;

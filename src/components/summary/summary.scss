@@ -70,3 +70,101 @@
         }
     }
 }
+
+.bot-live-summary {
+    box-sizing: border-box;
+    width: 100%;
+    color: var(--text-general);
+    font-size: 1.3rem;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+
+    &--waiting {
+        padding: 3.2rem 1.6rem;
+        text-align: center;
+    }
+
+    &__status, &__spot {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 0.4rem;
+        padding: 1.2rem 1.6rem 0;
+    }
+
+    &__status span, dt {
+        color: var(--text-less-prominent);
+        font-size: 1.2rem;
+    }
+
+    &__spot {
+        padding-block: 0.4rem 1rem;
+        border-bottom: 1px solid var(--general-section-2);
+    }
+
+    &__market {
+        margin: 1.2rem 1.6rem;
+        font-weight: bold;
+    }
+
+    &__values {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 1.2rem;
+        margin: 1.6rem;
+
+        dd {
+            margin: 0;
+            font-weight: bold;
+        }
+    }
+
+    &__retry {
+        margin: 0 1.6rem 1.6rem;
+        border: 1px solid currentcolor;
+        border-radius: 0.6rem;
+        padding: 0.6rem 1rem;
+        cursor: pointer;
+        color: inherit;
+        background: transparent;
+    }
+}
+
+.bot-live-summary__lookup {
+    margin: 1.6rem;
+    text-align: start;
+    border-top: 1px solid var(--general-section-2);
+    padding-top: 1.2rem;
+
+    summary, button {
+        cursor: pointer;
+        font-weight: bold;
+    }
+
+    p, form {
+        margin-block: 1rem;
+    }
+
+    input, button {
+        box-sizing: border-box;
+        display: block;
+        width: 100%;
+        margin-top: 0.6rem;
+        padding: 0.9rem;
+        border: 1px solid var(--text-less-prominent);
+        border-radius: 0.6rem;
+        color: inherit;
+        background: var(--general-main-1);
+        font-size: 1.6rem;
+    }
+
+    button:disabled {
+        opacity: 0.55;
+        cursor: default;
+    }
+
+    .bot-live-summary__values {
+        margin-inline: 0;
+    }
+}

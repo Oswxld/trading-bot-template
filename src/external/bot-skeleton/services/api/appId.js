@@ -9,7 +9,26 @@ import APIMiddleware from './api-middleware';
  */
 let derivApiInstance = null;
 let derivApiPromise = null;
-let currentWebSocketURL = null;
+// A standby connection owns its own middleware, request meter and subscriptions.
+// Only the verified selection becomes the singleton used by trading tools.
+export const createDerivConnection = url => {
+    const connection = new WebSocket(url);
+    try {
+        trackTradingSocket(connection);
+        const api = new DerivAPIBasic({ connection, middleware: new APIMiddleware({}) });
+        connection.addEventListener('close', () => {
+            if (derivApiInstance === api) derivApiInstance = null;
+        });
+        return api;
+    } catch (error) {
+        connection.close();
+        throw error;
+    }
+};
+
+export const selectDerivConnection = api => {
+    derivApiInstance = api;
+};
 
 /**
  * Clears the singleton instance (useful for logout or forced reconnection)
@@ -24,7 +43,6 @@ export const clearDerivApiInstance = () => {
     }
     derivApiInstance = null;
     derivApiPromise = null;
-    currentWebSocketURL = null;
 };
 
 /**
@@ -66,11 +84,9 @@ export const generateDerivApiInstance = async (forceNew = false) => {
     if (isAdminTestActive()) {
         const mockApi = createAdminTestApi();
         derivApiInstance = mockApi;
-        currentWebSocketURL = 'local-admin-simulation';
         mockApi.connection.addEventListener('close', () => {
             if (derivApiInstance === mockApi) {
                 derivApiInstance = null;
-                currentWebSocketURL = null;
             }
         });
         return mockApi;
@@ -82,51 +98,8 @@ export const generateDerivApiInstance = async (forceNew = false) => {
             // Await the async getSocketURL() function
             const wsURL = await getSocketURL();
 
-            // Check if URL changed (account switch scenario)
-            if (currentWebSocketURL && currentWebSocketURL !== wsURL) {
-                console.log('[DerivAPI] WebSocket URL changed, clearing old instance');
-                clearDerivApiInstance();
-            }
-
-            currentWebSocketURL = wsURL;
-
-            console.log('[DerivAPI] Creating new WebSocket connection to:', wsURL);
-            const deriv_socket = new WebSocket(wsURL);
-            // Account for ALL trading requests on this shared connection,
-            // including those sent by the existing Bot Builder. Observation
-            // does not delay or otherwise change those existing requests.
-            try {
-                trackTradingSocket(deriv_socket);
-            } catch (error) {
-                console.warn('[DerivAPI] Request meter unavailable; Bulk Trader will fail closed.', error?.message);
-            }
-            const deriv_api = new DerivAPIBasic({
-                connection: deriv_socket,
-                middleware: new APIMiddleware({}),
-            });
-
-            // Store the instance immediately (don't wait for connection)
-            derivApiInstance = deriv_api;
-
-            // Set up close handler to clear instance
-            deriv_socket.addEventListener('close', () => {
-                console.log('[DerivAPI] WebSocket connection closed');
-                if (derivApiInstance === deriv_api) {
-                    derivApiInstance = null;
-                    currentWebSocketURL = null;
-                }
-            });
-
-            // Log when connection opens
-            deriv_socket.addEventListener('open', () => {
-                console.log('[DerivAPI] WebSocket connection established');
-            });
-
-            deriv_socket.addEventListener('error', error => {
-                console.error('[DerivAPI] WebSocket connection error:', error);
-            });
-
-            return deriv_api;
+            derivApiInstance = createDerivConnection(wsURL);
+            return derivApiInstance;
         } catch (error) {
             console.error('[DerivAPI] Error creating instance:', error);
             derivApiPromise = null;

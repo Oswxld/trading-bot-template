@@ -12,6 +12,7 @@ const compile = path => ts.transpileModule(readFileSync(path, 'utf8'), {
 }).outputText;
 const sources = {
     api: compile(apiPath + 'api-base.ts'),
+    standby: compile(apiPath + 'standby-account.ts'),
     streams: compile(apiPath + 'live-account-streams.ts'),
     utils: compile('src/utils/balance-utils.ts'),
     header: compile('src/hooks/api/account/useActiveAccount.tsx'),
@@ -22,7 +23,11 @@ const rows = (live, demo = 1000) => [
     { loginid: 'D', balance: demo, currency: 'USD', is_virtual: 1 },
 ];
 
-function fixture() {
+function fixture({ paired = false } = {}) {
+    const token = { value: paired ? 'session' : null };
+    const activity = { locked: false, adopted: null, closed: 0 };
+    const list = paired ? rows(10).map(row => ({ account_id: row.loginid, currency: row.currency, balance: row.balance,
+        status: 'active', account_type: row.is_virtual ? 'demo' : 'real' })) : [];
     const sockets = [], timers = new Map(), authData$ = {}, account_list$ = {};
     const client = { setIsAccountRegenerating() {}, setWebSocketLoginId() {}, setBalance(value) { this.balance = value; } };
     let selected = 'R', nextTimer = 0;
@@ -31,11 +36,13 @@ function fixture() {
         setItem: (key, value) => { if (key === 'active_loginid') selected = value; },
     };
     const imports = {
+        '@/services/oauth-token-exchange.service': { OAuthTokenExchangeService: { getAccessToken: () => token.value } },
+        '@/pages/bulk-trader/bulk-request-safety': { hasActiveBulkRun: () => activity.locked },
         '@/services/admin-test-kit': { isAdminTestActive: () => false },
         '@/utils/account-helpers': { getAccountId: () => selected, getAccountType: id => id === 'R' ? 'real' : 'demo',
             isDemoAccount: id => id === 'D', isVirtualAccount: id => id === 'D' },
         './observables/connection-status-stream': {
-            authData$, account_list$, CONNECTION_STATUS: {}, setConnectionStatus() {}, setIsAuthorizing() {},
+            authData$, account_list$, CONNECTION_STATUS: { CLOSED: 'closed' }, setConnectionStatus(state) { if (state === 'closed') activity.closed++; }, setIsAuthorizing() {},
             setIsAuthorized() {}, setAccountList: list => account_list$.value = list, setAuthData: a => authData$.value = a,
         },
         '../../utils/observer': { observer: { getState: () => client, emit: (name, event) => {
@@ -46,16 +53,19 @@ function fixture() {
             }
         } } },
         './api-helpers': { default: { disposeInstance() {} } },
-        './chart-api': { default: { init() {} } },
-        '@/services/derivws-accounts.service': { DerivWSAccountsService: { getStoredAccounts: () => [] } },
+        './chart-api': { default: { init() {}, dispose() {} } },
+        '@/services/derivws-accounts.service': { DerivWSAccountsService: { getStoredAccounts: () => list,
+            fetchAccountsList: async () => list, fetchOTPWebSocketURL: async (_, id) => id } },
         '@/services/copy-trading-events.mjs': { observeWebsitePurchases() {} },
         '@/utils/auth-utils': { clearAuthData() { throw Error('unexpected logout'); } },
         '@/hooks/useApiBase': { useApiBase: () => ({ accountList: account_list$.value, activeLoginid: selected,
             isAuthorized: true, authData: authData$.value }) },
         'react': { useMemo: fn => fn() }, 'react/jsx-runtime': { jsx() {} },
         '@/components/shared': { addComma: v => v, getDecimalPlaces: () => 2 },
-        './appId': { V2GetActiveAccountId: () => selected, generateDerivApiInstance: async () => {
-            const connection = new EventTarget(), listeners = new Set(), sent = [], id = selected;
+        './appId': { V2GetActiveAccountId: () => selected, generateDerivApiInstance: async () => imports['./appId'].createDerivConnection(selected),
+            selectDerivConnection(api) { activity.adopted = api; },
+            createDerivConnection: id => {
+            const connection = new EventTarget(), listeners = new Set(), sent = [];
             connection.readyState = 0;
             const socket = {
                 connection, sent, listeners,
@@ -73,8 +83,8 @@ function fixture() {
     const load = source => {
         const exports = {};
         vm.runInNewContext(source, {
-            exports, require: key => imports[key] ?? {}, localStorage: storage, URLSearchParams,
-            window: { location: { search: '' }, addEventListener() {} }, document: { querySelector: () => null },
+            exports, AbortController, setInterval: () => 1, clearInterval() {}, require: key => imports[key] ?? {}, localStorage: storage, URLSearchParams,
+            window: { location: { search: '' }, addEventListener() {}, removeEventListener() {} }, document: { querySelector: () => null },
             console: { ...console, info() {} }, setTimeout: fn => { timers.set(++nextTimer, fn); return nextTimer; },
             clearTimeout: id => timers.delete(id),
         });
@@ -82,11 +92,12 @@ function fixture() {
     };
     imports['@/utils/balance-utils'] = load(sources.utils);
     imports['./live-account-streams'] = load(sources.streams);
+    imports['./standby-account'] = load(sources.standby);
     const api = load(sources.api).api_base;
     const header = load(sources.header).default;
     api.has_active_symbols = true;
     return {
-        api, sockets, timers, select: id => { selected = id; },
+        api, sockets, timers, token, activity, list, select: id => { selected = id; },
         fire: async () => { for (const [key, run] of [...timers]) { timers.delete(key); await run(); } },
         start: async () => { await api.init(); sockets[0].open(); await flush(); return sockets[0]; },
         check(value) {
@@ -260,4 +271,112 @@ test('a menu request started before a buy cannot cancel its balance recovery', a
     apply(rows(10));
     await f.fire();
     f.check(9.65);
+});
+
+test('switches repeatedly without closing sockets, duplicating streams or losing balances', async () => {
+    const f = fixture({ paired: true });
+    const real = await f.start(), demo = f.sockets[1];
+    const reports = new Set();
+    const stop = f.api.observeAccountConnections(({ account }) => {
+        reports.add(account);
+        return () => reports.delete(account);
+    });
+    const pending = f.api.switchAccount('D');
+    assert.equal(await f.api.switchAccount('D'), 'failed');
+    real.emit(wallet(14));
+    f.check(14);
+    demo.open();
+    assert.equal(await pending, 'ok');
+    f.check(1000);
+    const apply = f.api.beginAccountRefresh();
+    real.emit(wallet(11.2));
+    demo.emit(wallet(971));
+    apply(rows(0, 0));
+    f.check(971);
+    assert.equal(f.accounts().find(row => row.loginid === 'R').balance, 11.2);
+    for (let i = 0; i < 20; i++) {
+        assert.equal(await f.api.switchAccount('R'), 'ok');
+        assert.equal(f.activity.adopted, real);
+        f.check(11.2);
+        assert.equal(await f.api.switchAccount('D'), 'ok');
+        assert.equal(f.activity.adopted, demo);
+        f.check(971);
+    }
+    assert.deepEqual([...reports], ['R', 'D']);
+    assert.equal(f.activity.closed, 0);
+    assert.equal(f.sockets.length, 2);
+    verifyStreams(real);
+    verifyStreams(demo);
+    stop();
+    assert.equal(reports.size, 0);
+});
+
+test('a trade starting during a handshake blocks promotion without losing the source', async () => {
+    const f = fixture({ paired: true });
+    const real = await f.start();
+    const pending = f.api.switchAccount('D');
+    f.activity.locked = true;
+    f.sockets[1].open();
+    assert.equal(await pending, 'busy');
+    f.activity.locked = false;
+    f.api.is_running = true;
+    assert.equal(await f.api.switchAccount('D'), 'busy');
+    f.api.is_running = false;
+    assert.equal(await f.api.switchAccount('D', () => true), 'busy');
+    assert.equal(f.api.api, real);
+    f.check(10);
+});
+
+test('a rejected, mismatched or timed out target cannot clear a healthy account', async () => {
+    for (const response of [{ loginid: 'R' }, { currency: 'EUR' }, { balance: null }, { is_virtual: 0 }, null]) {
+        const f = fixture({ paired: true });
+        const real = await f.start(), demo = f.sockets[1];
+        const pending = f.api.switchAccount('D');
+        if (response) {
+            demo.balance = async () => wallet(800, response);
+            demo.open();
+        } else await f.fire();
+        assert.equal(await pending, 'failed');
+        assert.equal(demo.connection.readyState, 3);
+        assert.equal(f.api.api, real);
+        assert.equal(f.activity.closed, 0);
+        real.emit(wallet(12));
+        f.check(12);
+    }
+});
+
+test('standby reconnect and logout are isolated from the selected socket', async () => {
+    const f = fixture({ paired: true });
+    const real = await f.start();
+    f.sockets[1].open();
+    await flush();
+    assert.equal(await f.api.switchAccount('D'), 'ok');
+    real.disconnect();
+    assert.equal(f.activity.closed, 0);
+    await f.fire();
+    await flush();
+    const replacement = f.sockets[2];
+    replacement.open();
+    await flush();
+    replacement.emit(wallet(22));
+    f.check(1000);
+    assert.equal(await f.api.switchAccount('R'), 'ok');
+    f.check(22);
+    f.api.endSession();
+    assert.equal(f.sockets[1].connection.readyState, 3);
+    assert.equal(replacement.listeners.size, 0);
+    assert.equal(f.api.is_authorized, false);
+});
+
+test('logout or a token change during verification prevents a late switch', async () => {
+    for (const logout of [false, true]) {
+        const f = fixture({ paired: true });
+        await f.start();
+        const pending = f.api.switchAccount('D');
+        if (logout) f.api.endSession();
+        else { f.token.value = 'other'; f.sockets[1].open(); }
+        assert.equal(await pending, 'failed');
+        assert.equal(f.activity.adopted, null);
+        assert.equal(f.sockets[1].connection.readyState, 3);
+    }
 });

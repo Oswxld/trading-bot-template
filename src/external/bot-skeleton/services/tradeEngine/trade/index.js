@@ -80,6 +80,7 @@ const watchScope = ({ store, stopScope, passScope, passFlag, masterRouted = fals
 export default class TradeEngine extends Balance(Purchase(Sell(OpenContract(Proposal(Ticks(Total(class {}))))))) {
     constructor($scope) {
         super();
+        this.observedApi = api_base.api;
         this.observer = $scope.observer;
         this.$scope = $scope;
         this.observe();

@@ -5,7 +5,7 @@ let nextId = 180000000 + Math.floor(Math.random() * 1000000);
 
 // A report outlives the interpreter. Only the original running engine can
 // advance its strategy. Restored or stopped runs get a report update only.
-export function connectBotReports({ api, account, current, observer, transactions }) {
+export function connectBotReports({ api, account, current, observer, transactions, selected = () => true }) {
     const tracked = new Map();
     let closed = false;
     const active = () => !closed && current();
@@ -26,7 +26,7 @@ export function connectBotReports({ api, account, current, observer, transaction
         if (!stillPending(id)) return remove(id);
         const contract = matchBotContract(item.receipt, raw);
         if (!contract) return;
-        const engine = item.engine;
+        const engine = selected() ? item.engine : undefined;
         if (engine && !engine.$scope.stopped && key(engine.contractId) === id) {
             // Master receipts have an additional settlement check and their
             // own status monitor. Never release a master lock from the report.
@@ -50,7 +50,7 @@ export function connectBotReports({ api, account, current, observer, transaction
         clearTimeout(item.timer);
         item.timer = setTimeout(async () => {
             if (!active() || !stillPending(id)) return remove(id);
-            if (item.engine?.masterReceipt && !item.engine.$scope.stopped) {
+            if (selected() && item.engine?.masterReceipt && !item.engine.$scope.stopped) {
                 schedule(item, 6000);
                 return;
             }
@@ -90,7 +90,7 @@ export function connectBotReports({ api, account, current, observer, transaction
     }
 
     const onReceipt = ({ receipt, engine, owner }) => {
-        if (owner === api) track(receipt, engine);
+        if (selected() && owner === api) track(receipt, engine);
     };
     const restore = () => {
         if (!active()) return;
@@ -100,7 +100,7 @@ export function connectBotReports({ api, account, current, observer, transaction
     };
     const retry = id => {
         const item = tracked.get(key(id));
-        if (!item || !active() || item.reading) return;
+        if (!selected() || !item || !active() || item.reading) return;
         item.attempts = 0;
         schedule(item, 0);
     };

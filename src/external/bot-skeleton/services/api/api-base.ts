@@ -1,5 +1,5 @@
 /* [AI] - Analytics removed - utility functions moved to @/utils/account-helpers */
-import { getAccountId, getAccountType, isDemoAccount, removeUrlParameter } from '@/utils/account-helpers';
+import { getAccountId, getAccountType, removeUrlParameter } from '@/utils/account-helpers';
 import { parseFiniteBalance } from '@/utils/balance-utils';
 import { observeWebsitePurchases } from '@/services/copy-trading-events.mjs';
 /* [/AI] */
@@ -27,7 +27,10 @@ import {
     setIsAuthorizing,
 } from './observables/connection-status-stream';
 import ApiHelpers from './api-helpers';
-import { generateDerivApiInstance, V2GetActiveAccountId } from './appId';
+import { OAuthTokenExchangeService } from '@/services/oauth-token-exchange.service';
+import { hasActiveBulkRun } from '@/pages/bulk-trader/bulk-request-safety';
+import { openStandbyAccount } from './standby-account';
+import { generateDerivApiInstance, selectDerivConnection, V2GetActiveAccountId } from './appId';
 import chart_api from './chart-api';
 import { startLiveAccountStreams } from './live-account-streams';
 
@@ -57,6 +60,16 @@ type TApiBaseApi = {
     };
 } & Awaited<ReturnType<typeof generateDerivApiInstance>>;
 
+type AccountObserver = (session: { api: TApiBaseApi; account: string; current: () => boolean }) => () => void;
+type AccountSession = {
+    api: TApiBaseApi;
+    streams?: ReturnType<typeof startLiveAccountStreams>;
+    current: () => boolean;
+    attach: (observe: AccountObserver) => void;
+    detach: (observe: AccountObserver) => void;
+    retire: () => void;
+};
+
 class APIBase {
     api: TApiBaseApi | null = null;
     token: string = '';
@@ -64,6 +77,7 @@ class APIBase {
     pip_sizes = {};
     account_info = {};
     is_running = false;
+    is_starting = false;
     subscriptions: CurrentSubscription[] = [];
     time_interval: ReturnType<typeof setInterval> | null = null;
     has_active_symbols = false;
@@ -77,7 +91,12 @@ class APIBase {
     private initializing?: { account: string | null; task: Promise<void> };
     private readonly handleOpen = () => this.onsocketopen();
     private readonly handleClose = () => this.onsocketclose();
-    private liveStreams?: ReturnType<typeof startLiveAccountStreams>;
+    private readonly sessions = new Map<string, AccountSession>();
+    private readonly pending = new Map<string, { controller: AbortController; task: Promise<AccountSession> }>();
+    private readonly retries = new Map<string, ReturnType<typeof setTimeout>>();
+    private readonly observers = new Set<AccountObserver>();
+    private sessionToken: string | null = null;
+    private switching = false;
     private reconnecting_local_simulator = false;
     private local_simulation_recovery: Promise<boolean> | null = null;
     private local_simulation_authorization: Promise<any> | null = null;
@@ -88,8 +107,17 @@ class APIBase {
     private readonly MAX_RECONNECTION_ATTEMPTS = 5; // Maximum number of reconnection attempts before session reset
 
     unsubscribeAllSubscriptions = () => {
-        this.liveStreams?.stop();
-        this.liveStreams = undefined;
+        this.sessionToken = null;
+        this.pending.forEach(({ controller }) => controller.abort());
+        this.pending.clear();
+        this.retries.forEach(timer => clearTimeout(timer));
+        this.retries.clear();
+        if (this.time_interval) clearInterval(this.time_interval);
+        this.time_interval = null;
+        this.sessions.forEach(session => {
+            session.retire();
+            if (session.api !== this.api) session.api.disconnect();
+        });
         const owner = this.api;
         this.current_auth_subscriptions.forEach(promise => {
             void promise.then(({ subscription }) => {
@@ -240,6 +268,19 @@ class APIBase {
             return socket_state[ready_state as keyof typeof socket_state] || 'Unknown';
         }
         return 'Socket not initialized';
+    }
+
+    endSession() {
+        this.is_authorized = false;
+        this.api?.connection.removeEventListener('open', this.handleOpen);
+        this.api?.connection.removeEventListener('close', this.handleClose);
+        this.unsubscribeAllSubscriptions();
+        this.api = null;
+        this.account_id = this.token = '';
+        this.account_info = {};
+        chart_api.dispose();
+        window.removeEventListener('online', this.reconnectIfNotConnected);
+        window.removeEventListener('focus', this.reconnectIfNotConnected);
     }
 
     terminate() {
@@ -414,7 +455,9 @@ class APIBase {
             };
             this.token = authorizedLoginId;
 
-            const account_type = getAccountType(authorizedLoginId);
+            const storedAccounts = DerivWSAccountsService.getStoredAccounts();
+            const verified = liveAccount && storedAccounts?.find(row => row.account_id === authorizedLoginId);
+            const account_type = (verified && verified.account_type) || getAccountType(authorizedLoginId);
             const currentAccount = authorizedLoginId
                 ? {
                       balance: brokerBalance ?? balance?.balance ?? 0,
@@ -426,7 +469,6 @@ class APIBase {
 
             // Build full account list from sessionStorage (populated during OAuth flow)
             // Falls back to just the current account if sessionStorage has no data
-            const storedAccounts = DerivWSAccountsService.getStoredAccounts();
             const accountList =
                 storedAccounts && storedAccounts.length > 0
                     ? storedAccounts
@@ -454,9 +496,7 @@ class APIBase {
                 account_list: accountList,
             });
 
-            // // Set account_type in localStorage based on loginid prefix using centralized utility
-            const loginid = authorizedLoginId;
-            const isDemo = isDemoAccount(loginid);
+            const isDemo = account_type === 'demo';
 
             if (isDemo) {
                 localStorage.setItem('account_type', 'demo');
@@ -482,20 +522,6 @@ class APIBase {
 
             setIsAuthorized(true);
             this.is_authorized = true;
-            // Passive website-only purchase hints. Never install on the
-            // simulator or an account connection that changed mid-authorization.
-            if (liveAccount && purchaseAccount === authorizedLoginId &&
-                this.api === purchaseApi && purchaseApi.connection === purchaseSocket &&
-                getAccountId() === purchaseAccount) {
-                observeWebsitePurchases(purchaseSocket, () => {
-                    const current = this.account_info as { loginid?: string; currency?: string };
-                    if (isAdminTestActive() || !this.is_authorized ||
-                        this.api !== purchaseApi || purchaseApi.connection !== purchaseSocket ||
-                        this.account_id !== purchaseAccount || getAccountId() !== purchaseAccount ||
-                        current.loginid !== purchaseAccount) return null;
-                    return { accountId: purchaseAccount, currency: current.currency };
-                });
-            }
             localStorage.setItem('client_account_details', JSON.stringify(accountList));
             localStorage.setItem('client.country', balance?.country);
 
@@ -522,7 +548,20 @@ class APIBase {
                 this.active_symbols_promise = this.getActiveSymbols();
             }
             if (liveAccount) {
+                this.sessionToken = OAuthTokenExchangeService.getAccessToken();
                 this.attachLiveStreams(purchaseApi, authorizedLoginId);
+                if (this.sessionToken && !this.time_interval) {
+                    this.time_interval = setInterval(() => {
+                        for (const owner of this.sessions.values()) {
+                            if (owner.api !== this.api && owner.current()) void owner.api.send({ time: 1 }).catch(() => undefined);
+                        }
+                    }, 30000);
+                    const alternate = accountList.find(row => row.loginid !== authorizedLoginId &&
+                        row.is_virtual !== currentAccount?.is_virtual);
+                    if (alternate) {
+                        void this.prepareAccount(alternate.loginid).catch(() => this.scheduleStandby(alternate.loginid));
+                    }
+                }
             } else {
                 void this.subscribe().catch(() => console.warn('Simulator subscriptions unavailable.'));
             }
@@ -539,50 +578,175 @@ class APIBase {
         }
     }
 
+    // A report listener follows the account socket, independently of which
+    // account is currently visible. Detach it only when that socket retires.
+    observeAccountConnections(observe: AccountObserver) {
+        this.observers.add(observe);
+        for (const session of this.sessions.values()) session.attach(observe);
+        return () => {
+            this.observers.delete(observe);
+            for (const session of this.sessions.values()) session.detach(observe);
+        };
+    }
+
     private attachLiveStreams(api: TApiBaseApi, account: string) {
-        if (this.liveStreams) return;
+        if (this.sessions.has(account)) return;
         const socket = api.connection;
-        const currency = authData$.value?.currency || '';
-        this.liveStreams = startLiveAccountStreams({
-            account,
-            currency,
-            current: () => this.api === api && api.connection === socket && socket.readyState === 1 &&
-                this.is_authorized && this.account_id === account && !isAdminTestActive() &&
-                localStorage.getItem('active_loginid') === account && authData$.value?.loginid === account,
+        const currency = account_list$.value?.find(row => row.loginid === account)?.currency || '';
+        const current = (): boolean => this.sessions.get(account)?.api === api &&
+            api.connection === socket && socket.readyState === 1 && this.is_authorized &&
+            this.sessionToken === OAuthTokenExchangeService.getAccessToken() && !isAdminTestActive();
+        const cleanup = new Map<AccountObserver, () => void>();
+        const detach = (observer: AccountObserver) => {
+            cleanup.get(observer)?.();
+            cleanup.delete(observer);
+        };
+        const retire = () => {
+            if (this.sessions.get(account)?.api !== api) return;
+            this.sessions.delete(account);
+            socket.removeEventListener('close', onClose);
+            streams.stop();
+            cleanup.forEach((_, observer) => detach(observer));
+        };
+        const onClose = () => {
+            if (api === this.api) return; // active reconnect belongs to APIBase
+            retire();
+            this.scheduleStandby(account);
+        };
+        const session: AccountSession = {
+            api, current, retire, detach,
+            attach: observer => {
+                if (!cleanup.has(observer)) cleanup.set(observer, observer({ api, account, current }));
+            },
+        };
+        this.sessions.set(account, session);
+        socket.addEventListener('close', onClose);
+        const streams = session.streams = startLiveAccountStreams({
+            account, currency, current,
             send: request => api.send(request),
             listen: receive => api.onMessage().subscribe((event: any) => receive(event?.data ?? event)),
             publish: balance => {
                 const auth = authData$.value;
-                if (!auth || auth.loginid !== account) return;
+                if (!auth || !current()) return;
                 const accounts = (account_list$.value ?? []).map(row =>
                     row.loginid === account ? { ...row, balance } : row
                 );
+                setAccountList(accounts);
+                // Background balances may only update their own menu row.
+                if (this.api !== api || auth.loginid !== account || getAccountId() !== account) return;
                 this.account_info = { ...this.account_info, balance };
                 const client = globalObserver.getState('client.store');
                 if (client?.loginid === account) client.setBalance(String(balance));
-                setAccountList(accounts);
                 setAuthData({ ...auth, balance, account_list: accounts });
             },
         });
+        for (const observe of this.observers) session.attach(observe);
+        observeWebsitePurchases(socket, () => {
+            if (!current() || this.api !== api || this.account_id !== account || getAccountId() !== account) return null;
+            return { accountId: account, currency };
+        });
     }
 
-    // Capture the socket and balance version before fetching the menu. An older
-    // response may refresh inactive accounts, but cannot roll back a live fill.
+    private scheduleStandby(id: string, attempt = 0) {
+        if (!this.sessionToken || this.sessions.has(id) || attempt >= 3 || this.retries.has(id)) return;
+        this.retries.set(id, setTimeout(() => {
+            this.retries.delete(id);
+            if (this.sessions.has(id) || !this.is_authorized || this.account_id === id) return;
+            this.prepareAccount(id).catch(() => this.scheduleStandby(id, attempt + 1));
+        }, 3000 * 2 ** attempt));
+    }
+
+    private async prepareAccount(id: string): Promise<AccountSession> {
+        const existing = this.sessions.get(id);
+        if (existing?.current()) return existing;
+        const pending = this.pending.get(id);
+        if (pending) return pending.task;
+        const token = this.sessionToken;
+        const source = this.sessions.get(this.account_id);
+        if (!token || !source?.current() || !account_list$.value?.some(row => row.loginid === id)) {
+            throw Error('Account unavailable');
+        }
+        const controller = new AbortController();
+        const { signal } = controller;
+        const timeout = setTimeout(() => controller.abort(), 12000);
+        const task = Promise.race([
+            openStandbyAccount(token, id, signal),
+            new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(Error('Switch cancelled')))),
+        ]).then(({ api, row }) => {
+            const rows = account_list$.value ?? [];
+            const expected = rows.find(item => item.loginid === id);
+            if (signal.aborted || !source.current() || api.connection.readyState !== 1 ||
+                !expected || expected.currency !== row.currency || Number(expected.is_virtual) !== row.is_virtual) {
+                api.disconnect();
+                throw Error('Session changed');
+            }
+            existing?.retire();
+            setAccountList(rows.map(item => item.loginid === id ? row : item));
+            this.attachLiveStreams(api, id);
+            return this.sessions.get(id)!;
+        }).finally(() => {
+            clearTimeout(timeout);
+            if (this.pending.get(id)?.controller === controller) this.pending.delete(id);
+        });
+        this.pending.set(id, { task, controller });
+        return task;
+    }
+
+    // Only the selection changes. Never emit CLOSED, clear authorization or
+    // hand an in-flight strategy a new execution socket.
+    async switchAccount(id: string, busy: () => boolean = () => false) {
+        const from = this.account_id;
+        const source = this.sessions.get(from);
+        const selection = getAccountId();
+        const blocked = () => busy() || this.is_starting || this.is_running || this.is_stopping || hasActiveBulkRun(from) || hasActiveBulkRun(id);
+        if (blocked()) return 'busy';
+        if (this.switching || !source?.current() || (selection !== from && selection !== id)) return 'failed';
+        if (from === id) return 'ok';
+        this.switching = true;
+        try {
+            const next = await this.prepareAccount(id);
+            if (blocked()) return 'busy';
+            const rows = account_list$.value ?? [];
+            const row = rows.find(item => item.loginid === id);
+            if (!row || !next.current() || !source.current() || this.api !== source.api ||
+                authData$.value?.loginid !== from || getAccountId() !== selection) return 'failed';
+
+            localStorage.setItem('active_loginid', id);
+            source.api.connection.removeEventListener('open', this.handleOpen);
+            source.api.connection.removeEventListener('close', this.handleClose);
+            this.api = next.api;
+            selectDerivConnection(next.api);
+            next.api.connection.addEventListener('close', this.handleClose);
+            this.account_id = this.token = id;
+            this.account_info = { ...row };
+            localStorage.setItem('account_type', row.is_virtual ? 'demo' : 'real');
+            setAuthData({ ...row, account_list: rows });
+            globalObserver.emit('api.authorize', { account_list: rows, current_account: row });
+            return 'ok';
+        } catch {
+            return 'failed';
+        } finally {
+            this.switching = false;
+        }
+    }
+
     beginAccountRefresh() {
-        const streams = this.liveStreams;
-        const revision = streams?.revision;
         const account = this.account_id;
+        const session = this.sessions.get(account);
+        const versions = new Map(Array.from(this.sessions, ([id, owner]) => [id, owner.streams?.revision]));
         return (accounts: TAccount[]) => {
-            if (!streams || this.liveStreams !== streams || !this.is_authorized ||
-                this.api?.connection.readyState !== 1 || account !== getAccountId() ||
-                authData$.value?.loginid !== account || isAdminTestActive()) return;
-            const selected = account_list$.value?.find(row => row.loginid === account);
-            if (!selected) return;
-            const fresh = accounts.find(row => row.loginid === account);
-            setAccountList(accounts.some(row => row.loginid === account)
-                ? accounts.map(row => row.loginid === account ? selected : row)
-                : [selected, ...accounts]);
-            if (fresh && streams.revision === revision) streams.acceptBalance(fresh);
+            if (!session?.current() || account !== getAccountId() || this.account_id !== account) return;
+            const previous = account_list$.value ?? [];
+            const merged = accounts.map(row => this.sessions.has(row.loginid)
+                ? previous.find(item => item.loginid === row.loginid) ?? row : row);
+            for (const row of previous) {
+                if (this.sessions.has(row.loginid) && !merged.some(item => item.loginid === row.loginid)) merged.push(row);
+            }
+            setAccountList(merged);
+            for (const row of accounts) {
+                const streams = this.sessions.get(row.loginid)?.streams;
+                if (streams && streams.revision === versions.get(row.loginid)) streams.acceptBalance(row);
+            }
         };
     }
 

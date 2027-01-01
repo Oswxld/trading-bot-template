@@ -112,9 +112,17 @@ export default class TransactionsStore {
         this.pushTransaction(data);
     }
 
-    pushTransaction(data: TContractInfo) {
+    reportsFor(account: string) {
+        const store = this;
+        return {
+            get transactions() { return store.elements[account] ?? []; },
+            pushTransaction: (data: TContractInfo) => store.pushTransaction(data, account),
+            markSettlementDelayed: (id: string) => store.markSettlementDelayed(id, account),
+        };
+    }
+
+    pushTransaction(data: TContractInfo, current_account = this.active_report_account) {
         const simulated = isAdminTestActive();
-        const current_account = this.active_report_account;
         if (!current_account || (!simulated && (data.accountID !== current_account ||
             !data.contract_id || !data.transaction_ids?.buy))) return;
         const is_completed = simulated ? isEnded(data as ProposalOpenContract) : Number(data.is_sold) === 1;
@@ -188,8 +196,8 @@ export default class TransactionsStore {
         setStoredItemsByKey(this.TRANSACTION_CACHE, cached);
     }
 
-    markSettlementDelayed(id: string) {
-        const row = this.transactions.find(item => typeof item.data === 'object' &&
+    markSettlementDelayed(id: string, account = this.active_report_account) {
+        const row = this.elements[account]?.find(item => typeof item.data === 'object' &&
             String(item.data.contract_id) === id);
         if (row && typeof row.data === 'object' && !row.data.is_completed) {
             row.data = { ...row.data, settlement_delayed: true };

@@ -218,9 +218,29 @@ export default class RunPanelStore {
 
         const is_simulated = isAdminTestActive();
         const is_presentation = is_simulated && getAdminTestExecutionMode() === 'presentation';
-        // Keep the original live Run-button path unchanged. In simulation,
-        // rebuilding an old interpreter emits bot.stop; register the new
-        // run's event listeners AFTER that teardown, not before it.
+        // Rebind an idle interpreter only when the user explicitly runs it.
+        // Its old account's listeners must never service the next purchase.
+        if (!is_simulated) {
+            const owner = api_base.api;
+            const ready = () => owner && owner === api_base.api && owner.connection.readyState === 1 &&
+                api_base.is_authorized && api_base.account_id === client.loginid &&
+                client.loginid === localStorage.getItem('active_loginid');
+            if (api_base.is_starting || api_base.is_running || this.is_running) return;
+            if (!ready()) return this.showErrorMessage('Wait for the selected account to connect.');
+            if (this.dbot.interpreter?.bot?.tradeEngine?.observedApi !== owner) {
+                api_base.is_starting = true;
+                try {
+                    await this.dbot.initializeInterpreter();
+                } catch {
+                    return this.showErrorMessage('Could not initialize Bot Builder. Retry Run.');
+                } finally {
+                    api_base.is_starting = false;
+                }
+                if (!ready() || this.dbot.interpreter?.bot?.tradeEngine?.observedApi !== owner) {
+                    return this.showErrorMessage('Account changed. Check the selected account and retry Run.');
+                }
+            }
+        }
         if (!is_simulated) this.registerBotListeners();
 
         if (!this.dbot.shouldRunBot()) {
@@ -538,10 +558,7 @@ export default class RunPanelStore {
                 disposeIsSocketOpenedListener = reaction(
                     () => client.loginid,
                     loginid => {
-                        if (loginid && this.is_running) {
-                            // TODO: fix notifications
-                            // notifications.addNotificationMessage(switch_account_notification());
-                        }
+                        if (loginid && !this.is_running) return;
                         this.dbot.terminateBot();
                         this.unregisterBotListeners();
                     }

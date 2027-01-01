@@ -156,7 +156,7 @@ const CoreStoreProvider: React.FC<{ children: React.ReactNode }> = observer(({ c
             if (api === api_base.api) void handleMessages(event);
         });
         return () => subscription?.unsubscribe();
-    }, [connectionStatus, handleMessages, isAuthorizing, isAuthorized, client]);
+    }, [connectionStatus, handleMessages, isAuthorizing, isAuthorized, client, activeLoginid]);
 
     useEffect(() => {
         if (!isAuthorizing && isAuthorized && !accountInitialization.current && client) {

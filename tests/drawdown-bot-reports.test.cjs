@@ -12,7 +12,7 @@ const trade = 'src/external/bot-skeleton/services/tradeEngine/trade/';
 const compiled = new Map();
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false } = {}) {
+function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, paired = false } = {}) {
     let selected = account, timerId = 0, sequence = 0;
     const listeners = new Set(), timers = new Map(), events = new Map(), sent = [], totals = [];
     const bus = {
@@ -91,10 +91,13 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false }
     const { connectBotReports } = load('src/services/bot-report-recovery.js');
     const Store = load('src/stores/transactions-store.ts').default;
     const root = { run_panel: { run_id: 'run-a' } };
-    const transactions = new Store(root, { client: { loginid: account } });
+    const client = { loginid: account };
+    const transactions = new Store(root, { client });
     bus.register('bot.contract', c => transactions.onBotContractEvent(c));
-    const close = simulated ? () => {} : connectBotReports({ api, account, transactions, observer: bus,
-        current: () => account === selected && api === base.api && api.connection.readyState === 1 });
+    const close = simulated ? () => {} : connectBotReports({ api, account,
+        transactions: paired ? transactions.reportsFor(account) : transactions, observer: bus,
+        selected: () => selected === account,
+        current: () => (paired || account === selected) && api === base.api && api.connection.readyState === 1 });
     const Purchase = load(trade + 'Purchase.js').default, Open = load(trade + 'OpenContract.js').default;
     class Engine extends Purchase(Open(class {})) {
         accountInfo = base.account_info;
@@ -123,7 +126,7 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false }
         engine, api, sent, close, transactions, timers, totals, closed, bus,
         html: () => renderToStaticMarkup(React.createElement(List, { is_drawer_open: true })),
         buy: () => engine.purchaseLegacy(type),
-        change: id => { selected = id; },
+        change: id => { selected = id; if (paired) client.loginid = id; },
         contract: (c = closed) => api.emit({ msg_type: 'proposal_open_contract', proposal_open_contract: c }),
         sell: () => api.emit({ msg_type: 'transaction', transaction: { action: 'sell', contract_id: '101' } }),
         fire: async () => {
@@ -304,4 +307,21 @@ test('consecutive trades keep separate receipt IDs, cumulative totals and one bu
     assert.equal(f.totals.length, 2);
     assert.equal(f.sent.length, 2);
     assert.equal(f.timers.size, 0);
+});
+
+test('a Real receipt settles while viewing Demo without advancing the stopped strategy', async () => {
+    const f = fixture({ paired: true });
+    await f.buy();
+    f.engine.$scope.stopped = true;
+    f.change('D');
+    f.contract();
+    f.contract();
+    await tick();
+    assert.equal(f.transactions.transactions.length, 0);
+    assert.equal(f.totals.length, 0);
+    f.change('R');
+    assert.equal(f.transactions.transactions.length, 1);
+    assert.equal(f.transactions.statistics.won_contracts, 1);
+    assert.match(f.html(), /0\.32/);
+    f.close();
 });

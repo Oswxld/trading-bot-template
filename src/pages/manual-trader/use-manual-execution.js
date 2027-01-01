@@ -1,5 +1,5 @@
 import { tradingRoute } from '../copy-trading/broadcast-session.mjs';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {api_base} from '@/external/bot-skeleton';
 import {DerivWSAccountsService} from '@/services/derivws-accounts.service';
 import {OAuthTokenExchangeService} from '@/services/oauth-token-exchange.service';
@@ -19,8 +19,7 @@ function activeIdentity(id,simulated,api,socket,currency){
     try{return Boolean(id&&currency&&localStorage.getItem('active_loginid')===id&&api_base.api===api&&api?.connection===socket&&socket?.readyState===1&&api_base.account_id===id&&api_base.account_info?.loginid===id&&api_base.account_info?.currency===currency&&api_base.is_authorized&&!api_base.is_running&&isAdminTestActive()===simulated&&(!simulated||(isAdminTestTransportReady(api_base)&&isAdminTestSessionReady(api_base))));}
     catch{return false;}
 }
-// The owner component is keyed by account and simulation mode. A pending
-// settlement may finish after navigation, but never changes another account's UI.
+// Keep the chart mounted. Replace account-specific reports before paint.
 export function useManualExecution({id,simulated,client}){
     const [history,setHistory]=useState(()=>load(id,simulated));
     const [status,setStatus]=useState('');
@@ -29,6 +28,13 @@ export function useManualExecution({id,simulated,client}){
     const [accounts,setAccounts]=useState(null);
     const [,refresh]=useState(0);
     const mounted=useRef(true),pending=useRef(false),storageBlocked=useRef(false);
+    useLayoutEffect(()=>{
+        setHistory(load(id,simulated));
+        setStatus('');
+        setJournal([]);
+        setAccounts(null);
+        storageBlocked.current=false;
+    },[id,simulated]);
     useEffect(()=>{
         mounted.current=true;
         const tick=()=>{if(!pending.current)setHistory(load(id,simulated));refresh(n=>n+1);};

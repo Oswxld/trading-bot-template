@@ -1,3 +1,4 @@
+import { settleBackgroundBulkRecord } from '@/pages/bulk-trader/bulk-contract-monitor';
 import { connectBotReports } from '@/services/bot-report-recovery';
 import { isAdminTestActive } from '@/services/admin-test-kit';
 import React, { useEffect } from 'react';
@@ -35,7 +36,7 @@ const AppContent = observer(() => {
     const { app, transactions, common, client } = store;
     const { is_dark_mode_on } = useThemeSwitcher();
 
-    const { connectionStatus, isAuthorized, isAuthorizing, activeLoginid } = useApiBase();
+    const { connectionStatus } = useApiBase();
 
     // Initialize dev mode keyboard shortcuts
     useDevMode();
@@ -89,16 +90,25 @@ const AppContent = observer(() => {
             });
             return () => subscription.unsubscribe();
         }
-        if (isAuthorizing || !isAuthorized || activeLoginid !== account ||
-            connectionStatus !== CONNECTION_STATUS.OPENED) return;
-        const socket = api.connection;
-        const current = () => api_base.api === api && api.connection === socket && socket.readyState === 1 &&
-            api_base.is_authorized && !api.isAdminSimulation && !isAdminTestActive() &&
-            api_base.account_id === account && client.loginid === account &&
-            localStorage.getItem('active_loginid') === account;
-        return connectBotReports({ api, account, current, observer: botObserver, transactions });
-    }, [is_api_initialized, client, client.is_logged_in, client.loginid, transactions,
-        activeLoginid, connectionStatus, isAuthorized, isAuthorizing]);
+    }, [is_api_initialized, client, client.is_logged_in, transactions]);
+
+    React.useEffect(() => {
+        if (!is_api_initialized || !client.is_logged_in || isAdminTestActive()) return;
+        return api_base.observeAccountConnections(({ api, account, current }) => {
+            const selected = () => api_base.api === api && client.loginid === account;
+            const stopReports = connectBotReports({ api, account, current, observer: botObserver,
+                selected, transactions: transactions.reportsFor(account) });
+            const bulk = api.onMessage().subscribe(({ data }) => {
+                if (data?.msg_type === 'proposal_open_contract' && !data.error && !selected() && current()) {
+                    settleBackgroundBulkRecord(sessionStorage, account, data.proposal_open_contract);
+                }
+            });
+            return () => {
+                bulk.unsubscribe();
+                stopReports();
+            };
+        });
+    }, [is_api_initialized, client, client.is_logged_in, transactions]);
 
     const init = () => {
         ServerTime.init(common);
@@ -150,7 +160,7 @@ const AppContent = observer(() => {
             changeActiveSymbolLoadingState();
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [is_api_initialized, client.loginid]);
+    }, [is_api_initialized, client.is_logged_in]);
 
     if (common?.error) return null;
 

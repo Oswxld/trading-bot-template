@@ -2,6 +2,7 @@ import { tradingRoute } from '../copy-trading/broadcast-session.mjs';
 import { notifyTradingExecutionError } from '@/services/trading-execution-errors';
 import { useEffect, useRef, useState } from 'react';
 import { observer } from 'mobx-react-lite';
+import chart_api from '@/external/bot-skeleton/services/api/chart-api';
 import { api_base } from '@/external/bot-skeleton';
 import { DerivWSAccountsService } from '@/services/derivws-accounts.service';
 import { OAuthTokenExchangeService } from '@/services/oauth-token-exchange.service';
@@ -68,7 +69,7 @@ let nextRequestId = Math.floor(Math.random() * 10000000) + 50000000;
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const messageFor = e => e?.message || e?.error?.message || 'The trading request was rejected.';
-const getBulkApi = () => api_base.api;
+const getBulkApi = () => isAdminTestActive() ? api_base.api : chart_api.api;
 const nextBulkAnalysisId = () => ++nextRequestId;
 const fromStorage = (accountId, type, recoverInterrupted = false) => {
     if (!accountId) return [];
@@ -170,7 +171,7 @@ const BulkTrader = observer(() => {
     const isReal = accountMode === 'real';
     const accountLabel = isReal ? 'REAL ACCOUNT' : accountMode === 'demo' ? 'Practice account' : 'Select an account';
     const [walletUpdate,setWalletUpdate]=useState(null);
-    const walletBalance=walletUpdate?.accountId===activeAccountId&&walletUpdate.socket===api_base.api?.connection&&walletUpdate.simulated===isSimulated?walletUpdate.balance:client?.balance;
+    const walletBalance=isSimulated&&walletUpdate?.accountId===activeAccountId&&walletUpdate.socket===api_base.api?.connection&&walletUpdate.simulated===isSimulated?walletUpdate.balance:client?.balance;
     const [reportAccount, setReportAccount] = useState(activeAccountId);
     const [records, setRecords] = useState(() => fromStorage(activeAccountId, 'records', true));
     const [journal, setJournal] = useState(() => fromStorage(activeAccountId, 'journal'));
@@ -397,7 +398,7 @@ const BulkTrader = observer(() => {
                             if(soldEvents.size>2000)soldEvents.delete(soldEvents.keys().next().value);
                         }
                         if(!fastTimer)fastTimer=setTimeout(()=>{fastTimer=null;void recoverUnsettled();},0);
-                    }else if(data.msg_type==='balance'&&data.balance){
+                    }else if(isSimulated&&data.msg_type==='balance'&&data.balance){
                         const value=data.balance,reportedId=value.loginid||value.account_id;
                         const amount=Number(value.balance);
                         if((!reportedId||String(reportedId)===activeAccountId)&&value.currency===currency&&
@@ -494,7 +495,7 @@ const BulkTrader = observer(() => {
     }, [market, activeAccountId]);
 
     const analysis = useBulkMarketAnalysis({ getApi: getBulkApi, nextId: nextBulkAnalysisId,
-        market, size: sampleSize, accountId: activeAccountId });
+        market, size: sampleSize, accountId: isSimulated ? activeAccountId : 'public' });
     const { sampleCount, currentPrice } = analysis;
 
     const stakeValue = Number(stake);

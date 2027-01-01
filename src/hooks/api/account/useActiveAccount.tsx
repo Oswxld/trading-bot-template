@@ -30,7 +30,8 @@ const useActiveAccount = ({
         if (!activeAccount) return undefined;
 
         // Use centralized utility to determine if demo account
-        const isVirtual = isVirtualAccount(activeAccount.loginid);
+        const isVirtual = activeAccount.is_virtual == null
+            ? isVirtualAccount(activeAccount.loginid) : !!activeAccount.is_virtual;
 
         // The simulator keeps its existing local balances. Live accounts only
         // display a balance after the selected account has been authorized.

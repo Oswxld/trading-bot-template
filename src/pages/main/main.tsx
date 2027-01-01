@@ -489,7 +489,16 @@ const AppWrapper = observer(() => {
                             </div>
                             <div id='id-copy-trading' label={<><svg aria-hidden='true' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.8' strokeLinecap='round' strokeLinejoin='round'><rect x='8' y='8' width='12' height='12' rx='2'/><path d='M16 5V4H4v12h1'/></svg><Localize i18n_default_text='Copy Trading' /></>}>
                                 <Suspense fallback={<ChunkLoader message={localize('Loading Copy Trading...')} />}>
-                                    {active_tab === DBOT_TABS.COPY_TRADING && <CopyTrading accountId={activeLoginid} authorized={isAuthorized} onLogin={handleLoginGeneration} />}
+                                    {active_tab === DBOT_TABS.COPY_TRADING && <CopyTrading
+                                        accountId={activeLoginid}
+                                        authorized={isAuthorized}
+                                        onLogin={handleLoginGeneration}
+                                        onOpenTrader={(tool: 'custom' | 'manual' | 'bulk') => handleTabChange({
+                                            custom: DBOT_TABS.CUSTOM_TRADER,
+                                            manual: DBOT_TABS.MANUAL_TRADER,
+                                            bulk: DBOT_TABS.BULK_TRADER,
+                                        }[tool])}
+                                    />}
                                 </Suspense>
                             </div>
                             <div

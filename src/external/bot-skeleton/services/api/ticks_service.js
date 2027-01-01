@@ -320,9 +320,9 @@ export default class TicksService {
 
     forget = () => {
         return new Promise((resolve, reject) => {
-            if (api_base?.api) {
+            if (this.observedApi?.connection?.readyState === 1) {
                 try {
-                    api_base.api
+                    this.observedApi
                         .forgetAll('ticks')
                         .then(() => {
                             resolve();
@@ -339,9 +339,9 @@ export default class TicksService {
 
     forgetCandleSubscription = () => {
         return new Promise((resolve, reject) => {
-            if (api_base?.api) {
+            if (this.observedApi?.connection?.readyState === 1) {
                 try {
-                    api_base.api
+                    this.observedApi
                         .forgetAll('candles')
                         .then(() => {
                             resolve();

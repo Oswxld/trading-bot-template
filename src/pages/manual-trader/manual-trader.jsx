@@ -18,7 +18,7 @@ const ManualTrader = observer(function ManualTrader() {
     const {client}=useStore();
     const id=client?.loginid||'';
     const simulated=isAdminTestActive();
-    return <Workspace key={String(simulated)+':'+id} client={client} id={id} simulated={simulated}/>;
+    return <Workspace key={String(simulated)} client={client} id={id} simulated={simulated}/>;
 });
 const Workspace=observer(function Workspace({client,id,simulated}) {
     const execution=useManualExecution({client,id,simulated});
@@ -30,7 +30,9 @@ const Workspace=observer(function Workspace({client,id,simulated}) {
     const [openedAt]=useState(()=>Date.now());
     const [market,setMarket]=useState('R_100');
     const [family,setFamily]=useState('even');
-    const [settings,setSettings]=useState(defaultTradeSettings);
+    const [byAccount,setByAccount]=useState({});
+    const settings=normalizeSettingsForFamily(byAccount[id] || defaultTradeSettings,family);
+    const setSettings=next=>setByAccount(all=>({...all,[id]:typeof next==='function'?next(all[id]||settings):next}));
     const selected=contractFamily(family);
     const invalid=settingsError(settings,family);
     const changeFamily=id=>{setFamily(id);setSettings(previous=>normalizeSettingsForFamily(previous,id));};

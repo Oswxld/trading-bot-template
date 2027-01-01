@@ -4,7 +4,6 @@ import { observer } from 'mobx-react-lite';
 import { addComma, getCurrencyDisplayCode, getDecimalPlaces } from '@/components/shared';
 import Text from '@/components/shared_ui/text';
 import { api_base } from '@/external/bot-skeleton/services/api/api-base';
-import { setAccountList } from '@/external/bot-skeleton/services/api/observables/connection-status-stream';
 import { useApiBase } from '@/hooks/useApiBase';
 import { useStore } from '@/hooks/useStore';
 import { isAdminTestActive, switchAdminTestAccount } from '@/services/admin-test-kit';
@@ -21,7 +20,9 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
     const [isOpen, setIsOpen] = useState(false);
     const wrapperRef = useRef<HTMLDivElement>(null);
     const { accountList, activeLoginid, isAuthorized } = useApiBase();
-    const { client, run_panel } = useStore() ?? {};
+    const [switching, setSwitching] = useState(false);
+    const [notice, setNotice] = useState('');
+    const { run_panel } = useStore() ?? {};
 
     const is_bot_running = run_panel?.is_running || api_base.is_running;
     const hasAccounts = Boolean(accountList?.length);
@@ -50,20 +51,22 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
         const info = OAuthTokenExchangeService.getAuthInfo();
         if (!info?.access_token) return;
         const originalAccountId = localStorage.getItem('active_loginid');
+        const applyRefresh = api_base.beginAccountRefresh();
         let cancelled = false;
         void DerivWSAccountsService.fetchAccountsList(info.access_token)
             .then(accounts => {
                 if (cancelled || isAdminTestActive() ||
                     localStorage.getItem('active_loginid') !== originalAccountId) return;
                 const refreshed = accounts
-                    .filter(account => !account.status || account.status === 'active')
+                    .filter(account => (!account.status || account.status === 'active') &&
+                        parseFiniteBalance(account.balance) !== null)
                     .map(account => ({
                         loginid: account.account_id,
                         balance: parseFiniteBalance(account.balance) ?? 0,
                         currency: account.currency || 'USD',
                         is_virtual: account.account_type === 'demo' ? 1 : 0,
                     }));
-                if (refreshed.length) setAccountList(refreshed);
+                if (refreshed.length) applyRefresh(refreshed);
             })
             .catch(error => console.warn('[DerivWS] Could not refresh account balances:', error));
         return () => { cancelled = true; };
@@ -71,14 +74,14 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
 
     const toggleDropdown = useCallback(() => {
         if (is_bot_running || !hasAccounts) return;
+        setNotice('');
         setIsOpen(prev => !prev);
     }, [is_bot_running, hasAccounts]);
 
     const handleAccountSelect = useCallback(
-        (loginid: string) => {
+        async (loginid: string) => {
+            if (switching || run_panel?.is_running || api_base.is_running) return;
             if (isAdminTestActive()) {
-                // The ordinary account switcher uses OAuth-backed WebSocket
-                // regeneration, intentionally disabled in local test mode.
                 // Recreate a fresh account-bound simulator instead of leaving
                 // the previous account's socket and reports on screen.
                 if (switchAdminTestAccount(loginid)) {
@@ -87,11 +90,19 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                 }
                 return;
             }
-            localStorage.setItem('active_loginid', loginid);
-            client?.checkAndRegenerateWebSocket();
-            setIsOpen(false);
+            setSwitching(true);
+            setNotice('');
+            try {
+                const result = await api_base.switchAccount(loginid, () => Boolean(run_panel?.is_running));
+                if (result === 'ok') setIsOpen(false);
+                else setNotice(result === 'busy'
+                    ? 'A trade is in progress. Switch after it finishes.'
+                    : 'Could not verify that account. Please try again.');
+            } finally {
+                setSwitching(false);
+            }
         },
-        [client]
+        [run_panel, switching]
     );
 
     const formattedAccounts = useMemo(() => {
@@ -103,7 +114,7 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                 balance: parseFiniteBalance(account.balance) === null
                     ? '—'
                     : addComma((parseFiniteBalance(account.balance) ?? 0).toFixed(getDecimalPlaces(account.currency))),
-                isVirtual: isDemoAccount(account.loginid),
+                isVirtual: account.is_virtual == null ? isDemoAccount(account.loginid) : !!account.is_virtual,
                 isActive: account.loginid === activeLoginid,
             }))
             .sort((a, b) => (a.isActive ? -1 : b.isActive ? 1 : 0));
@@ -181,7 +192,10 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                 </div>
             </AccountInfoWrapper>
             {isOpen && (
-                <div className='acc-dropdown' role='listbox'>
+                <div className='acc-dropdown' role='listbox' aria-busy={switching}>
+                    {(switching || notice) && <div role='status' style={{ padding: '1rem' }}>
+                        {switching ? 'Connecting to account…' : notice}
+                    </div>}
                     {formattedAccounts.map(account => (
                         <div
                             key={account.loginid}

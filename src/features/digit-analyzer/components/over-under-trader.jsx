@@ -1,3 +1,4 @@
+import { tradingRoute } from '../../../pages/copy-trading/broadcast-session.mjs';
 import { notifyTradingExecutionError } from '@/services/trading-execution-errors';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {api_base} from '@/external/bot-skeleton/services/api/api-base';
@@ -265,7 +266,7 @@ if(result.recovered||changedSession){
    if(!verified||verified.account_type!==a.mode||verified.currency!==a.currency)throw Error('Selected account could not be verified.');
    const canSend=()=>mounted.current&&!arm.cancelled&&market.current===symbol&&socket(a,api);
    if(!canSend())throw Error('Account verification cancelled.');
-   const routeCurrent=await resolveAnalysisPurchaseGuard({enabled:process.env.PUBLIC_MANUAL_MASTER_ROUTING_ENABLED,realEnabled:process.env.PUBLIC_MANUAL_REAL_MASTER_ROUTING_ENABLED,simulated:false,mode:a.mode,accountId:a.id,getSessionToken:()=>OAuthTokenExchangeService.getAccessToken(),canSend,canReceive:()=>mounted.current&&socket(a,api),readTick:()=>latest.current,reserveQuoteCapacity:()=>reserveAnalysisMasterQuote(api)});
+   const routeCurrent=await resolveAnalysisPurchaseGuard({...tradingRoute('analysis', a.id,a.mode,()=>OAuthTokenExchangeService.getAccessToken(),false),simulated:false,mode:a.mode,accountId:a.id,getSessionToken:()=>OAuthTokenExchangeService.getAccessToken(),canSend,canReceive:()=>mounted.current&&socket(a,api),readTick:()=>latest.current,reserveQuoteCapacity:()=>reserveAnalysisMasterQuote(api)});
    if(!canSend()||!routeCurrent())throw Error(ANALYSIS_ROUTE_CHANGED);
    const masterBatchError=analysisMasterBatchError({master:!!routeCurrent.prepareQuote,bulk,batchExecution,batchSize:requested,limit:count});
    if(masterBatchError)throw Error(masterBatchError);

@@ -11,7 +11,7 @@ jest.mock('../settlement-observer',()=>({createCustomSettlementObserver:jest.fn(
 jest.mock('@/services/trading-request-budget',()=>({tradingBudgetSnapshot:()=>({settlementWaitMs:0,nextPurchaseWaitMs:2300})}));
 
 const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
-const setup=(overrides={},resolvePurchaseRoute,accountId='VRTC1')=>{
+const setup=(overrides={},resolvePurchaseRoute,accountId='VRTC1',broadcasting=false)=>{
     let tick,sequence=0;
     const pending=[];
     const buy=()=>requestBulkApi.mock.calls.map(([arg])=>arg.payload).filter(p=>p.buy);
@@ -32,7 +32,7 @@ const setup=(overrides={},resolvePurchaseRoute,accountId='VRTC1')=>{
     const publish=jest.fn(),log=jest.fn(),save=jest.fn();
     const control=startCustomRun({api:{},accountId,currency:'USD',identitySafe:()=>true,simulated:false,
         config:{market:'R_100',type:'DIGITEVEN',digit:'5',ticks:'1',stake:'1',method:'martingale',multiplier:'2',alternate:'none',limit:'2',concurrent:false,...overrides},
-        publish,save,log,resolvePurchaseRoute});
+        publish,save,log,resolvePurchaseRoute,broadcasting});
     return {control,buy,publish,log,save,tick:()=>tick(),settle:profit=>pending.shift()(profit)};
 };
 test('sequential recovery buys immediately after verified loss without another market tick',async()=>{
@@ -189,4 +189,46 @@ test('unknown real master confirmation never falls back and stops the custom run
     expect(r.buy()).toHaveLength(0);
     expect(r.save.mock.calls.at(-1)[0]).toMatchObject({status:'unconfirmed',operationId:expect.any(String)});
     expect(r.publish.mock.calls.at(-1)[0].running).toBe(false);
+});
+
+test('broadcast startup overlaps balance with discovery and cannot buy until both are ready', async () => {
+    let release;
+    const lookup = new Promise(resolve => { release = resolve; });
+    const send = jest.fn(async () => ({ buy: { contract_id: 42, buy_price: 1 } }));
+    const resolve = jest.fn(async ({ canSend }) => {
+        await lookup;
+        return { kind: 'server', isCurrent: canSend, prepare: () => send };
+    });
+    const r = setup({ limit: '1' }, resolve, 'VRTC1', true);
+    expect(requestBulkApi.mock.calls[0][0].payload).toEqual({ balance: 1 });
+    expect(resolve).toHaveBeenCalledTimes(1);
+    r.tick();
+    await flush();
+    expect(send).not.toHaveBeenCalled();
+    release();
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(r.buy()).toHaveLength(0);
+    r.settle(1);
+    await flush();
+    expect(r.log.mock.calls.some(([line]) => line.includes('routing and preparation'))).toBe(true);
+});
+
+test('stopping during discovery or receiving a direct route blocks the broadcast run', async () => {
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    const send = jest.fn();
+    const r = setup({}, () => pending, 'VRTC1', true);
+    r.tick();
+    r.control.stop();
+    release({ kind: 'server', isCurrent: () => true, prepare: () => send });
+    await flush();
+    expect(send).not.toHaveBeenCalled();
+    expect(r.buy()).toHaveLength(0);
+    const direct = setup({}, async () => ({ kind: 'direct', isCurrent: () => true }), 'VRTC1', true);
+    await flush();
+    direct.tick();
+    await flush();
+    expect(direct.buy()).toHaveLength(0);
+    expect(direct.publish.mock.calls.at(-1)[0].running).toBe(false);
 });

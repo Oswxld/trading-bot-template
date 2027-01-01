@@ -3,6 +3,7 @@ import classNames from 'classnames';
 import { observer } from 'mobx-react-lite';
 import Text from '@/components/shared_ui/text';
 import { getContractTypeDisplay } from '@/constants/contract';
+import { isAdminTestActive } from '@/services/admin-test-kit';
 import { useStore } from '@/hooks/useStore';
 import { getSymbolDisplayNameSync } from '@/utils/symbol-display-name';
 import { localize } from '@deriv-com/translations';
@@ -23,9 +24,8 @@ const SummaryCard = observer(({ contract_info, is_contract_loading, is_bot_runni
     const { isDesktop } = useDevice();
 
     React.useEffect(() => {
-        const cleanup = setIsBotRunning();
-        return cleanup;
-    }, [is_contract_loading]);
+        if (isAdminTestActive()) return setIsBotRunning();
+    }, [is_contract_loading, setIsBotRunning]);
 
     const card_header = (
         <ContractCard.Header

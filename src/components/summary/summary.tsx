@@ -3,6 +3,8 @@ import { observer } from 'mobx-react-lite';
 import { useStore } from '@/hooks/useStore';
 import { useDevice } from '@deriv-com/ui';
 import ThemedScrollbars from '../shared_ui/themed-scrollbars';
+import { isAdminTestActive } from '@/services/admin-test-kit';
+import LiveBotSummary from './live-bot-summary';
 import SummaryCard from './summary-card';
 
 type TSummary = {
@@ -14,6 +16,7 @@ const Summary = observer(({ is_drawer_open }: TSummary) => {
     const { is_contract_loading, contract_info, is_bot_running } = summary_card;
     const { active_tour } = dashboard;
     const { isDesktop } = useDevice();
+    const simulated = isAdminTestActive();
     return (
         <div
             className={classnames({
@@ -25,16 +28,18 @@ const Summary = observer(({ is_drawer_open }: TSummary) => {
         >
             <ThemedScrollbars
                 className={classnames({
-                    summary: (!is_contract_loading && !contract_info) || is_bot_running,
+                    summary: simulated && ((!is_contract_loading && !contract_info) || is_bot_running),
                     'summary--loading':
                         (!isDesktop && is_contract_loading) || (!isDesktop && !is_contract_loading && contract_info),
                 })}
             >
-                <SummaryCard
-                    is_contract_loading={is_contract_loading}
-                    contract_info={contract_info}
-                    is_bot_running={is_bot_running}
-                />
+                {simulated ? (
+                    <SummaryCard
+                        is_contract_loading={is_contract_loading}
+                        contract_info={contract_info}
+                        is_bot_running={is_bot_running}
+                    />
+                ) : <LiveBotSummary />}
             </ThemedScrollbars>
         </div>
     );

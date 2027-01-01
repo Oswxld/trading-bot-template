@@ -17,7 +17,7 @@ const useActiveAccount = ({
     allBalanceData: Balance | null;
     directBalance?: string;
 }) => {
-    const { accountList, activeLoginid, isAuthorized, authData } = useApiBase();
+    const { accountList, activeLoginid, isAuthorized, isAuthorizing, connectionStatus, authData } = useApiBase();
 
     const activeAccount = useMemo(
         () => accountList?.find(account => account.loginid === activeLoginid),
@@ -30,16 +30,18 @@ const useActiveAccount = ({
         if (!activeAccount) return undefined;
 
         // Use centralized utility to determine if demo account
-        const isVirtual = isVirtualAccount(activeAccount.loginid);
+        const isVirtual = activeAccount.is_virtual == null
+            ? isVirtualAccount(activeAccount.loginid) : !!activeAccount.is_virtual;
 
         // The simulator keeps its existing local balances. Live accounts only
         // display a balance after the selected account has been authorized.
         const simulated = isAdminTestActive();
-        const verifiedLive = isAuthorized && authData?.loginid === activeAccount.loginid;
+        const verifiedLive = isAuthorized && !isAuthorizing && connectionStatus !== 'closed' &&
+            authData?.loginid === activeAccount.loginid;
         const amount = simulated
             ? parseFiniteBalance(currentBalanceData?.balance) ?? parseFiniteBalance(directBalance) ?? 0
             : verifiedLive
-              ? parseFiniteBalance(currentBalanceData?.balance) ??
+              ? parseFiniteBalance(activeAccount.balance) ??
                 parseFiniteBalance(directBalance) ??
                 parseFiniteBalance(authData?.balance)
               : null;
@@ -53,7 +55,7 @@ const useActiveAccount = ({
             isActive: activeAccount?.loginid === activeLoginid,
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeAccount, activeLoginid, allBalanceData, directBalance, isAuthorized, authData]);
+    }, [activeAccount, activeLoginid, allBalanceData, directBalance, isAuthorized, isAuthorizing, connectionStatus, authData]);
 
     return {
         /** User's current active account. */

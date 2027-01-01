@@ -142,3 +142,24 @@ export function planSettlementChecks({rows,budget,inFlight,started,completed,sol
     return [...unique.values()].sort((a,b)=>Number(b.urgent)-Number(a.urgent)||Number(b.first)-Number(a.first)||a.last-b.last)
         .slice(0,slots).map(item=>item.row);
 }
+
+// A completed batch can still have open contracts after its dispatch lock is
+// released. The original account socket can settle those rows in the background.
+export function settleBackgroundBulkRecord(storage, account, contract) {
+    if (!account || !isVerifiedSettlement(contract) ||
+        [contract.loginid, contract.account_id].some(id => id != null && String(id) !== account)) return;
+    const key = 'bulk-trader:records:' + account;
+    try {
+        const records = JSON.parse(storage.getItem(key) || '[]');
+        if (!Array.isArray(records)) return;
+        const index = records.findIndex(row => row.status === 'open' &&
+            String(row.contractId) === String(contract.contract_id));
+        if (index < 0) return;
+        const row = records[index];
+        if (row.currency && contract.currency && row.currency !== contract.currency) return;
+        records[index] = mergeContractSettlement(row, contract);
+        storage.setItem(key, JSON.stringify(records));
+    } catch {
+        // The active report will retry status reads when brought back into view.
+    }
+}

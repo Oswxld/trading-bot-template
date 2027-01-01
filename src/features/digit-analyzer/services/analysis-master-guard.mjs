@@ -35,9 +35,9 @@ export function prepareAnalysisMasterPurchase(route,{symbol,currency,stake,contr
   }finally{release();}
  }};
 }
-export async function resolveAnalysisPurchaseGuard({enabled,realEnabled,simulated,mode,accountId,getSessionToken,canSend,canReceive=canSend,readTick,reserveQuoteCapacity,fetcher=fetch}){
+export async function resolveAnalysisPurchaseGuard({broadcast,enabled,realEnabled,simulated,mode,accountId,getSessionToken,canSend,canReceive=canSend,readTick,reserveQuoteCapacity,fetcher=fetch}){
  if(!requiresManualMasterRoute({enabled,realEnabled,simulated,mode}))return Object.assign(()=>true,{prepareQuote:null});
- const route=await resolveManualPurchaseRoute({accountId,getSessionToken,canSend,canReceive,fetcher,mode});
+ const route=await resolveManualPurchaseRoute({broadcast,accountId,getSessionToken,canSend,canReceive,fetcher,mode});
  if(route.kind==='server'&&(!route.quoteEnabled||typeof readTick!=='function'||typeof reserveQuoteCapacity!=='function'))throw Error(ANALYSIS_MASTER_PENDING);
  const current=()=>{try{return route.isCurrent();}catch{return false;}};
  if(!current())throw Error(ANALYSIS_ROUTE_CHANGED);

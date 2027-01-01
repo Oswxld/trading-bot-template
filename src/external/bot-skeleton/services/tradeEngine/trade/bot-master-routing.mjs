@@ -175,7 +175,7 @@ export function clearBotMasterSettlement(storage, record, contract) {
 // never the login ID prefix/localStorage selection. The ordinary route is
 // unchanged for the non-enabled mode or a verified non-master account.
 export async function resolveBotMasterRoute({
-    enabled, realEnabled, accountId, currency, getSessionToken, fetchAccounts, canSend, canReceive,
+    broadcast, enabled, realEnabled, accountId, currency, getSessionToken, fetchAccounts, canSend, canReceive,
     resolveRoute = resolveManualPurchaseRoute,
 }) {
     const token = getSessionToken();
@@ -184,9 +184,9 @@ export async function resolveBotMasterRoute({
     try { accounts = await fetchAccounts(token); } catch { throw botMasterError('Master bot account could not be verified. No purchase sent.'); }
     const matches = Array.isArray(accounts) ? accounts.filter(item => item?.account_id === accountId) : [];
     const account = matches.length === 1 ? matches[0] : null;
-    if (!account || !['demo', 'real'].includes(account.account_type) || account.currency !== currency ||
+    if (!account || (broadcast && broadcast.mode !== account.account_type) || !['demo', 'real'].includes(account.account_type) || account.currency !== currency ||
         !canSend() || getSessionToken() !== token) throw botMasterError('Master bot account could not be verified. No purchase sent.');
     if (!requiresManualMasterRoute({ enabled, realEnabled, simulated: false, mode: account.account_type }))
         return { kind: 'direct', isCurrent: () => canSend() && getSessionToken() === token };
-    return resolveRoute({ accountId, mode: account.account_type, getSessionToken, canSend, canReceive });
+    return resolveRoute({ broadcast, accountId, mode: account.account_type, getSessionToken, canSend, canReceive });
 }

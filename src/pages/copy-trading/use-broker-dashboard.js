@@ -1,6 +1,11 @@
+import {api_base} from '@/external/bot-skeleton';
+import {hasActiveBulkRun} from '../bulk-trader/bulk-request-safety';
+import {broadcasts} from './broadcast-session.mjs';
 import {useCallback,useEffect,useRef,useState} from 'react';
 export default function useBrokerDashboard({accountId,accountType,role,enabled,getSessionToken}){
  const [data,setData]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const [sources,setSources]=useState([]);
+ const [attached,setAttached]=useState(false);
  const [balances,setBalances]=useState({});
  const pending=useRef(null),tokenGetter=useRef(getSessionToken);tokenGetter.current=getSessionToken;
  const page=useRef({search:'',offset:0,tradeOffset:0});
@@ -31,13 +36,46 @@ export default function useBrokerDashboard({accountId,accountType,role,enabled,g
    (role==='follower'&&[...d.followers,...d.activity].some(x=>x.accountId!==accountId))){
    setData(null);setBalances({});setError('Activity identity could not be verified.');return;
   }
+  if(role==='master'){
+   try{
+    const joined=broadcasts.refresh(accountId,accountType,tokenGetter.current?.(),d.broadcast);
+    if(joined)setSources(broadcasts.capture(accountId,accountType,tokenGetter.current).sources);
+    setAttached(joined);
+   }
+   catch{setData(null);setError('Could not verify broadcasting. Refresh Copy Trading.');return;}
+  }
   setData(d);setBalances(prev=>Object.fromEntries(Object.entries(prev).filter(([id])=>role==='follower'?id===accountId:d.followers.some(f=>f.accountId===id&&f.balanceShared))));
  },[accountId,accountType,role,enabled,request]);
  useEffect(()=>{if(enabled)void refresh();return()=>{pending.current?.abort();pending.current=null;};},[enabled,refresh]);
+ const trading=()=>hasActiveBulkRun(accountId)||api_base.is_running;
  const broadcast=async command=>{
-  if(!data?.broadcast?.managed)return;
-  const result=await request('broadcast',{command,expectedRevision:data.broadcast.revision});
-  if(result)await refresh();
+  if(role!=='master'||!data?.broadcast?.managed||pending.current||!enabled)return;
+  if(['start','resume'].includes(command)&&trading()){setError('Stop the current trading run before broadcasting.');return;}
+  try{
+   const revision=data.broadcast.revision;
+   const confirm=broadcasts.begin(accountId,accountType,tokenGetter.current?.(),command,revision,sources);
+   setAttached(false);
+   const result=await request('broadcast',{command,expectedRevision:revision});
+   if(!result)return;
+   confirm(result.broadcast,tokenGetter.current?.());
+   setData({...data,broadcast:result.broadcast});
+   setAttached(result.broadcast.state==='active');
+   if(command==='stop')setSources([]);
+   await refresh();
+  }catch{setData(null);setError('Broadcast change unconfirmed. Refresh Copy Trading before trading.');}
+ };
+ const attach=()=>{
+  if(!enabled||pending.current||role!=='master'||!data)return;
+  if(trading()){setError('Stop the current trading run before broadcasting.');return;}
+  try{
+   broadcasts.attach(accountId,accountType,tokenGetter.current?.(),data.broadcast,sources);
+   setAttached(true);setError('');
+  }catch{setError('Check the broadcasting session and refresh Copy Trading.');}
+ };
+ const detach=()=>{
+  if(trading()){setError('Stop the current trading run before switching to personal trading.');return;}
+  try{broadcasts.clear(accountId);setAttached(false);setSources([]);setError('');setData(previous=>previous&&{...previous,privateTab:true});}
+  catch{setError('Could not switch to personal trading.');}
  };
  const share=async allowed=>{
   const member=data?.followers?.[0];if(!member)return;
@@ -50,5 +88,8 @@ export default function useBrokerDashboard({accountId,accountType,role,enabled,g
   if(b?.accountId!==target||typeof b.balance!=='number'||!Number.isFinite(b.balance)||b.balance<0||! /^[A-Z0-9]{2,12}$/.test(b.currency??'')||!Number.isFinite(Date.parse(b.asOf)))return;
   setBalances(prev=>({...prev,[target]:b}));
  };
- return {data,busy,error,balances,refresh,broadcast,share,balance};
+ const chooseSources=next=>{
+  if(role==='master'&&enabled&&!attached&&!pending.current)setSources(next);
+ };
+ return {data,busy,error,balances,refresh,broadcast,attached,attach,detach,share,balance,sources,chooseSources};
 }

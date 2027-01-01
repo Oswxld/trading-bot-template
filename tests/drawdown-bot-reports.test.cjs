@@ -1,0 +1,713 @@
+// node --test tests/drawdown-bot-reports.test.cjs
+// Real purchase handlers, reducer, status request correlation, report store and JSX.
+// Fake account messages, timers and transport: never opens a broker connection.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const ts = require('typescript');
+const React = require('react');
+const { renderToStaticMarkup } = require('react-dom/server');
+const trade = 'src/external/bot-skeleton/services/tradeEngine/trade/';
+const compiled = new Map();
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, paired = false } = {}) {
+    let selected = account, timerId = 0, sequence = 0;
+    const listeners = new Set(), timers = new Map(), events = new Map(), sent = [], totals = [];
+    const bus = {
+        register(name, fn) { if (!events.has(name)) events.set(name, new Set()); events.get(name).add(fn); },
+        unregister(name, fn) { events.get(name)?.delete(fn); },
+        emit(name, data) { events.get(name)?.forEach(fn => fn(data)); },
+    };
+    const storage = { getItem: k => k === 'active_loginid' ? selected : null };
+    const api = {
+        connection: Object.assign(new EventTarget(), { readyState: 1 }), isAdminSimulation: simulated,
+        onMessage: () => ({ subscribe: fn => { listeners.add(fn); return { unsubscribe: () => listeners.delete(fn) }; } }),
+        emit: data => listeners.forEach(fn => fn({ data })),
+        send: async payload => {
+            sent.push(payload);
+            if (payload.buy) {
+                sequence++;
+                return { buy: { contract_id: 100 + sequence, transaction_id: 200 + sequence, buy_price: 0.35 } };
+            }
+            if (payload.profit_table === 1) {
+                return { req_id: payload.req_id, profit_table: { transactions: await api.history?.(payload) ?? [] } };
+            }
+            assert.equal(payload.proposal_open_contract, 1);
+            return { req_id: payload.req_id, proposal_open_contract: await api.read(payload) };
+        },
+    };
+    const base = { api, account_id: account, account_info: { loginid: account, currency: 'USD' },
+        is_running: true, is_authorized: true, pushSubscription() {} };
+    const passthrough = ({ children }) => children ?? null;
+    const blank = () => null;
+    const imports = {
+        react: { ...React, default: React }, 'react/jsx-runtime': require('react/jsx-runtime'),
+        classnames: { default: () => '' }, 'mobx-react-lite': { observer: fn => fn },
+        mobx: { makeObservable() {}, reaction: () => () => {}, action: {}, observable: {}, computed: {} },
+        '@/services/admin-test-kit': { isAdminTestActive: () => simulated },
+        '../utils/session-storage': { getStoredItemsByKey: (k, d) => structuredClone(cache[k] ?? d),
+            setStoredItemsByKey: (k, v) => cache[k] = structuredClone(v) },
+        '@/external/bot-skeleton': { observer: bus, LogTypes: {} },
+        '@/components/shared': {
+            formatDate: String, isEnded: c => !!c.is_sold, getIndicativePrice: c => Number(c.bid_price ?? c.sell_price),
+            isAccumulatorContract: c => c === 'ACCU', isMultiplierContract: c => c === 'MULTUP',
+            getCurrentTick: c => c.tick_stream.length - 1,
+        },
+        '@/constants/contract': { getValidationRules: () => ({}) },
+        '../shared_ui/themed-scrollbars': { default: passthrough },
+        '../shared_ui/contract-card': { default: Object.assign(passthrough, {
+            Header: ({ contract_info }) => 'Detailed #' + contract_info.contract_id,
+            Body: ({ contract_info }) => 'P/L ' + contract_info.profit, Footer: blank,
+        }) },
+        '../../../utils/observer': { observer: bus }, '../../api/api-base': { api_base: base },
+        '../../../constants/messages': { LogTypes: {} },
+        '../utils/broadcast': { contractStatus: c => bus.emit('contract.status', c), log() {}, info() {}, contract: c => bus.emit('bot.contract', c) },
+        '../utils/helpers': { doUntilDone: fn => fn(), tradeOptionToBuy: () => ({ buy: 1, price: 0.35 }) },
+        '@/services/trading-request-budget': { sendTradingRequestWithinBudget: async (_, send, allowed) => {
+            if (allowed()) send();
+        }, isTradingRateLimitError: () => false },
+        './bulk-request-safety': { makeBulkRequestError: message => new Error(message) },
+        '@/components/shared_ui/money': { default: ({ amount }) => String(amount) },
+        '@deriv-com/translations': { Localize: p => p.i18n_default_text, localize: String },
+        '@/constants/z-indexes': { popover_zindex: { TRANSACTION: 1 } },
+        '@/external/bot-skeleton/utils/workspace': { isDbotRTL: () => false },
+        '@/utils/symbol-display-name': { getSymbolDisplayNameSync: String },
+        '@deriv/quill-icons': { LegacyRadioOffIcon: blank, LegacyRadioOnIcon: blank },
+        '../market/market-icon': { MarketIcon: blank }, '../trade-type/trade-type-icon': { TradeTypeIcon: blank },
+        '../shared_ui/popover': { default: passthrough }, './transaction-loaders': { TransactionFieldLoader: blank },
+        '@/components/download': { default: blank }, '@/components/shared_ui/button': { default: passthrough },
+        '@deriv-com/ui': { useDevice: () => ({ isDesktop: true }) },
+    };
+    function load(path) {
+        if (!compiled.has(path)) compiled.set(path, ts.transpileModule(fs.readFileSync(path, 'utf8'), {
+            fileName: path.replace('.mjs', '.js'),
+            compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+        }).outputText);
+        const exports = {};
+        vm.runInNewContext(compiled.get(path), {
+            exports, require: key => imports[key] ?? {}, console, localStorage: storage, queueMicrotask,
+            setTimeout: (run, delay) => { timers.set(++timerId, { run, delay }); return timerId; },
+            clearTimeout: id => timers.delete(id),
+        }, { filename: path });
+        return exports;
+    }
+    imports['../constants/config'] = { config: () => ({ opposites: {
+        CALLPUT: [{ CALL: 'Rise' }, { PUT: 'Fall' }],
+        HIGHERLOWER: [{ CALL: 'Higher' }, { PUT: 'Lower' }],
+    } }) };
+    imports['@/external/bot-skeleton'].getContractTypeName =
+        load('src/external/bot-skeleton/utils/contract.js').getContractTypeName;
+    imports['../constants/transactions'] = imports['@/constants/transactions'] = load('src/constants/transactions.ts');
+    imports['../constants'] = imports['./state/constants'] = load(trade + 'state/constants.js');
+    imports['./state/actions'] = load(trade + 'state/actions/index.js');
+    const reduce = load(trade + 'state/reducers/index.js').default;
+    imports['@/pages/bulk-trader/bulk-api-request'] = load('src/pages/bulk-trader/bulk-api-request.js');
+    imports['./bot-receipt'] = imports['@/external/bot-skeleton/services/tradeEngine/trade/bot-receipt'] =
+        load(trade + 'bot-receipt.js');
+    imports['./bot-master-routing.mjs'] = load(trade + 'bot-master-routing.mjs');
+    const { connectBotReports } = load('src/services/bot-report-recovery.js');
+    const Store = load('src/stores/transactions-store.ts').default;
+    const { contract_stages: stages } = imports['@/constants/contract-stage'] = load('src/constants/contract-stage.ts');
+    const panel = { run_id: 'run-a', is_running: true, contract_stage: stages.STARTING };
+    bus.register('contract.status', c => {
+        if (c.id === 'contract.purchase_sent') panel.contract_stage = stages.PURCHASE_SENT;
+        if (c.id === 'contract.purchase_received') panel.contract_stage = stages.PURCHASE_RECEIVED;
+        if (c.id === 'contract.sold') panel.contract_stage = stages.CONTRACT_CLOSED;
+    });
+    const root = { run_panel: panel, dashboard: {}, ui: {}, common: { server_time: { unix: () => 100 } } };
+    const client = { loginid: account };
+    const transactions = new Store(root, { client });
+    const SummaryStore = load('src/stores/summary-card-store.ts').default;
+    const summary = root.summary_card = new SummaryStore(root, { client });
+    bus.register('bot.contract', c => summary.onBotContractEvent(c));
+    bus.register('bot.contract', c => transactions.onBotContractEvent(c));
+    const close = simulated ? () => {} : connectBotReports({ api, account,
+        transactions: paired ? transactions.reportsFor(account) : transactions, observer: bus,
+        selected: () => selected === account,
+        current: () => (paired || account === selected) && api === base.api && api.connection.readyState === 1 });
+    const Purchase = load(trade + 'Purchase.js').default, Open = load(trade + 'OpenContract.js').default;
+    class Engine extends Purchase(Open(class {})) {
+        accountInfo = base.account_info;
+        tradeOptions = { symbol: 'R_100', currency: 'USD', amount: .35 };
+        options = { timeMachineEnabled: false };
+        $scope = { stopped: false };
+        data = {};
+        updateAndReturnTotalRuns() { return sequence; }
+        updateTotals(c) { totals.push(c); }
+        state = { scope: 'BEFORE_PURCHASE', proposalsReady: true };
+        store = { getState: () => this.state, dispatch: action => {
+            if (typeof action === 'function') return action(this.store.dispatch, this.store.getState);
+            this.state = reduce(this.state, action);
+        } };
+    }
+    const engine = new Engine();
+    engine.observeOpenContract();
+    imports['@/hooks/useStore'] = { useStore: () => ({ transactions, ...root }) };
+    imports['./transaction'] = load('src/components/transactions/transaction.tsx');
+    imports['./summary-card'] = load('src/components/summary/summary-card.tsx');
+    imports['./live-bot-summary'] = load('src/components/summary/live-bot-summary.tsx');
+    const Summary = load('src/components/summary/summary.tsx').default;
+    const List = load('src/components/transactions/transactions.tsx').default;
+    const closed = { contract_id: '101', transaction_ids: { buy: '201', sell: '301' }, currency: 'USD',
+        contract_type: type, underlying_symbol: 'R_100', is_sold: '1', status: 'won', buy_price: '0.35',
+        sell_price: '0.67', profit: '0.32', entry_spot: 125.7, exit_spot: 127.1 };
+    api.read = () => closed;
+    return {
+        engine, api, sent, close, transactions, timers, totals, closed, bus,
+        label: imports['@/external/bot-skeleton'].getContractTypeName,
+        receipt: imports['./bot-receipt'].botReceipt,
+        panel, summary, stages,
+        card: (desktop = true) => {
+            imports['@deriv-com/ui'].useDevice = () => ({ isDesktop: desktop });
+            return renderToStaticMarkup(React.createElement(Summary, { is_drawer_open: true }));
+        },
+        html: () => renderToStaticMarkup(React.createElement(List, { is_drawer_open: true })),
+        buy: () => engine.purchaseLegacy(type),
+        change: id => { selected = id; if (paired) client.loginid = id; },
+        contract: (c = closed) => api.emit({ msg_type: 'proposal_open_contract', proposal_open_contract: c }),
+        sell: () => api.emit({ msg_type: 'transaction', transaction: { action: 'sell', contract_id: '101' } }),
+        fire: async () => {
+            const [id, timer] = [...timers].sort((a, b) => a[1].delay - b[1].delay)[0];
+            timers.delete(id);
+            await timer.run();
+            await tick();
+        },
+    };
+}
+
+for (const [bot, type] of [['moving-average', 'CALL'], ['rsi-direction', 'PUT']]) {
+    test(bot + ' receipt renders immediately and settles once across duplicate frames', async () => {
+        const xml = fs.readFileSync('src/xml/ready-bots/' + bot + '.xml', 'utf8');
+        assert.ok(xml.includes('name="PURCHASE_LIST">' + type));
+        const f = fixture({ type });
+        await f.buy();
+        assert.match(f.html(), /Pending/);
+        assert.match(f.html(), /0\.35/);
+        assert.equal(f.transactions.statistics.number_of_runs, 0);
+        f.contract({ ...f.closed, is_sold: '0', status: 'open' });
+        assert.equal(f.engine.isSold, false);
+        f.contract();
+        f.contract();
+        await tick();
+        assert.doesNotMatch(f.html(), /Pending/);
+        assert.match(f.html(), /0\.32/);
+        assert.equal(f.transactions.transactions.length, 1);
+        assert.equal(f.transactions.statistics.won_contracts, 1);
+        assert.equal(f.engine.state.scope, 'STOP');
+        assert.equal(f.totals.length, 1);
+        assert.equal(f.timers.size, 0);
+        assert.equal(f.sent.length, 1);
+    });
+}
+
+test('sell hint alone recovers by receipt ID without placing a second order', async () => {
+    const f = fixture();
+    await f.buy();
+    f.sell();
+    await f.fire();
+    assert.equal(f.sent.length, 2);
+    assert.equal(f.sent[1].contract_id, 101);
+    assert.equal(f.sent[1].proposal_open_contract, 1);
+    assert.equal(f.totals.length, 1);
+    assert.equal(f.transactions.statistics.total_profit, .32);
+});
+
+test('settlement before acknowledgement and no further ticks', async () => {
+    const f = fixture();
+    f.contract();
+    assert.equal(f.transactions.transactions.length, 0);
+    await f.buy();
+    await f.fire();
+    assert.equal(f.totals.length, 1);
+    assert.equal(f.engine.state.scope, 'STOP');
+});
+
+test('invalid, foreign or inconsistent results leave the receipt pending', async () => {
+    const f = fixture();
+    await f.buy();
+    for (const patch of [{ contract_id: 999 }, { currency: 'KES' }, { loginid: 'D' },
+        { transaction_ids: { buy: 999, sell: 301 } }, { profit: '' }, { sell_price: 0 }, { is_sold: 'false' }]) {
+        f.contract({ ...f.closed, ...patch });
+    }
+    await tick();
+    assert.equal(f.totals.length, 0);
+    assert.match(f.html(), /Pending/);
+    f.contract({ ...f.closed, sell_price: 0, profit: -.35, status: 'lost' });
+    assert.equal(f.transactions.statistics.lost_contracts, 1);
+    assert.equal(f.transactions.statistics.total_profit, -.35);
+});
+
+test('stopped bot updates the report only', async () => {
+    const f = fixture();
+    await f.buy();
+    f.engine.$scope.stopped = true;
+    await f.fire();
+    assert.equal(f.transactions.statistics.number_of_runs, 1);
+    assert.equal(f.totals.length, 0);
+    assert.equal(f.sent.filter(x => x.buy).length, 1);
+});
+
+test('reload resumes pending reports without restarting the strategy or mixing accounts', async () => {
+    const cache = {};
+    const first = fixture({ cache });
+    await first.buy();
+    first.close();
+    assert.equal(first.timers.size, 0);
+    const other = fixture({ cache, account: 'D' });
+    assert.equal(other.timers.size, 0);
+    assert.equal(other.transactions.transactions.length, 0);
+    const f = fixture({ cache });
+    await f.fire();
+    assert.equal(f.transactions.statistics.number_of_runs, 1);
+    assert.equal(f.totals.length, 0);
+    assert.equal(f.sent.filter(x => x.buy).length, 0);
+    const restored = fixture({ cache });
+    assert.equal(restored.transactions.statistics.total_profit, .32);
+    assert.equal(restored.timers.size, 0);
+});
+
+test('clear and account changes invalidate outstanding reads', async () => {
+    for (const change of [f => f.change('D'), f => f.transactions.clear()]) {
+        const f = fixture();
+        await f.buy();
+        f.api.read = () => { change(f); return f.closed; };
+        await f.fire();
+        assert.equal(f.totals.length, 0);
+        assert.equal(f.transactions.statistics.number_of_runs, 0);
+        assert.equal(f.timers.size, 0);
+    }
+});
+
+test('persistent read errors stop automatically, check status remains read-only', async () => {
+    const f = fixture();
+    await f.buy();
+    f.api.read = () => { throw Error('offline'); };
+    for (let i = 0; i < 13; i++) await f.fire();
+    assert.equal(f.timers.size, 0);
+    assert.match(f.html(), /Check status/);
+    f.api.read = () => f.closed;
+    f.bus.emit('bot.retry_status', 101);
+    await f.fire();
+    assert.equal(f.sent.filter(x => x.buy).length, 1);
+    assert.equal(f.totals.length, 1);
+});
+
+test('master monitoring stays exclusive and simulation receives no live recovery reads', async () => {
+    const f = fixture();
+    f.engine.masterReceipt = { contractId: 101 };
+    f.engine.masterIdentity = () => false;
+    await f.buy();
+    f.contract();
+    await f.fire();
+    assert.equal(f.sent.length, 1);
+    assert.equal(f.totals.length, 0);
+    const sim = fixture({ simulated: true });
+    await sim.buy();
+    assert.equal(sim.timers.size, 0);
+    assert.equal(sim.sent.length, 1);
+});
+
+test('a live settlement wins the race with a delayed status reply', async () => {
+    const f = fixture();
+    await f.buy();
+    let release;
+    f.api.read = () => new Promise(done => release = done);
+    const read = f.fire();
+    await tick();
+    f.contract();
+    await tick();
+    release({ ...f.closed, status: 'open', is_sold: 0 });
+    await read;
+    assert.equal(f.totals.length, 1);
+    assert.equal(f.transactions.statistics.number_of_runs, 1);
+    assert.equal(f.timers.size, 0);
+    assert.doesNotMatch(f.html(), /Pending/);
+});
+
+test('consecutive trades keep separate receipt IDs, cumulative totals and one buy per run', async () => {
+    const f = fixture();
+    await f.buy();
+    f.contract();
+    await tick();
+    f.engine.state = { scope: 'BEFORE_PURCHASE', proposalsReady: true };
+    await f.buy();
+    f.contract(); // Duplicate from the prior trade
+    assert.equal(f.transactions.statistics.number_of_runs, 1);
+    assert.match(f.html(), /Pending/);
+    f.contract({ ...f.closed, contract_id: 102, transaction_ids: { buy: 202, sell: 302 }, status: 'lost',
+        sell_price: 0, profit: -.35 });
+    await tick();
+    assert.equal(f.transactions.transactions.length, 2);
+    assert.equal(f.transactions.statistics.won_contracts, 1);
+    assert.equal(f.transactions.statistics.lost_contracts, 1);
+    assert.equal(f.transactions.statistics.total_stake, .7);
+    assert.equal(f.totals.length, 2);
+    assert.equal(f.sent.length, 2);
+    assert.equal(f.timers.size, 0);
+});
+
+test('a Real receipt settles while viewing Demo without advancing the stopped strategy', async () => {
+    const f = fixture({ paired: true });
+    await f.buy();
+    f.engine.$scope.stopped = true;
+    f.change('D');
+    f.contract();
+    f.contract();
+    await tick();
+    assert.equal(f.transactions.transactions.length, 0);
+    assert.equal(f.totals.length, 0);
+    f.change('R');
+    assert.equal(f.transactions.transactions.length, 1);
+    assert.equal(f.transactions.statistics.won_contracts, 1);
+    assert.match(f.html(), /0\.32/);
+    f.close();
+});
+
+test('Transactions opens repeatedly before a shortcode arrives and updates the label on settlement', async () => {
+    for (const [type, riseFall, higherLower] of [['CALL', 'Rise', 'Higher'], ['PUT', 'Fall', 'Lower']]) {
+        const f = fixture({ type });
+        await f.buy();
+        const row = () => f.transactions.transactions[0].data;
+        for (const shortcode of [undefined, null, '', ' ', 17, {}]) {
+            assert.equal(f.label({ contract_type: type, shortcode }), type);
+        }
+        assert.equal(f.label(row()), type);
+        for (let i = 0; i < 5; i++) assert.match(f.html(), /Pending/);
+        const shortcode = type + '_R_100_0.35_1700000000_5T_S0P_0';
+        f.contract({ ...f.closed, shortcode });
+        await tick();
+        assert.equal(f.label(row()), riseFall);
+        assert.doesNotMatch(f.html(), /Pending/);
+        assert.equal(f.label({ ...row(), shortcode: shortcode.replace('S0P', 'S5P') }), higherLower);
+        assert.equal(f.sent.filter(request => request.buy).length, 1);
+        const receipt = f.receipt({ contract_id: 101, transaction_id: 201, buy_price: .35, shortcode },
+            { loginid: 'R', currency: 'USD' }, { symbol: 'R_100' }, type);
+        assert.equal(f.label(receipt), riseFall);
+        f.close();
+    }
+});
+
+for (const type of ['CALL', 'PUT']) {
+    test(type + ' Summary follows acknowledgement, live valuation, zero and confirmed settlement', async () => {
+        const f = fixture({ type });
+        assert.match(f.card(), /Waiting for an entry signal/);
+        const buy = f.buy();
+        await buy;
+        for (const desktop of [true, false]) {
+            const html = f.card(desktop);
+            assert.match(html, /Purchased/);
+            assert.match(html, /#101/);
+            assert.match(html, /0\.35/);
+            assert.match(html, /Floating P\/L<\/dt><dd>—/);
+            assert.match(f.html(), /Pending/);
+        }
+        const open = { contract_id: 101, status: 'open', is_sold: '0', current_spot: 872.5, tick_count: 5,
+            tick_passed: 2, entry_spot: 870, bid_price: .23, profit: '-0.12' };
+        f.contract(open);
+        assert.match(f.card(), /872.5/);
+        assert.match(f.card(), /-0.12/);
+        assert.match(f.card(), /2 \/ 5 ticks/);
+        assert.equal(f.transactions.statistics.total_profit, 0);
+        assert.equal(f.summary.is_contract_completed, false);
+        f.contract({ ...open, profit: 0, current_spot: 870 });
+        assert.match(f.card(false), /Floating P\/L<\/dt><dd>0</);
+        f.contract(f.closed);
+        await tick();
+        assert.match(f.card(), /Settled/);
+        assert.match(f.card(), /0.32/);
+        assert.match(f.card(), /0.67/);
+        assert.equal(f.transactions.statistics.total_profit, .32);
+        assert.equal(f.sent.length, 1);
+        assert.equal(f.timers.size, 0);
+    });
+}
+
+test('returning to Summary never reveals a prior run or a different account', async () => {
+    const f = fixture({ paired: true });
+    await f.buy();
+    f.contract();
+    await tick();
+    f.panel.contract_stage = f.stages.PURCHASE_SENT;
+    assert.match(f.card(), /Waiting for purchase confirmation/);
+    assert.doesNotMatch(f.card(), /#101/);
+    f.panel.run_id = 'run-b';
+    f.panel.contract_stage = f.stages.STARTING;
+    assert.doesNotMatch(f.card(), /#101/);
+    f.panel.is_running = false;
+    f.change('D');
+    assert.doesNotMatch(f.card(), /#101/);
+    f.change('R');
+    assert.match(f.card(), /Settled/);
+    f.transactions.clear();
+    assert.doesNotMatch(f.card(), /#101/);
+    f.close();
+});
+
+test('delayed Summary recovery is read-only across repeated renders and a stopped bot', async () => {
+    const f = fixture();
+    await f.buy();
+    f.api.read = () => { throw Error('offline'); };
+    for (let i = 0; i < 13; i++) await f.fire();
+    const requests = f.sent.length;
+    for (let i = 0; i < 5; i++) assert.match(f.card(), /Settlement delayed.*Check status/);
+    assert.equal(f.sent.length, requests);
+    f.panel.is_running = false;
+    f.engine.$scope.stopped = true;
+    f.api.read = () => ({ ...f.closed, profit: -.35, sell_price: 0, status: 'lost' });
+    f.bus.emit('bot.retry_status', 101);
+    await f.fire();
+    assert.match(f.card(), /Settled.*-0.35/);
+    assert.equal(f.sent.filter(x => x.buy).length, 1);
+    assert.equal(f.totals.length, 0);
+});
+
+test('the detailed card and tick progress follow a full update and reset on the next receipt', async () => {
+    const f = fixture();
+    await f.buy();
+    const full = { contract_id: 101, id: 'shared-stream', transaction_ids: { buy: 201 }, is_sold: 0,
+        status: 'open', profit: .05, bid_price: .4, payout: .67, shortcode: 'CALL_R_100_5T_S0P_0',
+        purchase_time: 100, tick_count: 5, tick_stream: [{ epoch: 100 }, { epoch: 102 }] };
+    f.contract(full);
+    assert.match(f.card(), /1 \/ 5 ticks.*Detailed #101.*P\/L 0.05/);
+    f.contract({ ...full, ...f.closed });
+    await tick();
+    f.engine.state = { scope: 'BEFORE_PURCHASE', proposalsReady: true };
+    await f.buy();
+    assert.match(f.card(), /Purchased.*#102/);
+    assert.doesNotMatch(f.card(), /Detailed #101/);
+    f.contract({ ...full, contract_id: 102, transaction_ids: { buy: 202 }, profit: -.11 });
+    assert.equal(f.summary.contract_id, '102');
+    assert.match(f.card(false), /Detailed #102.*P\/L -0.11/);
+    assert.equal(f.sent.length, 2);
+    f.close();
+});
+
+test('a restored receipt settles in Summary without replaying the bot or recording a second purchase', async () => {
+    const cache = {};
+    const first = fixture({ cache });
+    await first.buy();
+    first.close();
+    const f = fixture({ cache });
+    f.panel.is_running = false;
+    assert.match(f.card(), /Purchased.*#101/);
+    await f.fire();
+    assert.match(f.card(), /Settled.*0.32/);
+    assert.equal(f.sent.filter(x => x.buy).length, 0);
+    assert.equal(f.totals.length, 0);
+});
+
+test('an older spot cannot roll back a live update and expiry never implies a loss', async () => {
+    const f = fixture();
+    await f.buy();
+    const frame = { contract_id: 101, is_sold: 0, status: 'open', profit: -.05, current_spot_time: 99,
+        current_spot: 105.32, date_expiry: 110 };
+    f.contract(frame);
+    assert.match(f.card(), /10 seconds left/);
+    f.contract({ ...frame, current_spot_time: 95, current_spot: 105.26, profit: -.20 });
+    assert.match(f.card(), /105.32.*-0.05/);
+    assert.equal(f.summary.profit, -.05);
+    f.contract({ ...frame, current_spot_time: 100, date_expiry: 100 });
+    assert.match(f.card(), /Awaiting settlement/);
+    assert.equal(f.transactions.statistics.number_of_runs, 0);
+    f.contract();
+    await tick();
+    assert.match(f.card(), /Settled.*0.32/);
+    assert.equal(f.totals.length, 1);
+});
+
+test('no purchase, price or outcome is invented for a sparse broker event', async () => {
+    const f = fixture();
+    f.panel.is_running = false;
+    assert.match(f.card(), /Run your bot/);
+    f.panel.is_running = true;
+    await f.buy();
+    f.contract({ contract_id: 101, currency: 'EUR', current_spot: 900, is_sold: 0 });
+    assert.doesNotMatch(f.card(), /900/);
+    f.contract({ contract_id: 101, is_sold: 0, tick_stream: [{ epoch: 109, tick: 55.25 }] });
+    assert.match(f.card(), /Open.*55.25/);
+    assert.match(f.card(), /Floating P\/L<\/dt><dd>—/);
+    assert.equal(f.sent.length, 1);
+    f.close();
+});
+
+const historical = { contract_id: 101, transaction_id: '201', contract_type: 'CALL', underlying_symbol: 'R_100',
+    buy_price: '0.35', sell_price: '0', payout: .67, sell_time: 1760000010, purchase_time: 1760000000 };
+
+test('a final price and verified buy settle once even when the sale ID is absent', async () => {
+    const f = fixture();
+    await f.buy();
+    f.contract({ ...f.closed, transaction_ids: { buy: 201 } });
+    await tick();
+    assert.equal(f.totals.length, 1);
+    assert.equal(f.totals[0].transaction_ids.sell, undefined);
+    f.contract();
+    assert.equal(f.totals.length, 1);
+    assert.match(f.card(), /Settled.*0.32/);
+    assert.equal(f.sent.length, 1);
+});
+
+test('Moving Average recovers an expired trade with a null sell price from closed history only', async () => {
+    const f = fixture();
+    await f.buy();
+    f.api.read = () => ({ ...f.closed, transaction_ids: { buy: 201 }, status: 'lost', profit: '-0.35', sell_price: null });
+    f.contract(f.api.read());
+    await tick();
+    assert.match(f.html(), /Pending|Check status/);
+    assert.equal(f.totals.length, 0);
+    f.api.history = () => [{ ...historical, contract_id: 100 }, historical];
+    await f.fire();
+    assert.equal(f.transactions.statistics.total_profit, -.35);
+    assert.equal(f.transactions.statistics.total_payout, 0);
+    assert.match(f.card(), /Settled.*-0.35/);
+    assert.doesNotMatch(f.html(), /Pending/);
+    f.contract({ ...f.closed, status: 'lost', profit: '-0.35', sell_price: 0 });
+    await tick();
+    assert.equal(f.totals.length, 1);
+    assert.equal(f.timers.size, 0);
+    assert.deepEqual(f.sent.map(p => p.buy ? 'buy' : p.profit_table ? 'history' : 'status'), ['buy', 'status', 'history']);
+});
+
+test('reopening a pending report recovers a win without starting the bot', async () => {
+    const cache = {};
+    const old = fixture({ cache });
+    await old.buy();
+    old.close();
+    const f = fixture({ cache });
+    f.api.read = () => { throw Error('Contract unavailable'); };
+    f.api.history = () => [{ ...historical, sell_price: '0.67' }];
+    await f.fire();
+    assert.equal(f.transactions.statistics.total_profit, .32);
+    assert.equal(f.totals.length, 0);
+    assert.ok(f.sent.every(p => p.proposal_open_contract || p.profit_table));
+    assert.equal(fixture({ cache }).timers.size, 0);
+});
+
+test('history rejects conflicting, incomplete and open records, with an early retry option', async () => {
+    const f = fixture();
+    await f.buy();
+    f.api.read = () => null;
+    f.api.history = () => [{ transaction_id: 999 }, { contract_id: 102 }, { account_id: 'D' }, { currency: 'KES' },
+        { buy_price: .36 }, { sell_price: null }, { sell_price: -1 }, { sell_price: '' }, { status: 'open' },
+        { sell_time: 0 }, { sell_time: 1759000000 }, { underlying_symbol: 'R_10' }, { contract_type: 'PUT' },
+        { is_sold: 0 }, { profit: .32 }].map(p => ({ ...historical, ...p }));
+    await f.fire();
+    await f.fire();
+    assert.ok(f.sent.some(p => p.profit_table));
+    assert.equal(f.totals.length, 0);
+    assert.match(f.card(), /Settlement delayed.*Check status/);
+    assert.equal(f.transactions.statistics.number_of_runs, 0);
+});
+
+test('late history cannot settle a cleared, disconnected or already resolved receipt', async () => {
+    for (const change of [f => f.change('D'), f => f.transactions.clear(), f => f.close(), f => f.contract()]) {
+        const f = fixture();
+        await f.buy();
+        f.api.read = () => null;
+        f.api.history = () => { change(f); return [historical]; };
+        await f.fire();
+        assert.ok(f.sent.some(p => p.profit_table));
+        assert.equal(f.timers.size, 0);
+        assert.ok(f.totals.every(c => c.profit === .32));
+        assert.equal(f.transactions.statistics.lost_contracts, 0);
+    }
+});
+
+test('open ticks cannot postpone the check triggered by a sale', async () => {
+    const f = fixture();
+    await f.buy();
+    f.api.read = () => ({ contract_id: 101, is_sold: 0, status: 'open' });
+    f.api.history = () => [historical];
+    f.sell();
+    f.contract(f.api.read());
+    await tick();
+    assert.equal([...f.timers.values()][0].delay, 350);
+    await f.fire();
+    assert.equal(f.totals.length, 1);
+    assert.equal(f.transactions.statistics.lost_contracts, 1);
+});
+
+test('after logout and login, look up a closed trade by either reference without a purchase or report mutation', async () => {
+    for (const reference of ['101', '201']) {
+        const f = fixture({ paired: true });
+        assert.doesNotMatch(f.card(), /Find a closed trade/);
+        f.panel.is_running = false;
+        for (const desktop of [true, false]) assert.match(f.card(desktop), /Find a closed trade.*Check history/);
+        assert.equal(f.sent.length, 0);
+        f.api.history = () => [historical];
+        const results = [];
+        f.bus.emit('bot.lookup_closed', { owner: 'R', reference, respond: r => results.push(r) });
+        await tick();
+        assert.deepEqual(results.map(r => r.state), ['loading', 'settled']);
+        assert.equal(results[1].contractId, 101);
+        assert.equal(results[1].buyId, 201);
+        assert.equal(results[1].profit, -.35);
+        assert.equal(results[1].returned, 0);
+        assert.equal(f.sent.length, 1);
+        assert.equal(f.sent[0].profit_table, 1);
+        assert.equal(f.sent[0].limit, 500);
+        assert.equal(f.totals.length, 0);
+        assert.equal(f.transactions.transactions.length, 0);
+        assert.equal(f.timers.size, 0);
+    }
+});
+
+test('lookup ignores invalid requests and withholds ambiguous, stale and unavailable results', async () => {
+    const f = fixture({ paired: true });
+    const results = [];
+    const search = async (reference = '201', owner = 'R') => {
+        f.bus.emit('bot.lookup_closed', { owner, reference, respond: row => results.push(row.state) });
+        await tick();
+    };
+    await search('201', 'D');
+    await search('-2');
+    await search('9007199254740992');
+    assert.equal(f.sent.length, 0);
+    await search();
+    assert.equal(results.at(-1), 'missing');
+    for (const history of [
+        () => [historical, { ...historical, contract_id: 201, transaction_id: 999 }],
+        () => [{ ...historical, accountID: 'D' }],
+        () => [{ ...historical, sell_price: null }],
+        () => { throw Error('Unavailable'); },
+        () => { f.change('D'); return [historical]; },
+    ]) {
+        f.api.history = history;
+        await search();
+        assert.equal(results.at(-1), 'unavailable');
+    }
+    assert.ok(!results.includes('settled'));
+    assert.equal(f.transactions.transactions.length, 0);
+    assert.ok(f.sent.every(row => row.profit_table));
+});
+
+test('a stale open reply is reconciled on the third check even with no sale message', async () => {
+    const f = fixture();
+    await f.buy();
+    f.api.read = () => ({ contract_id: '101', is_sold: '0', status: 'open' });
+    f.api.history = () => [{ ...historical, sell_price: '0.67' }];
+    for (let i = 0; i < 3; i++) await f.fire();
+    assert.equal(f.totals.length, 1);
+    assert.equal(f.transactions.statistics.total_profit, .32);
+    assert.equal(f.sent.filter(p => p.profit_table).length, 1);
+    assert.equal(f.timers.size, 0);
+});
+
+test('a late open tick keeps the manual check available until a verified result arrives', async () => {
+    const f = fixture();
+    await f.buy();
+    f.api.read = () => null;
+    await f.fire();
+    await f.fire();
+    f.contract({ contract_id: 101, is_sold: 0, status: 'open', profit: 0 });
+    await tick();
+    assert.match(f.html(), /Check status/);
+    assert.match(f.card(), /Settlement delayed/);
+    f.api.history = () => [historical];
+    f.bus.emit('bot.retry_status', 101);
+    await f.fire();
+    assert.doesNotMatch(f.html(), /Check status/);
+    assert.match(f.card(), /Settled.*-0.35/);
+    assert.equal(f.sent.filter(p => p.buy).length, 1);
+});

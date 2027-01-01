@@ -10,6 +10,9 @@ const readyBots = [
     { name: 'Digit Differs', id: 'digit-differs', contract: 'DIGITDIFF' },
     { name: 'Digit Over/Under', id: 'digit-over-under', contract: 'DIGITOVER' },
     { name: 'Master Even and Odd', id: 'master-even-and-odd', contract: 'DIGITEVEN', market: 'R_50' },
+    { name: 'Market Smasher', id: 'market-smasher', contract: 'DIGITEVEN' },
+    { name: 'King Version 1', id: 'king-version-1', contract: 'DIGITOVER' },
+    { name: 'EXPERTS E&O Bot', id: 'experts-eo', contract: 'DIGITODD', market: '1HZ75V' },
     { name: 'Nexah Matches pro', id: 'nexah-matches-pro', contract: 'CALL', market: '1HZ10V' },
 ];
 
@@ -51,7 +54,7 @@ async function enterLocalMode(page) {
     await dismissTour(page);
 }
 
-test('ready bots: Trading Bots tab is next to Bulk Trader and loads all eight templates into Bot Builder', async ({ page }) => {
+test('ready bots: Trading Bots tab is next to Bulk Trader and loads all templates into Bot Builder', async ({ page }) => {
     test.setTimeout(200000);
     page.on('dialog', async d => d.type() === 'confirm' ? d.accept() : d.dismiss());
     await enterLocalMode(page);
@@ -78,12 +81,13 @@ test('ready bots: Trading Bots tab is next to Bulk Trader and loads all eight te
         const selected = await page.evaluate(() => {
             const blocks = window.Blockly.derivWorkspace.getAllBlocks(true);
             return {
-                contracts: blocks.filter(b => b.type === 'purchase').map(b => b.getFieldValue('PURCHASE_LIST')),
+                contracts: blocks.filter(b => ['purchase', 'purchase_digit_even'].includes(b.type)).map(b => b.getFieldValue('PURCHASE_LIST')),
                 market: blocks.find(b => b.type === 'trade_definition_market')?.getFieldValue('SYMBOL_LIST'),
             };
         });
         expect(selected.market).toBe(bot.market || 'R_100');
-        expect(selected.contracts.length).toBeGreaterThan(0);
+        expect(selected.contracts).toContain(bot.contract);
+        if (bot.id === 'king-version-1') expect(selected.contracts).toContain('DIGITEVEN');
         console.log('Ready bot imported:', JSON.stringify({ name: bot.name, ...selected }));
         await dismissDelayedBotTour(page);
         await page.locator('#id-trading-bots').click({ timeout: 12000 });

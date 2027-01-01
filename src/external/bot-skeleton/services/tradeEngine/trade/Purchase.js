@@ -1,3 +1,6 @@
+import { observer as globalObserver } from '../../../utils/observer';
+import { botReceipt } from './bot-receipt';
+import { tradingRoute } from '../../../../../pages/copy-trading/broadcast-session.mjs';
 import { DerivWSAccountsService } from '@/services/derivws-accounts.service';
 import { OAuthTokenExchangeService } from '@/services/oauth-token-exchange.service';
 import { isAdminTestActive } from '@/services/admin-test-kit';
@@ -29,24 +32,34 @@ export default Engine =>
             if (this.store.getState().scope !== BEFORE_PURCHASE) return Promise.resolve();
             // No role lookup or live credentials for the existing Admin Test Kit.
             if (api_base.api?.isAdminSimulation === true) return this.purchaseLegacy(contract_type);
-            const enabled = process.env.PUBLIC_MANUAL_MASTER_ROUTING_ENABLED;
-            const realEnabled = process.env.PUBLIC_MANUAL_REAL_MASTER_ROUTING_ENABLED;
             const accountId = this.accountInfo?.loginid;
-            let pending;
+            let pending, routing;
             try {
-                if (accountId) pending = readBotMasterPending(localStorage, accountId);
+                if (!accountId) throw botMasterError('Bot account could not be verified. No purchase sent.');
+                pending = readBotMasterPending(localStorage, accountId);
+                // Always reconcile previous purchases, even after Stop Broadcasting.
+                if (!pending) {
+                    // Keep a bot on its original route until the next engine initialization.
+                    if (!this.executionRoute || this.executionRoute.run !== this.initArgs) {
+                        this.executionRoute = { run: this.initArgs, accountId,
+                            routing: tradingRoute('bot', accountId, undefined, () => OAuthTokenExchangeService.getAccessToken()) };
+                    }
+                    routing = this.executionRoute.routing;
+                    if (this.executionRoute.accountId !== accountId || (routing.broadcast && !routing.broadcast.isCurrent()))
+                        throw botMasterError('Broadcast or account changed. Stop and restart the bot.');
+                } else routing = {};
             } catch (error) {
                 return Promise.reject(error);
             }
-            if (enabled !== 'true' && realEnabled !== 'true' && !pending) return this.purchaseLegacy(contract_type);
             if (this.masterPurchaseInFlight) return this.masterPurchaseInFlight;
-            const task = this.purchaseWithMasterRoute(contract_type, enabled, realEnabled, pending)
+            if (!routing.broadcast && !pending) return this.purchaseLegacy(contract_type);
+            const task = this.purchaseWithMasterRoute(contract_type, routing, pending)
                 .finally(() => { if (this.masterPurchaseInFlight === task) this.masterPurchaseInFlight = null; });
             this.masterPurchaseInFlight = task;
             return task;
         }
 
-        async purchaseWithMasterRoute(contract_type, enabled, realEnabled, pending) {
+        async purchaseWithMasterRoute(contract_type, routing, pending) {
             try {
                 const api = api_base.api, socket = api?.connection;
                 const accountId = this.accountInfo?.loginid, currency = this.accountInfo?.currency;
@@ -80,7 +93,7 @@ export default Engine =>
                     try { observedQuote = this.selectMasterProposal(contract_type); } catch { /* Only master route needs this evidence. */ }
                 }
                 const dispatchTick = this.masterDispatchTick;
-                const route = await resolveBotMasterRoute({ enabled, realEnabled, accountId, currency, getSessionToken,
+                const route = await resolveBotMasterRoute({ ...routing, accountId, currency, getSessionToken,
                     fetchAccounts: token => DerivWSAccountsService.fetchAccountsList(token), canSend, canReceive: identity });
                 if (!route.isCurrent()) throw botMasterError('Master bot account changed. No purchase sent.');
                 if (route.kind === 'direct') return Promise.resolve().then(() => {
@@ -136,7 +149,11 @@ export default Engine =>
                     throw error;
                 }
                 const confirmed = recordBotMasterReceipt(localStorage, record, response?.buy);
-                if (!running()) return; // Receipt survives Stop/account navigation.
+                if (!running()) {
+                    // A late receipt is evidence of a purchase, never a reason to restart.
+                    this.reportReceipt(response.buy, contract_type, api);
+                    return;
+                }
                 this.masterReceipt = confirmed;
                 this.masterIdentity = identity;
                 this.handlePurchaseSuccess(response, contract_type);
@@ -167,8 +184,25 @@ export default Engine =>
             }
         }
 
-        handlePurchaseSuccess(response, contract_type) {
+        reportReceipt(buy, type, owner) {
+            if (!owner || owner.isAdminSimulation || isAdminTestActive()) return;
+            const receipt = botReceipt(buy, this.accountInfo, this.tradeOptions, type);
+            if (!receipt) return;
+            this.botReceipt = receipt;
+            this.receiptApi = owner;
+            // Reporting is separate from the interpreter's run/stop listeners.
+            // Never let a view error turn a confirmed buy into a retry.
+            try {
+                globalObserver.emit('bot.receipt', { receipt, engine: this, owner });
+            } catch {
+                console.warn('Bot Builder could not display the receipt. Check the Deriv statement.');
+            }
+        }
+
+        handlePurchaseSuccess(response, contract_type, owner = api_base.api) {
             const { buy } = response;
+            this.reportReceipt(buy, contract_type, owner);
+            if (!owner?.isAdminSimulation && (owner !== api_base.api || this.$scope.stopped)) return;
             contractStatus({ id: 'contract.purchase_received', data: buy.transaction_id, buy });
             this.contractId = buy.contract_id;
             this.store.dispatch(purchaseSuccessful());
@@ -185,7 +219,8 @@ export default Engine =>
         }
 
         purchaseLegacy(contract_type) {
-            const onSuccess = response => this.handlePurchaseSuccess(response, contract_type);
+            const owner = api_base.api;
+            const onSuccess = response => this.handlePurchaseSuccess(response, contract_type, owner);
 
             if (this.is_proposal_subscription_required) {
                 const { id, askPrice } = this.selectProposal(contract_type);

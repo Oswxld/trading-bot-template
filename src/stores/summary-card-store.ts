@@ -20,11 +20,6 @@ type TLimitOrder = {
     stop_loss?: number;
 };
 
-type TMovements = {
-    profit?: number;
-    indicative?: number;
-};
-
 export default class SummaryCardStore {
     root_store: RootStore;
     core: TStores;
@@ -90,10 +85,7 @@ export default class SummaryCardStore {
     }
 
     get is_contract_completed() {
-        return (
-            !!this.contract_info?.is_sold &&
-            this.root_store.run_panel.contract_stage !== contract_stages.PURCHASE_RECEIVED
-        );
+        return Number(this.contract_info?.is_sold) === 1;
     }
 
     get is_contract_loading() {
@@ -119,6 +111,8 @@ export default class SummaryCardStore {
     clear(should_unset_contract = true) {
         if (should_unset_contract) {
             this.contract_info = null;
+            this.contract_id = null;
+            this.is_bot_running = false;
         }
 
         this.profit = 0;
@@ -155,34 +149,28 @@ export default class SummaryCardStore {
     }
 
     onBotContractEvent(contract: TContractInfo) {
-        const { profit } = contract;
-        const indicative = getIndicativePrice(contract as ProposalOpenContract);
-        this.profit = profit;
-
-        if (this.contract_id !== contract.id) {
+        const selected = this.core.client?.loginid;
+        if (selected && contract.accountID && String(contract.accountID) !== selected) return;
+        // id identifies the stream and can be shared by successive purchases.
+        const id = String(contract.contract_id ?? contract.id ?? '');
+        if (this.contract_id !== id) {
             this.clear(false);
-            this.contract_id = contract.id;
-            this.indicative = indicative;
+            this.contract_id = id;
+        } else if (this.is_contract_completed || (Number(contract.is_sold) !== 1 &&
+            this.contract_info?.current_spot_time != null && contract.current_spot_time != null &&
+            Number(contract.current_spot_time) < Number(this.contract_info.current_spot_time))) {
+            return;
         }
 
-        const movements: TMovements = { profit, indicative };
-
-        Object.keys(movements).forEach(name => {
-            const movement = movements[name as keyof TMovements];
-            const current_movement = this[name as keyof TMovements];
-
-            if (name in this && movement && movement !== current_movement) {
-                this[`${name as keyof TMovements}_movement`] =
-                    movement && movement > (this[name as keyof TMovements] || 0) ? 'profit' : 'loss';
-            } else if (this[`${name as keyof TMovements}_movement`] !== '') {
-                this.indicative_movement = '';
-            }
-
-            if (name === 'profit') this.profit_loss = movement;
-            if (name === 'indicative') this.indicative = movement;
-        });
-
-        // TODO only add props that is being used
+        const indicative = getIndicativePrice(contract as ProposalOpenContract);
+        const profit = contract.profit;
+        const movement = (next?: number, previous?: number) =>
+            next == null || previous == null || !Number.isFinite(next) || next === previous
+                ? '' : next > previous ? 'profit' : 'loss';
+        this.profit_movement = movement(profit, this.profit);
+        this.indicative_movement = movement(indicative, this.indicative);
+        this.profit = this.profit_loss = profit;
+        this.indicative = indicative;
         this.contract_info = contract;
     }
 

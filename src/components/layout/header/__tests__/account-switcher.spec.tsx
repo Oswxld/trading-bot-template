@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import AccountSwitcher from '../account-switcher';
 
 const mockCheckAndRegenerateWebSocket = jest.fn();
@@ -34,7 +34,7 @@ jest.mock('@/hooks/useLogout', () => ({
 }));
 
 jest.mock('@/external/bot-skeleton/services/api/api-base', () => ({
-    api_base: { is_running: false },
+    api_base: { is_running: false, switchAccount: jest.fn(async () => 'ok') },
 }));
 
 jest.mock('@deriv-com/translations', () => ({
@@ -171,15 +171,18 @@ describe('AccountSwitcher', () => {
         expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
     });
 
-    it('sets localStorage and calls checkAndRegenerateWebSocket on account select', () => {
+    it('delegates selection without writing an unverified login or resetting the connection', async () => {
         const setItemSpy = jest.spyOn(Storage.prototype, 'setItem');
         render(<AccountSwitcher activeAccount={mockActiveAccount} />);
         fireEvent.click(screen.getByTestId('dt_acc_info'));
         const options = screen.getAllByRole('option');
         const inactiveOption = options.find(o => o.getAttribute('aria-selected') === 'false');
         if (inactiveOption) fireEvent.click(inactiveOption);
-        expect(setItemSpy).toHaveBeenCalledWith('active_loginid', 'VRTC456');
-        expect(mockCheckAndRegenerateWebSocket).toHaveBeenCalledTimes(1);
+        await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+        expect(require('@/external/bot-skeleton/services/api/api-base').api_base.switchAccount)
+            .toHaveBeenCalledWith('VRTC456', expect.any(Function));
+        expect(setItemSpy).not.toHaveBeenCalledWith('active_loginid', 'VRTC456');
+        expect(mockCheckAndRegenerateWebSocket).not.toHaveBeenCalled();
         setItemSpy.mockRestore();
     });
 

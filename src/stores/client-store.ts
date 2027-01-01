@@ -8,7 +8,6 @@ import { isMultipliersOnly, isOptionsBlocked } from '@/components/shared/common/
 import { removeCookies } from '@/components/shared/utils/storage/storage';
 import { observer as globalObserver, observer } from '@/external/bot-skeleton';
 import { api_base } from '@/external/bot-skeleton/services/api/api-base';
-import { ErrorLogger } from '@/utils/error-logger';
 import type { Balance } from '@deriv/api-types';
 import {
     authData$,
@@ -69,8 +68,6 @@ export default class ClientStore {
         // Subscribe to auth data changes
         this.authDataSubscription = authData$.subscribe(() => {});
 
-        observer.register('api.authorize', this.onAuthorizeEvent);
-
         // Clean up any existing instance before registering new one to prevent memory leaks
         const existingId = globalObserver.getState('client.store.id');
         if (existingId) {
@@ -125,6 +122,7 @@ export default class ClientStore {
             is_cr_account: computed,
             account_open_date: computed,
         });
+        observer.register('api.authorize', this.onAuthorizeEvent);
     }
 
     get active_accounts() {
@@ -244,7 +242,7 @@ export default class ClientStore {
 
     logout = async () => {
         if (localStorage.getItem('active_loginid')) {
-            // Clear DerivAPI singleton instance and close WebSocket
+            api_base.endSession();
             const { clearDerivApiInstance } = await import('@/external/bot-skeleton/services/api/appId');
             clearDerivApiInstance();
 
@@ -336,8 +334,7 @@ export default class ClientStore {
      */
     needsWebSocketRegeneration(): boolean {
         // Simulated account changes are managed by the Admin Test Kit and
-        // reload the page. The ordinary OAuth account regeneration clears
-        // both client state and authData$, which wrongly logs out fake Real.
+        // reload the page. They must never enter the live connection pool.
         if (isAdminTestActive()) return false;
         const active_login_id = getAccountId();
         return (
@@ -358,74 +355,17 @@ export default class ClientStore {
         }
     }
 
-    /**
-     * Regenerate WebSocket connection with the new login ID
-     * This method clears all data and creates a new connection with the current active login ID
-     * Protected against race conditions with the is_regenerating flag
-     * Includes error handling to prevent users from being stuck in loading state
-     */
+    // A different tab may have selected another account. Keep our workspace
+    // and only adopt the new identity once its trading connection is verified.
     async regenerateWebSocket() {
-        if (isAdminTestActive() || this.is_regenerating) return;
-
+        const id = getAccountId();
+        if (!id || !this.needsWebSocketRegeneration()) return;
         this.is_regenerating = true;
-        this.setIsAccountRegenerating(true);
-
         try {
-            const active_login_id = getAccountId();
-
-            if (active_login_id) {
-                // Clear DerivAPI singleton instance to force new connection
-                const { clearDerivApiInstance } = await import('@/external/bot-skeleton/services/api/appId');
-                clearDerivApiInstance();
-
-                // Clear accounts cache but keep stored accounts for reuse
-                const { DerivWSAccountsService } = await import('@/services/derivws-accounts.service');
-                DerivWSAccountsService.clearCache();
-
-                this.account_list = [];
-
-                this.accounts = {};
-                this.setIsLoggedIn(false);
-
-                this.balance = '0';
-                this.currency = 'USD';
-
-                this.all_accounts_balance = null;
-
-                localStorage.removeItem('accountsList');
-                localStorage.removeItem('authToken');
-                localStorage.removeItem('clientAccounts');
-                localStorage.removeItem('account_type'); // Clear account type on logout
-                removeCookies('client_information');
-
-                setIsAuthorized(false);
-                setAccountList([]);
-                setAuthData(null);
-
-                this.setIsLoggingOut(false);
-
-                // disable livechat
-                window.LC_API?.close_chat?.();
-                window.LiveChatWidget?.call('hide');
-
-                // Force create a new connection with the current active login ID
-                // Wrap the potentially failing init call in a try-catch
-                try {
-                    await api_base.init(true); // ✅ Await the async call
-                } catch (initError) {
-                    ErrorLogger.error('ClientStore', 'WebSocket initialization failed', initError);
-                    this.setIsAccountRegenerating(false);
-                    throw initError; // Re-throw to be caught by outer catch if needed
-                }
-
-                // Update the tracked WebSocket login ID
-                this.setWebSocketLoginId(active_login_id);
+            const result = await api_base.switchAccount(id, () => Boolean(this.root_store.run_panel?.is_running));
+            if (result !== 'ok' && this.ws_login_id && getAccountId() === id && api_base.is_authorized) {
+                localStorage.setItem('active_loginid', this.ws_login_id);
             }
-        } catch (error) {
-            ErrorLogger.error('ClientStore', 'WebSocket regeneration failed', error);
-            this.setIsAccountRegenerating(false);
-            // Consider showing user-facing error notification here
-            // or dispatching an event that UI components can listen to
         } finally {
             this.is_regenerating = false;
         }

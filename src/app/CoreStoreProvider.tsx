@@ -5,7 +5,6 @@ import { toMoment } from '@/components/shared';
 import { FORM_ERROR_MESSAGES } from '@/components/shared/constants/form-error-messages';
 import { initFormErrorMessages } from '@/components/shared/utils/validation/declarative-validation-rules';
 import { api_base } from '@/external/bot-skeleton';
-import { account_list$, setAccountList } from '@/external/bot-skeleton/services/api/observables/connection-status-stream';
 import { isAdminTestActive } from '@/services/admin-test-kit';
 import { parseFiniteBalance } from '@/utils/balance-utils';
 import { useApiBase } from '@/hooks/useApiBase';
@@ -32,7 +31,6 @@ const CoreStoreProvider: React.FC<{ children: React.ReactNode }> = observer(({ c
     const appInitialization = useRef(false);
     const accountInitialization = useRef(false);
     const timeInterval = useRef<NodeJS.Timeout | null>(null);
-    const msg_listener = useRef<{ unsubscribe: () => void } | null>(null);
     const { client, common } = useStore() ?? {};
 
     const { currentLang } = useTranslations();
@@ -137,25 +135,10 @@ const CoreStoreProvider: React.FC<{ children: React.ReactNode }> = observer(({ c
                 await client?.logout();
             }
 
-            if (msg_type === 'balance' && data && !error) {
+            if (isAdminTestActive() && msg_type === 'balance' && data && !error) {
                 const balance = data.balance;
                 const amount = parseFiniteBalance(balance?.balance);
                 if (amount !== null && client) {
-                    if (!isAdminTestActive()) {
-                        const selectedId = localStorage.getItem('active_loginid');
-                        // Ignore delayed balance frames from a previous account.
-                        if (balance?.loginid && selectedId && balance.loginid !== selectedId) return;
-                        if (selectedId) {
-                            const accounts = account_list$.value ?? [];
-                            if (accounts.some(account => account.loginid === selectedId)) {
-                                setAccountList(accounts.map(account =>
-                                    account.loginid === selectedId
-                                        ? { ...account, balance: amount, currency: balance?.currency || account.currency }
-                                        : account
-                                ));
-                            }
-                        }
-                    }
                     client.setBalance(amount.toString());
                     if (balance?.currency) client.setCurrency(balance.currency);
                 }
@@ -167,20 +150,13 @@ const CoreStoreProvider: React.FC<{ children: React.ReactNode }> = observer(({ c
     );
 
     useEffect(() => {
-        if (!isAuthorizing && client) {
-            const subscription = api_base?.api?.onMessage().subscribe(handleMessages);
-            // Fixed unsubscribe type - only store if subscription exists
-            if (subscription) {
-                msg_listener.current = { unsubscribe: subscription.unsubscribe };
-            }
-        }
-
-        return () => {
-            if (msg_listener.current) {
-                msg_listener.current.unsubscribe?.();
-            }
-        };
-    }, [connectionStatus, handleMessages, isAuthorizing, isAuthorized, client]);
+        if (isAuthorizing || !client) return;
+        const api = api_base.api;
+        const subscription = api?.onMessage().subscribe((event: unknown) => {
+            if (api === api_base.api) void handleMessages(event);
+        });
+        return () => subscription?.unsubscribe();
+    }, [connectionStatus, handleMessages, isAuthorizing, isAuthorized, client, activeLoginid]);
 
     useEffect(() => {
         if (!isAuthorizing && isAuthorized && !accountInitialization.current && client) {

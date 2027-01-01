@@ -58,16 +58,20 @@ export const tradeOptionToBuy = (contract_type, trade_option) => {
             underlying_symbol: trade_option.symbol,
         },
     };
-    if (trade_option.prediction !== undefined) {
-        buy.parameters.selected_tick = trade_option.prediction;
-    }
-    if (!['TICKLOW', 'TICKHIGH'].includes(contract_type) && trade_option.prediction !== undefined) {
-        buy.parameters.barrier = trade_option.prediction;
-    } else if (trade_option.barrierOffset !== undefined) {
-        buy.parameters.barrier = trade_option.barrierOffset;
-    }
-    if (trade_option.secondBarrierOffset !== undefined) {
-        buy.parameters.barrier2 = trade_option.secondBarrierOffset;
+    // A mixed digit strategy can define a prediction for its recovery leg.
+    // Never attach that prediction to a parity purchase.
+    if (!['DIGITEVEN', 'DIGITODD'].includes(contract_type)) {
+        if (trade_option.prediction !== undefined) {
+            buy.parameters.selected_tick = trade_option.prediction;
+        }
+        if (!['TICKLOW', 'TICKHIGH'].includes(contract_type) && trade_option.prediction !== undefined) {
+            buy.parameters.barrier = trade_option.prediction;
+        } else if (trade_option.barrierOffset !== undefined) {
+            buy.parameters.barrier = trade_option.barrierOffset;
+        }
+        if (trade_option.secondBarrierOffset !== undefined) {
+            buy.parameters.barrier2 = trade_option.secondBarrierOffset;
+        }
     }
     if (!isEmptyObject(trade_option.app_markup_percentage)) {
         buy.parameters.app_markup_percentage = trade_option.app_markup_percentage;

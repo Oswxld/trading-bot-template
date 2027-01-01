@@ -46,7 +46,7 @@ export default function MasterConsole({accountId,accountType,dashboardEnabled=fa
  const s=d?.summary,values=s?{'Total Followers':s.followers,'Active Followers':s.activeFollowers,'Copied Trades':s.copied,'Settled Purchases':s.settled,'Total Follower P/L':money(s.profitMinor),'Unconfirmed Orders':s.unresolved}:{};
  return <>
   <section className='ct-card ct-master-header' aria-label='Master Trader controls'>
-   <div className='ct-master-identity'><span className='ct-mark' aria-hidden='true'>✓</span><div><div className='ct-badges'><h1>Master Trader</h1><span className='ct-badge ct-status'><i/>{d?.broadcast.configured&&d.broadcast.state==='active'?'Copying enabled':d?'Copying inactive':'Status not loaded'}</span></div><p><span className='ct-badge'>{accountType.toUpperCase()}</span> <span className='ct-account'>{accountId}</span> · Deriv Options</p></div></div>
+   <div className='ct-master-identity'><span className='ct-mark' aria-hidden='true'>✓</span><div><div className='ct-badges'><h1>Master Trader</h1><span className='ct-badge ct-status'><i/>{d?.broadcast.configured&&d.broadcast.state==='active'?'Broadcast active':d?'Broadcast off':'Status not loaded'}</span></div><p><span className='ct-badge'>{accountType.toUpperCase()}</span> <span className='ct-account'>{accountId}</span> · Deriv Options</p></div></div>
    <MasterBroadcastControls dashboard={dashboard} enabled={dashboardEnabled}/>
    {error&&<p role='alert'>{error}</p>}
   </section>
@@ -61,7 +61,7 @@ export default function MasterConsole({accountId,accountType,dashboardEnabled=fa
      </tr>):<tr><td colSpan={8} className='ct-empty'>{d?'No matching followers.':'Follower activity not loaded.'}</td></tr>}</tbody></table></div>
      {d&&<Pages offset={d.offset} total={d.matchingFollowers} size={25} busy={busy} onChange={offset=>dashboard.refresh({offset})}/>}
     </section>
-    <section className='ct-card' aria-label='Live Copy Activity'><header className='ct-section-header'><h2>Live Copy Activity</h2><span className='ct-muted'>{d?'Latest ledger activity':'Not loaded'}</span></header>
+    <section className='ct-card' aria-label='Recent copy activity'><header className='ct-section-header'><h2>Recent copy activity</h2><span className='ct-muted'>{d?'Latest ledger activity':'Not loaded'}</span></header>
     {d?.activity?.length?<div className='ct-table-scroll'><table><thead><tr><th>Follower</th><th>Contract</th><th>Status</th><th>P/L</th></tr></thead><tbody>{d.activity.slice(0,10).map(t=><tr key={t.orderId}><td>{t.accountId}</td><td>{t.contractType}</td><td>{label(t.state)}</td><td>{money(t.profitMinor)}</td></tr>)}</tbody></table></div>:<div className='ct-empty'>No copy executions in this view.</div>}</section>
    </div>
    <CopyReports dashboard={dashboard}/>

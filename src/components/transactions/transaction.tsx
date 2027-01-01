@@ -4,7 +4,7 @@ import { TransactionFieldLoader, TransactionIconLoader } from './transaction-loa
 import Money from '@/components/shared_ui/money';
 import { TContractInfo } from '@/components/summary/summary-card.types';
 import { popover_zindex } from '@/constants/z-indexes';
-import { getContractTypeName } from '@/external/bot-skeleton';
+import { getContractTypeName, observer as botObserver } from '@/external/bot-skeleton';
 import { isDbotRTL } from '@/external/bot-skeleton/utils/workspace';
 import { getSymbolDisplayNameSync } from '@/utils/symbol-display-name';
 import { LegacyRadioOffIcon, LegacyRadioOnIcon } from '@deriv/quill-icons';
@@ -32,7 +32,7 @@ type TPopoverContent = {
 };
 
 type TTransaction = {
-    contract?: TContractInfo | null;
+    contract?: (TContractInfo & { settlement_delayed?: boolean }) | null;
     onClickTransaction?: (transaction_id: null | number) => void;
     active_transaction_id?: number | null;
 };
@@ -181,14 +181,14 @@ const Transaction = ({ contract, active_transaction_id, onClickTransaction }: TT
                     <TransactionIconWithText
                         icon={<LegacyRadioOnIcon height={10} width={10} />}
                         title={localize('Entry spot')}
-                        message={contract?.entry_spot ?? <TransactionFieldLoader />}
+                        message={contract?.entry_spot ?? (contract?.is_completed ? '—' : <TransactionFieldLoader />)}
                     />
                 </div>
                 <div className='transactions__cell transactions__exit-spot'>
                     <TransactionIconWithText
                         icon={<LegacyRadioOffIcon height={10} width={10} />}
                         title={localize('Exit spot')}
-                        message={contract?.exit_spot ?? <TransactionFieldLoader />}
+                        message={contract?.exit_spot ?? (contract?.is_completed ? '—' : <TransactionFieldLoader />)}
                     />
                 </div>
                 <div className='transactions__cell transactions__stake'>
@@ -206,10 +206,23 @@ const Transaction = ({ contract, active_transaction_id, onClickTransaction }: TT
                                 'transactions__profit--loss': contract?.profit && contract?.profit < 0,
                             })}
                         >
-                            <Money amount={Math.abs(contract.profit || 0)} currency={contract.currency} show_currency />
+                            <Money amount={Math.abs(contract.profit ?? 0)} currency={contract.currency} show_currency />
                         </div>
                     ) : (
-                        <TransactionFieldLoader />
+                        contract?.settlement_delayed ? (
+                            <button
+                                type='button'
+                                className='transactions__retry'
+                                onClick={event => {
+                                    event.stopPropagation();
+                                    botObserver.emit('bot.retry_status', contract.contract_id);
+                                }}
+                            >
+                                <Localize i18n_default_text='Check status' />
+                            </button>
+                        ) : contract ? (
+                            <span className='transactions__pending'><Localize i18n_default_text='Pending' /></span>
+                        ) : <TransactionFieldLoader />
                     )}
                 </div>
             </div>

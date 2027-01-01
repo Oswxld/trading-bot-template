@@ -15,7 +15,7 @@ const master='CR100',follower='CR200',recordId='12345678-1234-4234-8234-12345678
 const payload={buy:'1',price:.5,parameters:{amount:.5,basis:'stake',currency:'USD',contract_type:'DIGITOVER',duration:1,duration_unit:'t',underlying_symbol:'R_100',barrier:'4'}};
 const masterToken='fixture-master-token',followerToken='fixture-real-follower-token';
 const candidate={record_id:recordId,account_id:follower,currency:'USD',settings_revision:3,consent_revision:2,sizing_mode:'fixed',fixed_stake_minor:25,multiplier_minor:null,max_stake_minor:100};
-function fixture({flags={},blocked=false,wrongFollower=false,pauseAtSend=false,quoteChange={},missingQuoteBuy=false,contractType='DIGITOVER',payout,claimDelay=0}={}){
+function fixture({holdCandidates,onClose,flags={},blocked=false,wrongFollower=false,pauseAtSend=false,quoteChange={},missingQuoteBuy=false,contractType='DIGITOVER',payout,claimDelay=0}={}){
  const config={...env,...flags},frames=[],queries=[],used=new Set();let reservedId,wall=now;
  const envelope=sealFollowerCredential(followerToken,{recordId,accountId:follower,accountType:'real',currency:'USD',consentVersion:'copy-trading-consent-v1',revision:1},{env:config});
  const query=async(statement,args)=>{
@@ -25,7 +25,7 @@ function fixture({flags={},blocked=false,wrongFollower=false,pauseAtSend=false,q
    if(used.has(operation_id))return {rows:[]};used.add(operation_id);wall+=claimDelay;
    return {rows:[{operation_id,account_id,fingerprint,stake_minor,currency,account_type:'real'}]};
   }
-  if(statement===REAL_COPY_CANDIDATES)return {rows:[candidate]};
+  if(statement===REAL_COPY_CANDIDATES){await holdCandidates?.();return {rows:[candidate]};}
   if(statement===REAL_COPY_OPEN)return {rows:[]};
   if(statement===REAL_COPY_RESERVE){
    if(blocked)return {rows:[]};
@@ -66,13 +66,13 @@ function fixture({flags={},blocked=false,wrongFollower=false,pauseAtSend=false,q
   }
   const s=new Socket();queueMicrotask(()=>s.dispatchEvent(new Event('open')));return s;
  };
- const makeHandler=createRealMasterOrderHandler({env:config,fetcher,makeDatabase:()=>({query}),socketFactory,clock:()=>wall,timeoutMs:500});
+ const makeHandler=createRealMasterOrderHandler({env:config,fetcher,makeDatabase:()=>({query,close:onClose}),socketFactory,clock:()=>wall,timeoutMs:500});
  const role=createCopyRoleHandler({env:config,fetcher});
  const send=(body,origin='https://trading.example.com')=>makeHandler(new Request('https://trading.example.com/api/copy-trading/real-master-order',{method:'POST',
   headers:{'Content-Type':'application/json',Authorization:'Bearer '+masterToken,Origin:origin},body:JSON.stringify(body)}));
  const browserFetch=(path,opts)=>path.endsWith('/role')?role(new Request('https://trading.example.com'+path,{...opts,headers:{...opts.headers,Origin:'https://trading.example.com'}})):
   send(JSON.parse(opts.body));
- return {send,queries,frames,browserFetch};
+ return {send,queries,frames,browserFetch,makeHandler};
 }
 const body={accountId:master,accountType:'real',operationId:op,simulated:false,payload};
 test('real Manual Trader -> authenticated master route -> authorized follower reservation -> mocked broker purchase -> verified settlement',async()=>{
@@ -188,4 +188,63 @@ test('expired source tick after durable claim is definitive no-purchase; duplica
  assert.deepEqual(await result.json(),{success:false,code:'MASTER_ENTRY_STALE',noPurchaseSent:true,operationId:op,accountId:master,accountType:'real',currency:'USD',retryAllowed:false,copyExecutionAuthorized:false});
  assert.deepEqual(f.queries,[REAL_MASTER_ORDER_CLAIM]);assert.equal(f.frames.filter(x=>x.req.buy).length,0);
  const duplicate=await f.send(order);assert.equal(duplicate.status,503);assert.equal(f.frames.filter(x=>x.req.buy).length,0);
+});
+
+test('stream returns the real master receipt before follower selection and keeps the ledger open until settlement', {timeout:3000}, async () => {
+    const hold = Promise.withResolvers(), entered = Promise.withResolvers(), closed = Promise.withResolvers();
+    let closes = 0, posts = 0;
+    const f = fixture({
+        holdCandidates: () => { entered.resolve(); return hold.promise; },
+        onClose: () => { closes++; closed.resolve(); },
+    });
+    const fetcher = async (path, opts) => {
+        if (path.endsWith('/role')) return f.browserFetch(path, opts);
+        posts++;
+        assert.equal(opts.headers.Accept, 'application/x-ndjson');
+        const response = await f.makeHandler(new Request('https://trading.example.com' + path, {
+            ...opts, headers: { ...opts.headers, Origin: 'https://trading.example.com' },
+        }));
+        assert.match(response.headers.get('content-type'), /^application\/x-ndjson/);
+        return response;
+    };
+    const broadcast = { accountId: master, mode: 'real', revision: 0, isCurrent: () => true };
+    const route = await resolveManualPurchaseRoute({ accountId: master, mode: 'real', getSessionToken: () => masterToken,
+        canSend: () => true, fetcher, broadcast });
+    const send = route.prepare(payload, op);
+    const buy = send();
+    try {
+        await entered.promise;
+        assert.deepEqual(await buy, { buy: { contract_id: '123', buy_price: .5 } });
+        assert.equal(closes, 0);
+        assert.deepEqual(f.frames.filter(x => x.req.buy).map(x => x.accountId), [master]);
+        await assert.rejects(send(), /could not be confirmed/);
+        assert.equal(posts, 1);
+    } finally { hold.resolve(); }
+    await closed.promise;
+    assert.equal(closes, 1);
+    assert.deepEqual(f.frames.filter(x => x.req.buy).map(x => x.accountId), [master, follower]);
+    assert.ok(f.queries.includes(REAL_COPY_RECEIPT));
+    assert.ok(f.queries.includes(REAL_COPY_SETTLEMENT));
+});
+
+test('a dropped receipt stream cannot repeat the master buy or bypass follower consent', {timeout:3000}, async () => {
+    const closed = Promise.withResolvers(), hold = Promise.withResolvers();
+    const f = fixture({ holdCandidates: () => hold.promise, onClose: closed.resolve, pauseAtSend: true, payout: .95 });
+    const response = await f.makeHandler(new Request('https://trading.example.com/api/copy-trading/real-master-order', {
+        method: 'POST', body: JSON.stringify(body), headers: {
+            Origin: 'https://trading.example.com', 'Content-Type': 'application/json', Authorization: 'Bearer ' + masterToken,
+            Accept: 'application/x-ndjson', 'X-Broadcast-Revision': '0',
+        },
+    }));
+    const reader = response.body.getReader();
+    const first = JSON.parse(new TextDecoder().decode((await reader.read()).value));
+    assert.equal(first.type, 'master_receipt');
+    assert.equal(first.buyPayout, .95);
+    assert.equal(first.brokerContractVerified, false);
+    await reader.cancel();
+    hold.resolve();
+    await closed.promise;
+    assert.ok(f.queries.includes(REAL_COPY_CURRENT));
+    assert.ok(!f.queries.includes(REAL_COPY_RECEIPT));
+    assert.deepEqual(f.frames.filter(x => x.req.buy).map(x => x.accountId), [master]);
 });

@@ -1,3 +1,4 @@
+import { tradingRoute } from '../copy-trading/broadcast-session.mjs';
 import {acquireSharedSettlementStream} from './shared-settlement-stream';
 import {tradingBudgetSnapshot,tradingRateLimitDiagnostics,reserveExternalTradingRequests} from '@/services/trading-request-budget';
 import {api_base} from '@/external/bot-skeleton';
@@ -51,7 +52,7 @@ export function createBrokerTransport(accountId,kind,streamFirst=false){
       async preflight(symbol,allowed){
         if(!held||!available()||!allowed())throw Error('Match Hunter account changed. No purchase sent.');
         if(!simulated)route=await resolveVerifiedUsdMasterRoute({
-          enabled:process.env.PUBLIC_MANUAL_MASTER_ROUTING_ENABLED,realEnabled:process.env.PUBLIC_MANUAL_REAL_MASTER_ROUTING_ENABLED,
+          ...tradingRoute('match', accountId,kind,()=>OAuthTokenExchangeService.getAccessToken(),false),
           accountId,kind,getSessionToken:()=>OAuthTokenExchangeService.getAccessToken(),fetchAccounts:token=>DerivWSAccountsService.fetchAccountsList(token),
           canSend:()=>held&&available(),canReceive:identity,
         });

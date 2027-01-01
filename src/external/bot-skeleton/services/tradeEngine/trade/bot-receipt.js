@@ -16,6 +16,7 @@ export function botReceipt(buy, account, options, type) {
         date_start: buy.start_time ?? buy.purchase_time,
         underlying_symbol: options?.symbol,
         contract_type: type,
+        ...(typeof buy.shortcode === 'string' && buy.shortcode.trim() ? { shortcode: buy.shortcode } : {}),
         status: 'open',
         is_sold: 0,
     };

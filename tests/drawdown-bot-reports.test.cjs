@@ -46,7 +46,7 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
         '@/services/admin-test-kit': { isAdminTestActive: () => simulated },
         '../utils/session-storage': { getStoredItemsByKey: (k, d) => structuredClone(cache[k] ?? d),
             setStoredItemsByKey: (k, v) => cache[k] = structuredClone(v) },
-        '@/external/bot-skeleton': { observer: bus, getContractTypeName: () => type, LogTypes: {} },
+        '@/external/bot-skeleton': { observer: bus, LogTypes: {} },
         '@/components/shared': { formatDate: String, isEnded: c => !!c.is_sold },
         '../../../utils/observer': { observer: bus }, '../../api/api-base': { api_base: base },
         '../../../constants/messages': { LogTypes: {} },
@@ -80,6 +80,12 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
         }, { filename: path });
         return exports;
     }
+    imports['../constants/config'] = { config: () => ({ opposites: {
+        CALLPUT: [{ CALL: 'Rise' }, { PUT: 'Fall' }],
+        HIGHERLOWER: [{ CALL: 'Higher' }, { PUT: 'Lower' }],
+    } }) };
+    imports['@/external/bot-skeleton'].getContractTypeName =
+        load('src/external/bot-skeleton/utils/contract.js').getContractTypeName;
     imports['../constants/transactions'] = imports['@/constants/transactions'] = load('src/constants/transactions.ts');
     imports['../constants'] = imports['./state/constants'] = load(trade + 'state/constants.js');
     imports['./state/actions'] = load(trade + 'state/actions/index.js');
@@ -124,6 +130,8 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
     api.read = () => closed;
     return {
         engine, api, sent, close, transactions, timers, totals, closed, bus,
+        label: imports['@/external/bot-skeleton'].getContractTypeName,
+        receipt: imports['./bot-receipt'].botReceipt,
         html: () => renderToStaticMarkup(React.createElement(List, { is_drawer_open: true })),
         buy: () => engine.purchaseLegacy(type),
         change: id => { selected = id; if (paired) client.loginid = id; },
@@ -324,4 +332,28 @@ test('a Real receipt settles while viewing Demo without advancing the stopped st
     assert.equal(f.transactions.statistics.won_contracts, 1);
     assert.match(f.html(), /0\.32/);
     f.close();
+});
+
+test('Transactions opens repeatedly before a shortcode arrives and updates the label on settlement', async () => {
+    for (const [type, riseFall, higherLower] of [['CALL', 'Rise', 'Higher'], ['PUT', 'Fall', 'Lower']]) {
+        const f = fixture({ type });
+        await f.buy();
+        const row = () => f.transactions.transactions[0].data;
+        for (const shortcode of [undefined, null, '', ' ', 17, {}]) {
+            assert.equal(f.label({ contract_type: type, shortcode }), type);
+        }
+        assert.equal(f.label(row()), type);
+        for (let i = 0; i < 5; i++) assert.match(f.html(), /Pending/);
+        const shortcode = type + '_R_100_0.35_1700000000_5T_S0P_0';
+        f.contract({ ...f.closed, shortcode });
+        await tick();
+        assert.equal(f.label(row()), riseFall);
+        assert.doesNotMatch(f.html(), /Pending/);
+        assert.equal(f.label({ ...row(), shortcode: shortcode.replace('S0P', 'S5P') }), higherLower);
+        assert.equal(f.sent.filter(request => request.buy).length, 1);
+        const receipt = f.receipt({ contract_id: 101, transaction_id: 201, buy_price: .35, shortcode },
+            { loginid: 'R', currency: 'USD' }, { symbol: 'R_100' }, type);
+        assert.equal(f.label(receipt), riseFall);
+        f.close();
+    }
 });

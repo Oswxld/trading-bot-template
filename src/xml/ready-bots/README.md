@@ -1,6 +1,6 @@
 # Ready-made bot library
 
-These eight XML strategies are bundled for the Trading Bots tab. They use the existing Deriv Blockly engine and import via the repository's standard `load` function. Clicking a bot only imports it; it does **not** start trading.
+These eleven XML strategies are bundled for the Trading Bots tab. They use the existing Deriv Blockly engine and import via the repository's standard `load` function. Clicking a bot only imports it; it does **not** start trading.
 
 | File | Entry conditions |
 | --- | --- |
@@ -23,3 +23,11 @@ The six original XML templates are generated in this repo from built-in Blockly 
 | nexah-matches-pro.xml | Nexah Matches pro | Rise/Fall, Volatility 10 (1s), CALL purchase block, 0.35 fixed stake, repeat until stopped |
 
 Master uses the existing legacy XML conversion path. Verify both imports in Bot Builder on a demo account before use. The Nexah filename is not a description of its actual contract type.
+
+## Additional Digits bots
+
+- Market Smasher buys one-tick Even on R_100 at stake 5 until stopped.
+- EXPERTS E&O Bot buys one-tick Odd on 1HZ75V. It starts at 5 and increases the stake by 1.1× on a loss. The session checks are +5 and −30.
+- King Version 1 uses one-tick Even after an odd digit and Over 2 in recovery on R_100. It starts at 1 with 1.2× recovery for up to six steps, with session checks at +20 and −20. The legacy XML is adapted to current Blockly. The dedicated Even entry keeps the Over/Under dropdown from replacing it and ignores the recovery prediction on that leg.
+
+The session checks run after settlement. Importing a template never starts a purchase.

@@ -89,3 +89,30 @@ window.Blockly.JavaScript.javascriptGenerator.forBlock.purchase = block => {
     const code = `Bot.purchase('${purchaseList}');\n`;
     return code;
 };
+
+// An Even entry can share a workspace with an Over/Under recovery purchase.
+// Keep the entry fixed through imports, edits and reloads of the trade type.
+window.Blockly.Blocks.purchase_digit_even = {
+    init() {
+        this.jsonInit(this.definition());
+        this.setNextStatement(false);
+    },
+    definition() {
+        const definition = window.Blockly.Blocks.purchase.definition();
+        definition.args0[0].options = [[localize('Even'), 'DIGITEVEN']];
+        return definition;
+    },
+    meta: window.Blockly.Blocks.purchase.meta,
+    customContextMenu: window.Blockly.Blocks.purchase.customContextMenu,
+    restricted_parents: ['before_purchase'],
+};
+
+window.Blockly.JavaScript.javascriptGenerator.forBlock.purchase_digit_even = block => {
+    const root = block.workspace.getTradeDefinitionBlock();
+    const family = root?.getChildByType('trade_definition_tradetype')?.getFieldValue('TRADETYPE_LIST');
+    const side = root?.getChildByType('trade_definition_contracttype')?.getFieldValue('TYPE_LIST');
+    if (family !== 'overunder' || side !== 'both' || block.getFieldValue('PURCHASE_LIST') !== 'DIGITEVEN') {
+        throw new Error(localize('This Even entry requires the Over/Under recovery setup with both contract types.'));
+    }
+    return window.Blockly.JavaScript.javascriptGenerator.forBlock.purchase(block);
+};

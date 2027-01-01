@@ -1,0 +1,516 @@
+<xml collection="false" xmlns="https://developers.google.com/blockly/xml" is_dbot="true">
+  <variables>
+    <variable id="king-var-0">Bot Name</variable>
+    <variable id="king-var-1">Initial Stake</variable>
+    <variable id="king-var-2">Current Stake</variable>
+    <variable id="king-var-3">Martingale</variable>
+    <variable id="king-var-4">Max Recovery Steps</variable>
+    <variable id="king-var-5">Take Profit</variable>
+    <variable id="king-var-6">Stop Loss</variable>
+    <variable id="king-var-7">Odd Streak</variable>
+    <variable id="king-var-8">Recovery Step</variable>
+    <variable id="king-var-9">Total Profit</variable>
+    <variable id="king-var-10">Prediction</variable>
+    <variable id="king-var-11">Last Digit</variable>
+  </variables>
+  <block type="trade_definition" id="king-version-1-trade" deletable="false" x="0" y="100">
+    <statement name="TRADE_OPTIONS">
+      <block type="trade_definition_market" id="king-trade_definition_market-2" deletable="false" movable="false">
+        <field name="MARKET_LIST">synthetic_index</field>
+        <field name="SUBMARKET_LIST">random_index</field>
+        <field name="SYMBOL_LIST">R_100</field>
+        <next>
+          <block type="trade_definition_tradetype" id="king-trade_definition_tradetype-7" deletable="false" movable="false">
+            <field name="TRADETYPECAT_LIST">digits</field>
+            <field name="TRADETYPE_LIST">overunder</field>
+            <next>
+              <block type="trade_definition_contracttype" id="king-trade_definition_contracttype-11" deletable="false" movable="false">
+                <field name="TYPE_LIST">both</field>
+                <next>
+                  <block type="trade_definition_candleinterval" id="king-trade_definition_candleinterval-14" deletable="false" movable="false">
+                    <field name="CANDLEINTERVAL_LIST">60</field>
+                    <next>
+                      <block type="trade_definition_restartbuysell" id="king-trade_definition_restartbuysell-17" deletable="false" movable="false">
+                        <field name="TIME_MACHINE_ENABLED">FALSE</field>
+                        <next>
+                          <block type="trade_definition_restartonerror" id="king-trade_definition_restartonerror-20" deletable="false" movable="false">
+                            <field name="RESTARTONERROR">TRUE</field>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="INITIALIZATION">
+      <block type="variables_set" id="set-bot-name">
+        <field name="VAR" id="king-var-0">Bot Name</field>
+        <value name="VALUE">
+          <block type="text" id="bot-name-text">
+            <field name="TEXT">KING VERSION 1</field>
+          </block>
+        </value>
+        <next>
+          <block type="variables_set" id="set-initial-stake">
+            <field name="VAR" id="king-var-1">Initial Stake</field>
+            <value name="VALUE">
+              <block type="math_number" id="initial-stake-value">
+                <field name="NUM">1</field>
+              </block>
+            </value>
+            <next>
+              <block type="variables_set" id="set-current-stake">
+                <field name="VAR" id="king-var-2">Current Stake</field>
+                <value name="VALUE">
+                  <block type="variables_get" id="get-initial-stake-1">
+                    <field name="VAR" id="king-var-1">Initial Stake</field>
+                  </block>
+                </value>
+                <next>
+                  <block type="variables_set" id="set-martingale">
+                    <field name="VAR" id="king-var-3">Martingale</field>
+                    <value name="VALUE">
+                      <block type="math_number" id="martingale-value">
+                        <field name="NUM">1.2</field>
+                      </block>
+                    </value>
+                    <next>
+                      <block type="variables_set" id="set-max-recovery">
+                        <field name="VAR" id="king-var-4">Max Recovery Steps</field>
+                        <value name="VALUE">
+                          <block type="math_number" id="max-recovery-value">
+                            <field name="NUM">6</field>
+                          </block>
+                        </value>
+                        <next>
+                          <block type="variables_set" id="set-take-profit">
+                            <field name="VAR" id="king-var-5">Take Profit</field>
+                            <value name="VALUE">
+                              <block type="math_number" id="take-profit-value">
+                                <field name="NUM">20</field>
+                              </block>
+                            </value>
+                            <next>
+                              <block type="variables_set" id="set-stop-loss">
+                                <field name="VAR" id="king-var-6">Stop Loss</field>
+                                <value name="VALUE">
+                                  <block type="math_number" id="stop-loss-value">
+                                    <field name="NUM">20</field>
+                                  </block>
+                                </value>
+                                <next>
+                                  <block type="variables_set" id="set-odd-streak">
+                                    <field name="VAR" id="king-var-7">Odd Streak</field>
+                                    <value name="VALUE">
+                                      <block type="math_number" id="odd-streak-zero">
+                                        <field name="NUM">0</field>
+                                      </block>
+                                    </value>
+                                    <next>
+                                      <block type="variables_set" id="set-recovery-step">
+                                        <field name="VAR" id="king-var-8">Recovery Step</field>
+                                        <value name="VALUE">
+                                          <block type="math_number" id="recovery-step-zero">
+                                            <field name="NUM">0</field>
+                                          </block>
+                                        </value>
+                                        <next>
+                                          <block type="variables_set" id="set-total-profit">
+                                            <field name="VAR" id="king-var-9">Total Profit</field>
+                                            <value name="VALUE">
+                                              <block type="math_number" id="total-profit-zero">
+                                                <field name="NUM">0</field>
+                                              </block>
+                                            </value>
+                                            <next>
+                                              <block type="variables_set" id="set-prediction">
+                                                <field name="VAR" id="king-var-10">Prediction</field>
+                                                <value name="VALUE">
+                                                  <block type="math_number" id="prediction-two">
+                                                    <field name="NUM">2</field>
+                                                  </block>
+                                                </value>
+                                              </block>
+                                            </next>
+                                          </block>
+                                        </next>
+                                      </block>
+                                    </next>
+                                  </block>
+                                </next>
+                              </block>
+                            </next>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="SUBMARKET">
+      <block type="trade_definition_tradeoptions" id="king-trade_definition_tradeoptions-23">
+        <mutation has_first_barrier="false" has_second_barrier="false" has_prediction="true" xmlns="http://www.w3.org/1999/xhtml"></mutation>
+        <field name="DURATIONTYPE_LIST">t</field>
+        <value name="DURATION">
+          <shadow type="math_number_positive" id="king-math_number_positive-27">
+            <field name="NUM">1</field>
+          </shadow>
+        </value>
+        <value name="AMOUNT">
+          <shadow type="math_number_positive" id="king-math_number_positive-30">
+            <field name="NUM">1</field>
+          </shadow>
+          <block type="variables_get" id="get-current-stake-amount">
+            <field name="VAR" id="king-var-2">Current Stake</field>
+          </block>
+        </value>
+        <value name="PREDICTION">
+          <block type="variables_get" id="get-prediction-market">
+            <field name="VAR" id="king-var-10">Prediction</field>
+          </block>
+        </value>
+      </block>
+    </statement>
+  </block>
+  <block type="tick_analysis" id="tick-analysis" x="780" y="100">
+    <statement name="TICKANALYSIS_STACK">
+      <block type="variables_set" id="set-last-digit">
+        <field name="VAR" id="king-var-11">Last Digit</field>
+        <value name="VALUE">
+          <block type="last_digit" id="last-digit-block"></block>
+        </value>
+        <next>
+          <block type="controls_if" id="odd-check-if">
+            <mutation else="1" xmlns="http://www.w3.org/1999/xhtml"></mutation>
+            <value name="IF0">
+              <block type="math_number_property" id="is-odd-check">
+                <mutation divisor_input="false" xmlns="http://www.w3.org/1999/xhtml"></mutation>
+                <field name="PROPERTY">ODD</field>
+                <value name="NUMBER_TO_CHECK">
+                  <block type="variables_get" id="get-last-digit-odd-check">
+                    <field name="VAR" id="king-var-11">Last Digit</field>
+                  </block>
+                </value>
+              </block>
+            </value>
+            <statement name="DO0">
+              <block type="variables_set" id="increment-odd-streak">
+                <field name="VAR" id="king-var-7">Odd Streak</field>
+                <value name="VALUE">
+                  <block type="math_arithmetic" id="odd-streak-plus-one">
+                    <field name="OP">ADD</field>
+                    <value name="A">
+                      <block type="variables_get" id="get-odd-streak-a">
+                        <field name="VAR" id="king-var-7">Odd Streak</field>
+                      </block>
+                    </value>
+                    <value name="B">
+                      <block type="math_number" id="one-for-streak">
+                        <field name="NUM">1</field>
+                      </block>
+                    </value>
+                  </block>
+                </value>
+              </block>
+            </statement>
+            <statement name="ELSE">
+              <block type="controls_if" id="reset-streak-if-not-recovery">
+                <value name="IF0">
+                  <block type="logic_compare" id="recovery-is-zero-check">
+                    <field name="OP">EQ</field>
+                    <value name="A">
+                      <block type="variables_get" id="get-recovery-reset-check">
+                        <field name="VAR" id="king-var-8">Recovery Step</field>
+                      </block>
+                    </value>
+                    <value name="B">
+                      <block type="math_number" id="zero-reset-check">
+                        <field name="NUM">0</field>
+                      </block>
+                    </value>
+                  </block>
+                </value>
+                <statement name="DO0">
+                  <block type="variables_set" id="reset-odd-streak">
+                    <field name="VAR" id="king-var-7">Odd Streak</field>
+                    <value name="VALUE">
+                      <block type="math_number" id="zero-odd-streak-reset">
+                        <field name="NUM">0</field>
+                      </block>
+                    </value>
+                  </block>
+                </statement>
+              </block>
+            </statement>
+          </block>
+        </next>
+      </block>
+    </statement>
+  </block>
+  <block type="before_purchase" id="before-purchase" x="0" y="1350" deletable="false">
+    <statement name="BEFOREPURCHASE_STACK">
+      <block type="controls_if" id="purchase-condition">
+        <mutation elseif="1" xmlns="http://www.w3.org/1999/xhtml"></mutation>
+        <value name="IF0">
+          <block type="logic_compare" id="recovery-greater-than-zero">
+            <field name="OP">GT</field>
+            <value name="A">
+              <block type="variables_get" id="get-recovery-for-purchase">
+                <field name="VAR" id="king-var-8">Recovery Step</field>
+              </block>
+            </value>
+            <value name="B">
+              <block type="math_number" id="zero-recovery-purchase">
+                <field name="NUM">0</field>
+              </block>
+            </value>
+          </block>
+        </value>
+        <statement name="DO0">
+          <block type="variables_set" id="set-prediction-recovery">
+            <field name="VAR" id="king-var-10">Prediction</field>
+            <value name="VALUE">
+              <block type="math_number" id="prediction-recovery-two">
+                <field name="NUM">2</field>
+              </block>
+            </value>
+            <next>
+              <block type="purchase" id="purchase-over-two">
+                <field name="PURCHASE_LIST">DIGITOVER</field>
+              </block>
+            </next>
+          </block>
+        </statement>
+        <value name="IF1">
+          <block type="logic_compare" id="four-odd-check">
+            <field name="OP">GTE</field>
+            <value name="A">
+              <block type="variables_get" id="get-odd-streak-purchase">
+                <field name="VAR" id="king-var-7">Odd Streak</field>
+              </block>
+            </value>
+            <value name="B">
+              <block type="math_number" id="one-odd-value">
+                <field name="NUM">1</field>
+              </block>
+            </value>
+          </block>
+        </value>
+        <statement name="DO1">
+          <block type="purchase_digit_even" id="purchase-even">
+            <field name="PURCHASE_LIST">DIGITEVEN</field>
+          </block>
+        </statement>
+      </block>
+    </statement>
+  </block>
+  <block type="after_purchase" id="after-purchase" x="780" y="700">
+    <statement name="AFTERPURCHASE_STACK">
+      <block type="variables_set" id="add-total-profit">
+        <field name="VAR" id="king-var-9">Total Profit</field>
+        <value name="VALUE">
+          <block type="math_arithmetic" id="total-profit-plus-result">
+            <field name="OP">ADD</field>
+            <value name="A">
+              <block type="variables_get" id="get-total-profit-a">
+                <field name="VAR" id="king-var-9">Total Profit</field>
+              </block>
+            </value>
+            <value name="B">
+              <block type="read_details" id="read-profit-detail">
+                <field name="DETAIL_INDEX">4</field>
+              </block>
+            </value>
+          </block>
+        </value>
+        <next>
+          <block type="controls_if" id="win-loss-control">
+            <mutation else="1" xmlns="http://www.w3.org/1999/xhtml"></mutation>
+            <value name="IF0">
+              <block type="contract_check_result" id="is-win-check">
+                <field name="CHECK_RESULT">win</field>
+              </block>
+            </value>
+            <statement name="DO0">
+              <block type="variables_set" id="win-reset-stake">
+                <field name="VAR" id="king-var-2">Current Stake</field>
+                <value name="VALUE">
+                  <block type="variables_get" id="get-initial-stake-win">
+                    <field name="VAR" id="king-var-1">Initial Stake</field>
+                  </block>
+                </value>
+                <next>
+                  <block type="variables_set" id="win-reset-recovery">
+                    <field name="VAR" id="king-var-8">Recovery Step</field>
+                    <value name="VALUE">
+                      <block type="math_number" id="win-zero-recovery">
+                        <field name="NUM">0</field>
+                      </block>
+                    </value>
+                    <next>
+                      <block type="variables_set" id="win-reset-streak">
+                        <field name="VAR" id="king-var-7">Odd Streak</field>
+                        <value name="VALUE">
+                          <block type="math_number" id="win-zero-streak">
+                            <field name="NUM">0</field>
+                          </block>
+                        </value>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </statement>
+            <statement name="ELSE">
+              <block type="variables_set" id="loss-increment-recovery">
+                <field name="VAR" id="king-var-8">Recovery Step</field>
+                <value name="VALUE">
+                  <block type="math_arithmetic" id="recovery-plus-one">
+                    <field name="OP">ADD</field>
+                    <value name="A">
+                      <block type="variables_get" id="get-recovery-loss">
+                        <field name="VAR" id="king-var-8">Recovery Step</field>
+                      </block>
+                    </value>
+                    <value name="B">
+                      <block type="math_number" id="one-recovery-loss">
+                        <field name="NUM">1</field>
+                      </block>
+                    </value>
+                  </block>
+                </value>
+                <next>
+                  <block type="controls_if" id="max-recovery-control">
+                    <mutation else="1" xmlns="http://www.w3.org/1999/xhtml"></mutation>
+                    <value name="IF0">
+                      <block type="logic_compare" id="over-max-recovery-check">
+                        <field name="OP">GT</field>
+                        <value name="A">
+                          <block type="variables_get" id="get-recovery-max-check">
+                            <field name="VAR" id="king-var-8">Recovery Step</field>
+                          </block>
+                        </value>
+                        <value name="B">
+                          <block type="variables_get" id="get-max-recovery-check">
+                            <field name="VAR" id="king-var-4">Max Recovery Steps</field>
+                          </block>
+                        </value>
+                      </block>
+                    </value>
+                    <statement name="DO0">
+                      <block type="variables_set" id="max-reset-stake">
+                        <field name="VAR" id="king-var-2">Current Stake</field>
+                        <value name="VALUE">
+                          <block type="variables_get" id="get-initial-stake-max">
+                            <field name="VAR" id="king-var-1">Initial Stake</field>
+                          </block>
+                        </value>
+                        <next>
+                          <block type="variables_set" id="max-reset-recovery">
+                            <field name="VAR" id="king-var-8">Recovery Step</field>
+                            <value name="VALUE">
+                              <block type="math_number" id="max-zero-recovery">
+                                <field name="NUM">0</field>
+                              </block>
+                            </value>
+                            <next>
+                              <block type="variables_set" id="max-reset-streak">
+                                <field name="VAR" id="king-var-7">Odd Streak</field>
+                                <value name="VALUE">
+                                  <block type="math_number" id="max-zero-streak">
+                                    <field name="NUM">0</field>
+                                  </block>
+                                </value>
+                              </block>
+                            </next>
+                          </block>
+                        </next>
+                      </block>
+                    </statement>
+                    <statement name="ELSE">
+                      <block type="variables_set" id="loss-multiply-stake">
+                        <field name="VAR" id="king-var-2">Current Stake</field>
+                        <value name="VALUE">
+                          <block type="math_arithmetic" id="stake-times-martingale">
+                            <field name="OP">MULTIPLY</field>
+                            <value name="A">
+                              <block type="variables_get" id="get-current-stake-loss">
+                                <field name="VAR" id="king-var-2">Current Stake</field>
+                              </block>
+                            </value>
+                            <value name="B">
+                              <block type="variables_get" id="get-martingale-loss">
+                                <field name="VAR" id="king-var-3">Martingale</field>
+                              </block>
+                            </value>
+                          </block>
+                        </value>
+                      </block>
+                    </statement>
+                  </block>
+                </next>
+              </block>
+            </statement>
+            <next>
+              <block type="controls_if" id="continue-control">
+                <value name="IF0">
+                  <block type="logic_operation" id="tp-sl-and">
+                    <field name="OP">AND</field>
+                    <value name="A">
+                      <block type="logic_compare" id="below-take-profit">
+                        <field name="OP">LT</field>
+                        <value name="A">
+                          <block type="variables_get" id="get-total-profit-tp">
+                            <field name="VAR" id="king-var-9">Total Profit</field>
+                          </block>
+                        </value>
+                        <value name="B">
+                          <block type="variables_get" id="get-take-profit">
+                            <field name="VAR" id="king-var-5">Take Profit</field>
+                          </block>
+                        </value>
+                      </block>
+                    </value>
+                    <value name="B">
+                      <block type="logic_compare" id="above-stop-loss">
+                        <field name="OP">GT</field>
+                        <value name="A">
+                          <block type="variables_get" id="get-total-profit-sl">
+                            <field name="VAR" id="king-var-9">Total Profit</field>
+                          </block>
+                        </value>
+                        <value name="B">
+                          <block type="math_single" id="negative-stop-loss">
+                            <field name="OP">NEG</field>
+                            <value name="NUM">
+                              <block type="variables_get" id="get-stop-loss">
+                                <field name="VAR" id="king-var-6">Stop Loss</field>
+                              </block>
+                            </value>
+                          </block>
+                        </value>
+                      </block>
+                    </value>
+                  </block>
+                </value>
+                <statement name="DO0">
+                  <block type="trade_again" id="trade-again"></block>
+                </statement>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+  </block>
+</xml>

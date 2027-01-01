@@ -132,15 +132,15 @@ export const generateDerivApiInstance = async (forceNew = false) => {
             derivApiPromise = null;
             derivApiInstance = null;
             throw error;
-        } finally {
-            // Clear the promise after a short delay to allow reuse during concurrent calls
-            setTimeout(() => {
-                derivApiPromise = null;
-            }, 100);
         }
     })();
 
-    return derivApiPromise;
+    const pending = derivApiPromise;
+    try {
+        return await pending;
+    } finally {
+        if (derivApiPromise === pending) derivApiPromise = null;
+    }
 };
 
 export const getLoginId = () => {

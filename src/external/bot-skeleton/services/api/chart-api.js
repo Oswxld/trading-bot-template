@@ -1,54 +1,22 @@
-import { isAdminTestActive } from '@/services/admin-test-kit';
 import { generateDerivApiInstance } from './appId';
 
 class ChartAPI {
     api;
     chart_active_symbols = null; // Separate variable for chart-specific symbols
 
-    onsocketclose() {
-        this.reconnectIfNotConnected();
-    }
-
-    init = async (force_create_connection = false) => {
-        if (isAdminTestActive()) {
-            // ChartAPI and APIBase share the same local-only mock transport.
-            // A chart refresh must never disconnect the trading session.
-            // APIBase alone owns simulator reconnections.
-            this.api = await generateDerivApiInstance();
-            this.getTime();
-            return;
-        }
-        if (!this.api || force_create_connection) {
-            if (this.api?.connection) {
-                this.api.disconnect();
-                this.api.connection.removeEventListener('close', this.onsocketclose.bind(this));
-            }
-            this.api = await generateDerivApiInstance();
-            this.api?.connection.addEventListener('close', this.onsocketclose.bind(this));
-
-            // Intercept the send method to filter active_symbols responses for chart
-            // this.interceptApiCalls();
-
-            // Force inject symbols after a short delay to ensure api_base is ready
-            // this.forceInjectSymbols();
-        }
+    // APIBase owns the shared socket. A chart must never race its reconnect
+    // or disconnect a replacement session when the old socket closes.
+    init = async (_force = false, sharedApi) => {
+        this.api = sharedApi || await generateDerivApiInstance();
         this.getTime();
     };
 
     getTime() {
         if (!this.time_interval) {
             this.time_interval = setInterval(() => {
-                // A temporarily closed simulator is recovered by APIBase.
-                if (isAdminTestActive() && this.api?.connection?.readyState !== 1) return;
-                this.api.send({ time: 1 });
+                if (this.api?.connection?.readyState !== 1) return;
+                Promise.resolve(this.api.send({ time: 1 })).catch(() => undefined);
             }, 30000);
-        }
-    }
-
-    reconnectIfNotConnected = () => {
-        if (isAdminTestActive()) return; // APIBase is the sole simulator owner.
-        if (this.api?.connection?.readyState && this.api?.connection?.readyState > 1) {
-            this.init(true);
         }
     };
 

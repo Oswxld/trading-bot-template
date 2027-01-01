@@ -10,13 +10,15 @@ import {
     isAdminTestTransportReady,
     isAdminTestSessionReady,
 } from '@/services/admin-test-kit';
-import { TAuthData } from '@/types/api-types';
+import { TAccount, TAuthData } from '@/types/api-types';
 import { clearAuthData } from '@/utils/auth-utils';
 import { handleBackendError, isBackendError } from '@/utils/error-handler';
 import { activeSymbolsProcessorService } from '../../../../services/active-symbols-processor.service';
 import { observer as globalObserver } from '../../utils/observer';
 import { doUntilDone, socket_state } from '../tradeEngine/utils/helpers';
 import {
+    account_list$,
+    authData$,
     CONNECTION_STATUS,
     setAccountList,
     setAuthData,
@@ -27,6 +29,7 @@ import {
 import ApiHelpers from './api-helpers';
 import { generateDerivApiInstance, V2GetActiveAccountId } from './appId';
 import chart_api from './chart-api';
+import { startLiveAccountStreams } from './live-account-streams';
 
 type CurrentSubscription = {
     id: string;
@@ -43,7 +46,7 @@ type TApiBaseApi = {
         addEventListener: (event: string, callback: () => void) => void;
         removeEventListener: (event: string, callback: () => void) => void;
     };
-    send: (data: unknown) => void;
+    send: (data: unknown) => Promise<any>;
     disconnect: () => void;
     authorize: (token: string) => Promise<{ authorize: TAuthData; error: unknown }>;
 
@@ -52,7 +55,7 @@ type TApiBaseApi = {
             unsubscribe: () => void;
         };
     };
-} & ReturnType<typeof generateDerivApiInstance>;
+} & Awaited<ReturnType<typeof generateDerivApiInstance>>;
 
 class APIBase {
     api: TApiBaseApi | null = null;
@@ -71,6 +74,10 @@ class APIBase {
     active_symbols_promise: Promise<any[] | undefined> | null = null;
     common_store: CommonStore | undefined;
     reconnection_attempts: number = 0;
+    private initializing?: { account: string | null; task: Promise<void> };
+    private readonly handleOpen = () => this.onsocketopen();
+    private readonly handleClose = () => this.onsocketclose();
+    private liveStreams?: ReturnType<typeof startLiveAccountStreams>;
     private reconnecting_local_simulator = false;
     private local_simulation_recovery: Promise<boolean> | null = null;
     private local_simulation_authorization: Promise<any> | null = null;
@@ -81,14 +88,15 @@ class APIBase {
     private readonly MAX_RECONNECTION_ATTEMPTS = 5; // Maximum number of reconnection attempts before session reset
 
     unsubscribeAllSubscriptions = () => {
-        this.current_auth_subscriptions?.forEach(subscription_promise => {
-            subscription_promise.then(({ subscription }) => {
-                if (subscription?.id) {
-                    this.api?.send({
-                        forget: subscription.id,
-                    });
+        this.liveStreams?.stop();
+        this.liveStreams = undefined;
+        const owner = this.api;
+        this.current_auth_subscriptions.forEach(promise => {
+            void promise.then(({ subscription }) => {
+                if (subscription?.id && owner?.connection.readyState === 1) {
+                    return owner.send({ forget: subscription.id });
                 }
-            });
+            }).catch(() => undefined);
         });
         this.current_auth_subscriptions = [];
     };
@@ -162,54 +170,55 @@ class APIBase {
     }
 
     onsocketclose() {
+        this.unsubscribeAllSubscriptions();
+        this.is_authorized = false;
         setConnectionStatus(CONNECTION_STATUS.CLOSED);
         this.reconnectIfNotConnected();
     }
 
-    async init(force_create_connection = false) {
+    async init(force_create_connection = false): Promise<void> {
+        // The access gate authenticates before AppRoot mounts. Mounting a second
+        // consumer must not forget the streams or disable an already enabled Run.
+        const account = getAccountId();
+        if (this.initializing) {
+            if (this.initializing.account === account) return this.initializing.task;
+            await this.initializing.task.catch(() => undefined);
+            return this.init(true);
+        }
+        const state = this.api?.connection.readyState;
+        if (!force_create_connection && (state === 0 || state === 1)) return;
+
+        const task = this.openConnection(force_create_connection);
+        this.initializing = { account, task };
+        try {
+            await task;
+        } finally {
+            if (this.initializing?.task === task) this.initializing = undefined;
+        }
+    }
+
+    private async openConnection(force_create_connection: boolean) {
         this.toggleRunButton(true);
+        if (!force_create_connection) this.reconnection_attempts = 0;
 
-        if (this.api) {
+        if (this.api?.connection) {
             this.unsubscribeAllSubscriptions();
+            this.api.connection.removeEventListener('open', this.handleOpen);
+            this.api.connection.removeEventListener('close', this.handleClose);
+            ApiHelpers.disposeInstance();
+            setConnectionStatus(CONNECTION_STATUS.CLOSED);
+            this.api.disconnect();
         }
 
-        // Reset reconnection attempts counter on successful connection initialization
-        if (!force_create_connection) {
-            this.reconnection_attempts = 0;
-        }
-
-        if (!this.api || this.api?.connection.readyState !== 1 || force_create_connection) {
-            if (this.api?.connection) {
-                ApiHelpers.disposeInstance();
-                setConnectionStatus(CONNECTION_STATUS.CLOSED);
-                this.api.disconnect();
-                this.api.connection.removeEventListener('open', this.onsocketopen.bind(this));
-                this.api.connection.removeEventListener('close', this.onsocketclose.bind(this));
-            }
-
-            this.api = await generateDerivApiInstance();
-            if (isAdminTestActive()) {
-                // A new local connection has no subscriptions or authorization.
-                // Never let stale state from the replaced simulator satisfy
-                // isAdminTestSessionReady() before reauthorization.
-                this.is_authorized = false;
-                this.account_info = {};
-                setIsAuthorized(false);
-            }
-
-            this.api?.connection.addEventListener('open', this.onsocketopen.bind(this));
-            this.api?.connection.addEventListener('close', this.onsocketclose.bind(this));
-
-            // Store the current account ID used for this WebSocket connection
-            // This will be used to check if we need to regenerate the connection when the tab becomes active
-            const currentClientStore = globalObserver.getState('client.store');
-            if (currentClientStore) {
-                const active_login_id = getAccountId();
-                if (active_login_id) {
-                    currentClientStore.setWebSocketLoginId(active_login_id);
-                }
-            }
-        }
+        this.is_authorized = false;
+        this.account_info = {};
+        if (isAdminTestActive()) setIsAuthorized(false);
+        this.api = await generateDerivApiInstance();
+        this.api.connection.addEventListener('open', this.handleOpen);
+        this.api.connection.addEventListener('close', this.handleClose);
+        const activeLoginId = getAccountId();
+        if (activeLoginId) globalObserver.getState('client.store')?.setWebSocketLoginId(activeLoginId);
+        if (this.api.connection.readyState === 1) this.onsocketopen();
 
         const hasAccountID = V2GetActiveAccountId();
 
@@ -222,7 +231,7 @@ class APIBase {
         if (this.time_interval) clearInterval(this.time_interval);
         this.time_interval = null;
 
-        chart_api.init(force_create_connection);
+        chart_api.init(force_create_connection, this.api);
     }
 
     getConnectionStatus() {
@@ -319,6 +328,7 @@ class APIBase {
             return;
         }
 
+        if (this.initializing) return;
         if (this.api?.connection?.readyState && this.api?.connection?.readyState > 1) {
             this.reconnection_attempts += 1;
 
@@ -338,7 +348,7 @@ class APIBase {
                 localStorage.removeItem('clientAccounts');
             }
 
-            this.init(true);
+            void this.init(true).catch(() => console.warn('[Deriv] Account reconnect failed.'));
         }
     };
 
@@ -364,11 +374,14 @@ class APIBase {
         const purchaseApi = this.api;
         const purchaseSocket = purchaseApi.connection;
         const purchaseAccount = getAccountId() || '';
+        const current = () => this.api === purchaseApi && purchaseApi.connection === purchaseSocket &&
+            purchaseSocket.readyState === 1 && (getAccountId() || '') === purchaseAccount;
         this.account_id = purchaseAccount;
         setIsAuthorizing(true);
 
         try {
-            const { balance, error } = await this.api.balance();
+            const { balance, error } = await purchaseApi.balance();
+            if (!current()) return;
 
             if (error) {
                 const errorMessage = isBackendError(error)
@@ -388,6 +401,7 @@ class APIBase {
             if (liveAccount && (
                 brokerBalance === null ||
                 !authorizedLoginId ||
+                (balance?.account_id != null && String(balance.account_id) !== authorizedLoginId) ||
                 (balance?.loginid && this.account_id && balance.loginid !== this.account_id)
             )) {
                 throw new Error('Deriv did not return a valid balance for the selected account.');
@@ -507,8 +521,13 @@ class APIBase {
             } else {
                 this.active_symbols_promise = this.getActiveSymbols();
             }
-            this.subscribe();
+            if (liveAccount) {
+                this.attachLiveStreams(purchaseApi, authorizedLoginId);
+            } else {
+                void this.subscribe().catch(() => console.warn('Simulator subscriptions unavailable.'));
+            }
         } catch (e) {
+            if (!current()) return;
             this.is_authorized = false;
             // A transient error in the local in-memory test transport is
             // not an OAuth failure. Never erase the selected fake account.
@@ -516,8 +535,55 @@ class APIBase {
             setIsAuthorized(false);
             globalObserver.emit('Error', e);
         } finally {
-            setIsAuthorizing(false);
+            if (this.api === purchaseApi) setIsAuthorizing(false);
         }
+    }
+
+    private attachLiveStreams(api: TApiBaseApi, account: string) {
+        if (this.liveStreams) return;
+        const socket = api.connection;
+        const currency = authData$.value?.currency || '';
+        this.liveStreams = startLiveAccountStreams({
+            account,
+            currency,
+            current: () => this.api === api && api.connection === socket && socket.readyState === 1 &&
+                this.is_authorized && this.account_id === account && !isAdminTestActive() &&
+                localStorage.getItem('active_loginid') === account && authData$.value?.loginid === account,
+            send: request => api.send(request),
+            listen: receive => api.onMessage().subscribe((event: any) => receive(event?.data ?? event)),
+            publish: balance => {
+                const auth = authData$.value;
+                if (!auth || auth.loginid !== account) return;
+                const accounts = (account_list$.value ?? []).map(row =>
+                    row.loginid === account ? { ...row, balance } : row
+                );
+                this.account_info = { ...this.account_info, balance };
+                const client = globalObserver.getState('client.store');
+                if (client?.loginid === account) client.setBalance(String(balance));
+                setAccountList(accounts);
+                setAuthData({ ...auth, balance, account_list: accounts });
+            },
+        });
+    }
+
+    // Capture the socket and balance version before fetching the menu. An older
+    // response may refresh inactive accounts, but cannot roll back a live fill.
+    beginAccountRefresh() {
+        const streams = this.liveStreams;
+        const revision = streams?.revision;
+        const account = this.account_id;
+        return (accounts: TAccount[]) => {
+            if (!streams || this.liveStreams !== streams || !this.is_authorized ||
+                this.api?.connection.readyState !== 1 || account !== getAccountId() ||
+                authData$.value?.loginid !== account || isAdminTestActive()) return;
+            const selected = account_list$.value?.find(row => row.loginid === account);
+            if (!selected) return;
+            const fresh = accounts.find(row => row.loginid === account);
+            setAccountList(accounts.some(row => row.loginid === account)
+                ? accounts.map(row => row.loginid === account ? selected : row)
+                : [selected, ...accounts]);
+            if (fresh && streams.revision === revision) streams.acceptBalance(fresh);
+        };
     }
 
     async subscribe() {

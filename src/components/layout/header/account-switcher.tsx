@@ -4,7 +4,6 @@ import { observer } from 'mobx-react-lite';
 import { addComma, getCurrencyDisplayCode, getDecimalPlaces } from '@/components/shared';
 import Text from '@/components/shared_ui/text';
 import { api_base } from '@/external/bot-skeleton/services/api/api-base';
-import { setAccountList } from '@/external/bot-skeleton/services/api/observables/connection-status-stream';
 import { useApiBase } from '@/hooks/useApiBase';
 import { useStore } from '@/hooks/useStore';
 import { isAdminTestActive, switchAdminTestAccount } from '@/services/admin-test-kit';
@@ -50,20 +49,22 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
         const info = OAuthTokenExchangeService.getAuthInfo();
         if (!info?.access_token) return;
         const originalAccountId = localStorage.getItem('active_loginid');
+        const applyRefresh = api_base.beginAccountRefresh();
         let cancelled = false;
         void DerivWSAccountsService.fetchAccountsList(info.access_token)
             .then(accounts => {
                 if (cancelled || isAdminTestActive() ||
                     localStorage.getItem('active_loginid') !== originalAccountId) return;
                 const refreshed = accounts
-                    .filter(account => !account.status || account.status === 'active')
+                    .filter(account => (!account.status || account.status === 'active') &&
+                        parseFiniteBalance(account.balance) !== null)
                     .map(account => ({
                         loginid: account.account_id,
                         balance: parseFiniteBalance(account.balance) ?? 0,
                         currency: account.currency || 'USD',
                         is_virtual: account.account_type === 'demo' ? 1 : 0,
                     }));
-                if (refreshed.length) setAccountList(refreshed);
+                if (refreshed.length) applyRefresh(refreshed);
             })
             .catch(error => console.warn('[DerivWS] Could not refresh account balances:', error));
         return () => { cancelled = true; };

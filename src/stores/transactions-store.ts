@@ -174,7 +174,8 @@ export default class TransactionsStore {
             ...prior,
             ...data,
             is_completed,
-            settlement_delayed: false,
+            // A late open frame must not hide the manual recovery action.
+            settlement_delayed: !is_completed && !!prior?.settlement_delayed,
             has_update: !!prior || is_completed || data.current_spot != null || floating != null,
             floating_profit: is_completed ? undefined : floating,
             run_id: prior?.run_id ?? this.root_store.run_panel.run_id,

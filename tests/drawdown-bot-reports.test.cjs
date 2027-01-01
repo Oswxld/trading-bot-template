@@ -31,6 +31,9 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
                 sequence++;
                 return { buy: { contract_id: 100 + sequence, transaction_id: 200 + sequence, buy_price: 0.35 } };
             }
+            if (payload.profit_table === 1) {
+                return { req_id: payload.req_id, profit_table: { transactions: await api.history?.(payload) ?? [] } };
+            }
             assert.equal(payload.proposal_open_contract, 1);
             return { req_id: payload.req_id, proposal_open_contract: await api.read(payload) };
         },
@@ -527,4 +530,184 @@ test('no purchase, price or outcome is invented for a sparse broker event', asyn
     assert.match(f.card(), /Floating P\/L<\/dt><dd>—/);
     assert.equal(f.sent.length, 1);
     f.close();
+});
+
+const historical = { contract_id: 101, transaction_id: '201', contract_type: 'CALL', underlying_symbol: 'R_100',
+    buy_price: '0.35', sell_price: '0', payout: .67, sell_time: 1760000010, purchase_time: 1760000000 };
+
+test('a final price and verified buy settle once even when the sale ID is absent', async () => {
+    const f = fixture();
+    await f.buy();
+    f.contract({ ...f.closed, transaction_ids: { buy: 201 } });
+    await tick();
+    assert.equal(f.totals.length, 1);
+    assert.equal(f.totals[0].transaction_ids.sell, undefined);
+    f.contract();
+    assert.equal(f.totals.length, 1);
+    assert.match(f.card(), /Settled.*0.32/);
+    assert.equal(f.sent.length, 1);
+});
+
+test('Moving Average recovers an expired trade with a null sell price from closed history only', async () => {
+    const f = fixture();
+    await f.buy();
+    f.api.read = () => ({ ...f.closed, transaction_ids: { buy: 201 }, status: 'lost', profit: '-0.35', sell_price: null });
+    f.contract(f.api.read());
+    await tick();
+    assert.match(f.html(), /Pending|Check status/);
+    assert.equal(f.totals.length, 0);
+    f.api.history = () => [{ ...historical, contract_id: 100 }, historical];
+    await f.fire();
+    assert.equal(f.transactions.statistics.total_profit, -.35);
+    assert.equal(f.transactions.statistics.total_payout, 0);
+    assert.match(f.card(), /Settled.*-0.35/);
+    assert.doesNotMatch(f.html(), /Pending/);
+    f.contract({ ...f.closed, status: 'lost', profit: '-0.35', sell_price: 0 });
+    await tick();
+    assert.equal(f.totals.length, 1);
+    assert.equal(f.timers.size, 0);
+    assert.deepEqual(f.sent.map(p => p.buy ? 'buy' : p.profit_table ? 'history' : 'status'), ['buy', 'status', 'history']);
+});
+
+test('reopening a pending report recovers a win without starting the bot', async () => {
+    const cache = {};
+    const old = fixture({ cache });
+    await old.buy();
+    old.close();
+    const f = fixture({ cache });
+    f.api.read = () => { throw Error('Contract unavailable'); };
+    f.api.history = () => [{ ...historical, sell_price: '0.67' }];
+    await f.fire();
+    assert.equal(f.transactions.statistics.total_profit, .32);
+    assert.equal(f.totals.length, 0);
+    assert.ok(f.sent.every(p => p.proposal_open_contract || p.profit_table));
+    assert.equal(fixture({ cache }).timers.size, 0);
+});
+
+test('history rejects conflicting, incomplete and open records, with an early retry option', async () => {
+    const f = fixture();
+    await f.buy();
+    f.api.read = () => null;
+    f.api.history = () => [{ transaction_id: 999 }, { contract_id: 102 }, { account_id: 'D' }, { currency: 'KES' },
+        { buy_price: .36 }, { sell_price: null }, { sell_price: -1 }, { sell_price: '' }, { status: 'open' },
+        { sell_time: 0 }, { sell_time: 1759000000 }, { underlying_symbol: 'R_10' }, { contract_type: 'PUT' },
+        { is_sold: 0 }, { profit: .32 }].map(p => ({ ...historical, ...p }));
+    await f.fire();
+    await f.fire();
+    assert.ok(f.sent.some(p => p.profit_table));
+    assert.equal(f.totals.length, 0);
+    assert.match(f.card(), /Settlement delayed.*Check status/);
+    assert.equal(f.transactions.statistics.number_of_runs, 0);
+});
+
+test('late history cannot settle a cleared, disconnected or already resolved receipt', async () => {
+    for (const change of [f => f.change('D'), f => f.transactions.clear(), f => f.close(), f => f.contract()]) {
+        const f = fixture();
+        await f.buy();
+        f.api.read = () => null;
+        f.api.history = () => { change(f); return [historical]; };
+        await f.fire();
+        assert.ok(f.sent.some(p => p.profit_table));
+        assert.equal(f.timers.size, 0);
+        assert.ok(f.totals.every(c => c.profit === .32));
+        assert.equal(f.transactions.statistics.lost_contracts, 0);
+    }
+});
+
+test('open ticks cannot postpone the check triggered by a sale', async () => {
+    const f = fixture();
+    await f.buy();
+    f.api.read = () => ({ contract_id: 101, is_sold: 0, status: 'open' });
+    f.api.history = () => [historical];
+    f.sell();
+    f.contract(f.api.read());
+    await tick();
+    assert.equal([...f.timers.values()][0].delay, 350);
+    await f.fire();
+    assert.equal(f.totals.length, 1);
+    assert.equal(f.transactions.statistics.lost_contracts, 1);
+});
+
+test('after logout and login, look up a closed trade by either reference without a purchase or report mutation', async () => {
+    for (const reference of ['101', '201']) {
+        const f = fixture({ paired: true });
+        assert.doesNotMatch(f.card(), /Find a closed trade/);
+        f.panel.is_running = false;
+        for (const desktop of [true, false]) assert.match(f.card(desktop), /Find a closed trade.*Check history/);
+        assert.equal(f.sent.length, 0);
+        f.api.history = () => [historical];
+        const results = [];
+        f.bus.emit('bot.lookup_closed', { owner: 'R', reference, respond: r => results.push(r) });
+        await tick();
+        assert.deepEqual(results.map(r => r.state), ['loading', 'settled']);
+        assert.equal(results[1].contractId, 101);
+        assert.equal(results[1].buyId, 201);
+        assert.equal(results[1].profit, -.35);
+        assert.equal(results[1].returned, 0);
+        assert.equal(f.sent.length, 1);
+        assert.equal(f.sent[0].profit_table, 1);
+        assert.equal(f.sent[0].limit, 500);
+        assert.equal(f.totals.length, 0);
+        assert.equal(f.transactions.transactions.length, 0);
+        assert.equal(f.timers.size, 0);
+    }
+});
+
+test('lookup ignores invalid requests and withholds ambiguous, stale and unavailable results', async () => {
+    const f = fixture({ paired: true });
+    const results = [];
+    const search = async (reference = '201', owner = 'R') => {
+        f.bus.emit('bot.lookup_closed', { owner, reference, respond: row => results.push(row.state) });
+        await tick();
+    };
+    await search('201', 'D');
+    await search('-2');
+    await search('9007199254740992');
+    assert.equal(f.sent.length, 0);
+    await search();
+    assert.equal(results.at(-1), 'missing');
+    for (const history of [
+        () => [historical, { ...historical, contract_id: 201, transaction_id: 999 }],
+        () => [{ ...historical, accountID: 'D' }],
+        () => [{ ...historical, sell_price: null }],
+        () => { throw Error('Unavailable'); },
+        () => { f.change('D'); return [historical]; },
+    ]) {
+        f.api.history = history;
+        await search();
+        assert.equal(results.at(-1), 'unavailable');
+    }
+    assert.ok(!results.includes('settled'));
+    assert.equal(f.transactions.transactions.length, 0);
+    assert.ok(f.sent.every(row => row.profit_table));
+});
+
+test('a stale open reply is reconciled on the third check even with no sale message', async () => {
+    const f = fixture();
+    await f.buy();
+    f.api.read = () => ({ contract_id: '101', is_sold: '0', status: 'open' });
+    f.api.history = () => [{ ...historical, sell_price: '0.67' }];
+    for (let i = 0; i < 3; i++) await f.fire();
+    assert.equal(f.totals.length, 1);
+    assert.equal(f.transactions.statistics.total_profit, .32);
+    assert.equal(f.sent.filter(p => p.profit_table).length, 1);
+    assert.equal(f.timers.size, 0);
+});
+
+test('a late open tick keeps the manual check available until a verified result arrives', async () => {
+    const f = fixture();
+    await f.buy();
+    f.api.read = () => null;
+    await f.fire();
+    await f.fire();
+    f.contract({ contract_id: 101, is_sold: 0, status: 'open', profit: 0 });
+    await tick();
+    assert.match(f.html(), /Check status/);
+    assert.match(f.card(), /Settlement delayed/);
+    f.api.history = () => [historical];
+    f.bus.emit('bot.retry_status', 101);
+    await f.fire();
+    assert.doesNotMatch(f.html(), /Check status/);
+    assert.match(f.card(), /Settled.*-0.35/);
+    assert.equal(f.sent.filter(p => p.buy).length, 1);
 });

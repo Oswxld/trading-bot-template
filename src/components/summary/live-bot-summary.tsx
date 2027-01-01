@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { observer } from 'mobx-react-lite';
 import { getCardLabels, getCurrentTick } from '@/components/shared';
 import ContractCard from '../shared_ui/contract-card';
@@ -13,18 +14,80 @@ const finite = (raw: unknown) =>
     (typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '')) && Number.isFinite(Number(raw))
         ? Number(raw) : undefined;
 
+type LookupResult = { state: 'loading' | 'unavailable' | 'missing' } | {
+    state: 'settled';
+    contractId: number;
+    buyId: number;
+    stake: number;
+    returned: number;
+    profit: number;
+};
+
+const ClosedTradeLookup = ({ account }: { account: string }) => {
+    const [reference, setReference] = useState('');
+    const [result, setResult] = useState<LookupResult>();
+    const loading = result?.state === 'loading';
+    const valid = /^[1-9]\d{0,15}$/.test(reference) && Number.isSafeInteger(Number(reference));
+    return (
+        <details className='bot-live-summary__lookup'>
+            <summary>{localize('Find a closed trade')}</summary>
+            <p>{localize('Search the last 500 closed trades on this account. This does not start the bot.')}</p>
+            <form onSubmit={event => {
+                event.preventDefault();
+                if (!valid || loading) return;
+                // The selected connection acknowledges immediately if it is available.
+                setResult({ state: 'unavailable' });
+                botObserver.emit('bot.lookup_closed', { owner: account, reference, respond: setResult });
+            }}>
+                <label>
+                    {localize('Buy reference or contract ID')}
+                    <input type='text' inputMode='numeric' autoComplete='off' value={reference}
+                        disabled={loading} onChange={event => {
+                            setReference(event.target.value.trim());
+                            setResult(undefined);
+                        }} />
+                </label>
+                <button type='submit' disabled={!valid || loading}>{localize('Check history')}</button>
+            </form>
+            <div role='status'>
+                {loading && localize('Checking history…')}
+                {result?.state === 'unavailable' && localize('Could not verify this trade. Check your Deriv statement.')}
+                {result?.state === 'missing' && localize('No match in recent closed trades. Check your Deriv statement.')}
+                {result?.state === 'settled' && (
+                    <>
+                        <strong>{localize('Settled')} · #{result.contractId}</strong>
+                        <div>{localize('Buy reference')} · {result.buyId}</div>
+                        <dl className='bot-live-summary__values'>
+                            <div><dt>{localize('Stake')}</dt><dd>{result.stake}</dd></div>
+                            <div><dt>{localize('Payout')}</dt><dd>{result.returned}</dd></div>
+                            <div><dt>{localize('Final P/L')}</dt><dd>{result.profit}</dd></div>
+                        </dl>
+                    </>
+                )}
+            </div>
+        </details>
+    );
+};
+
 // A view of the receipt owned by the account connection. Mounting this tab
 // never starts a subscription, changes the bot stage or starts a purchase.
 const LiveBotSummary = observer(() => {
     const { transactions, run_panel, summary_card, common } = useStore();
     const trade = transactions.latest_bot_contract;
     const { is_running, contract_stage } = run_panel;
+    const account = transactions.active_report_account;
+    const lookup = !is_running && account ? <ClosedTradeLookup key={account} account={account} /> : null;
     const buying = is_running && contract_stage === contract_stages.PURCHASE_SENT;
     if (!trade || (buying && trade.is_completed)) {
         const message = buying ? localize('Waiting for purchase confirmation')
             : is_running ? localize('Bot running · Waiting for an entry signal')
             : localize('Run your bot to see its trades here.');
-        return <div className='bot-live-summary bot-live-summary--waiting' role='status'>{message}</div>;
+        return (
+            <div className='bot-live-summary bot-live-summary--waiting'>
+                <div role='status'>{message}</div>
+                {lookup}
+            </div>
+        );
     }
 
     const done = !!trade.is_completed;
@@ -109,6 +172,7 @@ const LiveBotSummary = observer(() => {
                     {localize('Check status')}
                 </button>
             )}
+            {lookup}
         </section>
     );
 });

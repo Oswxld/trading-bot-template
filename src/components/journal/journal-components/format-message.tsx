@@ -8,6 +8,8 @@ import { TFormatMessageProps } from '../journal.types';
 const FormatMessage = ({ logType, className, extra }: TFormatMessageProps) => {
     const getLogMessage = () => {
         switch (logType) {
+            case 'bot.execution':
+                return extra.execution;
             case LogTypes.LOAD_BLOCK: {
                 return localize('Blocks are loaded successfully');
             }

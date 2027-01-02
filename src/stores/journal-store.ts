@@ -17,6 +17,7 @@ import { TAccountList } from './client-store';
 import RootStore from './root-store';
 
 type TExtra = {
+    execution?: string;
     current_currency?: string;
     currency?: string;
     profit?: number;
@@ -82,6 +83,7 @@ export default class JournalStore {
             filters: observable.shallow,
             unfiltered_messages: observable.shallow,
             toggleFilterDialog: action.bound,
+            recordExecution: action.bound,
             onLogSuccess: action.bound,
             onError: action.bound,
             onNotify: action.bound,
@@ -103,6 +105,7 @@ export default class JournalStore {
     }
 
     JOURNAL_CACHE = 'journal_cache';
+    private loadedAccount = '';
 
     is_filter_dialog_visible = false;
 
@@ -119,6 +122,7 @@ export default class JournalStore {
         const loginid = isAdminTestActive()
             ? localStorage.getItem('active_loginid') || client.loginid
             : client.loginid;
+        this.loadedAccount = loginid || '';
         this.journal_filters = getSetting('journal_filter') ?? this.filters.map(filter => filter.id);
         this.unfiltered_messages = getStoredItemsByUser(this.JOURNAL_CACHE, loginid, []);
     }
@@ -136,6 +140,25 @@ export default class JournalStore {
 
     toggleFilterDialog() {
         this.is_filter_dialog_visible = !this.is_filter_dialog_visible;
+    }
+
+    // A background settlement belongs to its original account, even when
+    // the visible journal has switched or the run panel has unmounted.
+    recordExecution(account: string, execution: string) {
+        if (!account || isAdminTestActive()) return;
+        const now = this.getServerTime();
+        const item = {
+            date: formatDate(now), time: formatDate(now, 'HH:mm:ss.SSS [GMT]'),
+            message: 'bot.execution', message_type: MessageTypes.SUCCESS,
+            unique_id: uuidv4(), extra: { execution },
+        };
+        if (this.loadedAccount === account && this.core.client.loginid === account) {
+            this.unfiltered_messages = [item, ...this.unfiltered_messages].slice(0, 5000);
+        } else {
+            const stored = getStoredItemsByKey(this.JOURNAL_CACHE, {});
+            stored[account] = [item, ...(stored[account] || [])].slice(0, 5000);
+            setStoredItemsByKey(this.JOURNAL_CACHE, stored);
+        }
     }
 
     onLogSuccess(message: TlogSuccess) {
@@ -347,7 +370,7 @@ export default class JournalStore {
                 const account = isAdminTestActive()
                     ? localStorage.getItem('active_loginid') || client.loginid
                     : client.loginid;
-                if (!account) return;
+                if (!account || account !== this.loadedAccount) return;
                 stored_journals[account] = unfiltered_messages?.slice(0, 5000);
                 setStoredItemsByKey(this.JOURNAL_CACHE, stored_journals);
             }
@@ -357,13 +380,21 @@ export default class JournalStore {
         const disposeJournalMessageListener = reaction(
             () => client?.loginid,
             async loginid => {
+                // Switch visible rows immediately. The account list can arrive
+                // later than the socket, especially after a reconnect.
+                if (!isAdminTestActive()) {
+                    this.loadedAccount = loginid || '';
+                    this.unfiltered_messages = loginid ? getStoredItemsByUser(this.JOURNAL_CACHE, loginid, []) : [];
+                }
+                if (!loginid) return;
                 await when(() => {
                     const has_account = client.account_list?.find(
                         (account: TAccountList[number]) => account.loginid === loginid
                     );
                     return !!has_account;
                 });
-                this.unfiltered_messages = getStoredItemsByUser(this.JOURNAL_CACHE, loginid, []);
+                if (loginid !== client.loginid) return;
+                if (isAdminTestActive()) this.restoreStoredJournals();
                 if (this.unfiltered_messages.length === 0) {
                     this.pushMessage(LogTypes.WELCOME, MessageTypes.SUCCESS, 'journal__text');
                 } else if (this.unfiltered_messages.length > 0) {

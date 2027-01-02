@@ -7,6 +7,8 @@ import { Localize, localize } from '@deriv-com/translations';
 import Button from '../shared_ui/button';
 import Popover from '../shared_ui/popover';
 
+const escapeCell = (cell: string) => /[",\r\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell;
+
 type TDownloadProps = {
     tab: string;
 };
@@ -54,7 +56,6 @@ const Download = observer(({ tab }: TDownloadProps) => {
             ]);
         });
 
-        const escapeCell = (cell: string) => /[",\r\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell;
         const content = items.map(row => row.map(escapeCell).join(',')).join('\n');
         downloadFile(localize('Transactions'), content);
     };
@@ -64,13 +65,15 @@ const Download = observer(({ tab }: TDownloadProps) => {
 
         filtered_messages.map(item => {
             let array_message;
-            if (item.message_type !== 'success') {
+            if (item.message === 'bot.execution') {
+                array_message = item.extra?.execution;
+            } else if (item.message_type !== 'success') {
                 const message = item.message;
                 array_message = typeof message === 'string' ? message : JSON.stringify(message);
             } else {
                 array_message = getSuccessJournalMessage(item.message.toString(), {
                     ...item.extra,
-                    profit: String(item.extra?.profit || ''),
+                    profit: String(item.extra?.profit ?? ''),
                 });
             }
 
@@ -84,7 +87,7 @@ const Download = observer(({ tab }: TDownloadProps) => {
             const arr = [String(item.date || ''), String(item.time || ''), sanitizedMessage];
             items.push(arr);
         });
-        const content = items.map(e => e.join(',')).join('\n');
+        const content = items.map(row => row.map(escapeCell).join(',')).join('\n');
         downloadFile(localize('Journal'), content);
     };
 

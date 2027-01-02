@@ -8,7 +8,8 @@ import { TContractInfo } from '../components/summary/summary-card.types';
 import { transaction_elements } from '../constants/transactions';
 import { getStoredItemsByKey, setStoredItemsByKey } from '../utils/session-storage';
 import RootStore from './root-store';
-import { missingReportSpots, reportSpots } from './bot-report-spots';
+import { localize } from '@deriv-com/translations';
+import { missingReportSpots, reportSpots, transactionFields } from './bot-report-spots';
 
 type TReportContract = TContractInfo & {
     settlement_delayed?: boolean;
@@ -17,6 +18,11 @@ type TReportContract = TContractInfo & {
     report_duration?: number;
     report_unit?: 't' | 's' | 'm' | 'h' | 'd';
 };
+
+type Execution = { phase: 'signal' | 'request'; at: number; symbol?: string; type?: string };
+type Timing = { run: string; signal?: number; request?: number; confirmed?: number; settled?: number; id?: number };
+const elapsed = (start: number | undefined, end: number, label: string) =>
+    start != null && end >= start ? ` · ${label} ${Math.round(end - start)} ms` : '';
 
 type TTransaction = {
     type: string;
@@ -156,10 +162,74 @@ export default class TransactionsStore {
         else if (spots) this.root_store.summary_card.onBotContractEvent({ ...data, ...spots });
     }
 
+    // Monotonic times are local to this page. A restored contract has no
+    // measured latency until we observe another event in the same run.
+    private timing = new Map<string, Timing>();
+
+    private journal(account: string, detail: string) {
+        try {
+            this.root_store.journal?.recordExecution(account, detail);
+        } catch { /* A journal failure must not interrupt the trade. */ }
+    }
+
+    recordExecution(event: Execution, account: string) {
+        const run = this.root_store.run_panel.run_id;
+        const previous = this.timing.get(account);
+        const timing: Timing = previous?.run === run ? previous : { run };
+        const market = [event.symbol, event.type].filter(Boolean).join(' · ');
+        if (event.phase === 'signal') {
+            timing.signal = event.at;
+            timing.request = undefined;
+            this.journal(account, `${localize('Signal detected')} · ${market}`);
+        } else {
+            timing.request = event.at;
+            this.journal(account, `${localize('Purchase requested')} · ${market}` +
+                elapsed(timing.signal, event.at, localize('From signal')) +
+                elapsed(timing.settled, event.at, localize('From last settlement')));
+            timing.settled = undefined;
+        }
+        this.timing.set(account, timing);
+    }
+
+    private journalTrade(account: string, trade: TReportContract, prior?: TReportContract) {
+        const now = performance.now();
+        const previous = this.timing.get(account);
+        const timing = previous?.run === trade.run_id ? previous : undefined;
+        const id = `#${trade.contract_id}`;
+        const currency = trade.currency || '';
+        const fields = transactionFields(trade);
+        if (!prior) {
+            this.journal(account, `${localize('Purchase confirmed')} ${id} · ${localize('Buy ID')} ${trade.transaction_ids?.buy}` +
+                ` · ${trade.underlying_symbol || ''} · ${trade.contract_type || ''} · ${localize('Stake')} ${trade.buy_price} ${currency}` +
+                elapsed(timing?.request, now, localize('From request')));
+            if (timing) {
+                timing.id = trade.contract_id;
+                timing.confirmed = now;
+                timing.request = undefined;
+            }
+        }
+        const confirmed = timing?.id === trade.contract_id ? timing?.confirmed : undefined;
+        if (prior?.entry_spot == null && fields.entry != null) {
+            this.journal(account, `${localize('Entry confirmed')} ${id} · ${fields.entry}` +
+                (fields.entryTime ? ` · ${fields.entryTime}` : '') +
+                elapsed(confirmed, now, localize('From purchase confirmation')));
+        }
+        if (trade.is_completed && !prior?.is_completed) {
+            if (timing && timing.id === trade.contract_id) timing.settled = now;
+            this.journal(account, `${localize('Settlement confirmed')} ${id}` +
+                (trade.transaction_ids?.sell ? ` · ${localize('Sell ID')} ${trade.transaction_ids.sell}` : '') +
+                ` · ${localize('Entry')} ${fields.entry ?? '—'} · ${localize('Exit')} ${fields.exit ?? '—'}` +
+                (fields.exitTime ? ` · ${fields.exitTime}` : '') +
+                ` · ${localize('Payout')} ${trade.sell_price} ${currency} · ${localize('Final P/L')} ${trade.profit} ${currency}` +
+                elapsed(confirmed, now, localize('From purchase confirmation')));
+        }
+    }
+
     reportsFor(account: string) {
         const store = this;
         return {
             get transactions() { return store.elements[account] ?? []; },
+            recordExecution: (event: Execution) => store.recordExecution(event, account),
             pushTransaction: (data: TContractInfo) => store.pushTransaction(data, account),
             fillSettledSpots: (data: TContractInfo) => store.fillSettledSpots(data, account),
             markSettlementDelayed: (id: string) => store.markSettlementDelayed(id, account),
@@ -248,11 +318,12 @@ export default class TransactionsStore {
         this.elements = { ...this.elements };
         const firstEntry = prior?.entry_spot == null && spots.entry_spot != null;
         const firstEntryTime = prior?.entry_spot_time == null && spots.entry_spot_time != null;
+        if (!simulated && (!prior || is_completed || firstEntry)) this.journalTrade(current_account, contract, prior);
         if (!prior || is_completed || firstEntry || firstEntryTime) this.persist(current_account);
         return spots;
     }
 
-    // Only the account report changes. No engine, journal or settlement events.
+    // Late details never replay the settlement or advance the strategy.
     fillSettledSpots(data: TContractInfo, account = this.active_report_account) {
         if (!account || isAdminTestActive() || data.accountID !== account || !data.contract_id ||
             !data.transaction_ids?.buy || Number(data.is_sold) !== 1) return;
@@ -272,6 +343,9 @@ export default class TransactionsStore {
         };
         this.elements = { ...this.elements };
         this.persist(account);
+        const fields = transactionFields(row.data);
+        this.journal(account, `${localize('Trade details recovered')} #${prior.contract_id} · ` +
+            `${localize('Entry')} ${fields.entry ?? '—'} ${fields.entryTime} · ${localize('Exit')} ${fields.exit ?? '—'} ${fields.exitTime}`);
     }
 
     private persist(account: string) {
@@ -283,7 +357,8 @@ export default class TransactionsStore {
     markSettlementDelayed(id: string, account = this.active_report_account) {
         const row = this.elements[account]?.find(item => typeof item.data === 'object' &&
             String(item.data.contract_id) === id);
-        if (row && typeof row.data === 'object' && !row.data.is_completed) {
+        if (row && typeof row.data === 'object' && !row.data.is_completed && !row.data.settlement_delayed) {
+            this.journal(account, `${localize('Settlement delayed')} #${id}`);
             row.data = { ...row.data, settlement_delayed: true };
             this.elements = { ...this.elements };
         }
@@ -292,6 +367,7 @@ export default class TransactionsStore {
     clear() {
         const account = this.active_report_account;
         if (account) {
+            this.timing.delete(account);
             if (isAdminTestActive()) markAdminTestBotReportCleared(account);
             this.elements = { ...this.elements, [account]: [] };
             this.persist(account);

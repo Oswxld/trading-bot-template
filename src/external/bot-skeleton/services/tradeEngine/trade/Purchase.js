@@ -17,6 +17,17 @@ import { doUntilDone, getUUID, recoverFromError, tradeOptionToBuy } from '../uti
 import { purchaseSuccessful } from './state/actions';
 import { BEFORE_PURCHASE } from './state/constants';
 
+// Capture the Blockly purchase decision and the transport handoff. Reporting
+// must never delay dispatch, reject a buy or replay a strategy.
+function execution(owner, account, phase, type, symbol) {
+    const at = performance.now();
+    queueMicrotask(() => {
+        try {
+            globalObserver.emit('bot.execution', { owner, account, phase, type, symbol, at });
+        } catch { /* Journal availability is independent of execution. */ }
+    });
+}
+
 let delayIndex = 0;
 let purchase_reference;
 let nextStatusRequest = 90000000 + Math.floor(Math.random() * 1000000);
@@ -54,6 +65,7 @@ export default Engine =>
                 return Promise.reject(error);
             }
             if (this.masterPurchaseInFlight) return this.masterPurchaseInFlight;
+            if (!pending) execution(api_base.api, accountId, 'signal', contract_type, this.tradeOptions?.symbol);
             if (!routing.broadcast && !pending) return this.purchaseDirect(contract_type);
             const task = this.purchaseWithMasterRoute(contract_type, routing, pending)
                 .finally(() => { if (this.masterPurchaseInFlight === task) this.masterPurchaseInFlight = null; });
@@ -142,6 +154,7 @@ export default Engine =>
                             throw error;
                         }
                     }
+                    execution(api, accountId, 'request', contract_type, options.symbol);
                     response = await send();
                 } catch (error) {
                     // The transport exposes staleSignal only for an exact
@@ -251,6 +264,7 @@ export default Engine =>
                     sent = true;
                     // Elapsed time alone says nothing about execution. Keep the same
                     // buy in flight until its transport resolves or rejects.
+                    execution(owner, account.loginid, 'request', contract_type, options.symbol);
                     const reply = await owner.send(order);
                     if (reply?.error) throw reply;
                     const receipt = botReceipt(reply?.buy, account, options, contract_type);

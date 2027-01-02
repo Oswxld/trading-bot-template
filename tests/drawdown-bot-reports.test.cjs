@@ -13,7 +13,7 @@ const compiled = new Map();
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, paired = false } = {}) {
-    let selected = account, timerId = 0, sequence = 0;
+    let selected = account, timerId = 0, sequence = 0, elapsed = 0, journalId = 0;
     const listeners = new Set(), timers = new Map(), events = new Map(), sent = [], totals = [];
     const bus = {
         register(name, fn) { if (!events.has(name)) events.set(name, new Set()); events.get(name).add(fn); },
@@ -44,13 +44,15 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
     const blank = () => null;
     const imports = {
         '../../../../../pages/copy-trading/broadcast-session.mjs': { tradingRoute: () => ({}) },
+        uuid: { v4: () => String(++journalId) },
+        '../utils/settings': { getSetting: () => undefined },
         react: { ...React, default: React }, 'react/jsx-runtime': require('react/jsx-runtime'),
         classnames: { default: () => '' }, 'mobx-react-lite': { observer: fn => fn },
         mobx: { makeObservable() {}, reaction: () => () => {}, action: {}, observable: {}, computed: {} },
         '@/services/admin-test-kit': { isAdminTestActive: () => simulated },
-        '../utils/session-storage': { getStoredItemsByKey: (k, d) => structuredClone(cache[k] ?? d),
+        '../utils/session-storage': { getStoredItemsByUser: (k, id, d) => structuredClone(cache[k]?.[id] ?? d), getStoredItemsByKey: (k, d) => structuredClone(cache[k] ?? d),
             setStoredItemsByKey: (k, v) => cache[k] = structuredClone(v) },
-        '@/external/bot-skeleton': { observer: bus, LogTypes: {} },
+        '@/external/bot-skeleton': { observer: bus, LogTypes: {}, MessageTypes: { SUCCESS: 'success', ERROR: 'error', NOTIFY: 'notify' } },
         '@/components/shared': {
             formatDate: String, isEnded: c => !!c.is_sold, getIndicativePrice: c => Number(c.bid_price ?? c.sell_price),
             isAccumulatorContract: c => c === 'ACCU', isMultiplierContract: c => c === 'MULTUP',
@@ -88,7 +90,7 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
         }).outputText);
         const exports = {};
         vm.runInNewContext(compiled.get(path), {
-            exports, require: key => imports[key] ?? {}, console, localStorage: storage, queueMicrotask,
+            exports, require: key => imports[key] ?? {}, console, localStorage: storage, queueMicrotask, performance: { now: () => elapsed },
             setTimeout: (run, delay) => { timers.set(++timerId, { run, delay }); return timerId; },
             clearTimeout: id => timers.delete(id),
         }, { filename: path });
@@ -121,6 +123,8 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
     });
     const root = { run_panel: panel, dashboard: {}, ui: {}, common: { server_time: { unix: () => 100 } } };
     const client = { loginid: account };
+    const Journal = load('src/stores/journal-store.ts').default;
+    const journal = root.journal = new Journal(root, { client, common: { server_time: { get: () => elapsed } } });
     const transactions = new Store(root, { client });
     const SummaryStore = load('src/stores/summary-card-store.ts').default;
     const summary = root.summary_card = new SummaryStore(root, { client });
@@ -157,7 +161,19 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
         sell_price: '0.67', profit: '0.32', entry_spot: 125.7, exit_spot: 127.1 };
     api.read = () => closed;
     return {
-        engine, api, sent, close, transactions, timers, totals, closed, bus,
+        engine, api, sent, close, transactions, timers, totals, closed, bus, journal,
+        advance: ms => { elapsed += ms; },
+        entries: () => journal.filtered_messages.map(item => item.extra.execution).reverse(),
+        journalView: () => {
+            let csv;
+            imports['@/utils/download'] = { downloadFile: (_, content) => { csv = content; } };
+            const Download = load('src/components/download/download.tsx').default;
+            Download({ tab: 'journal' }).props.children.props.onClick();
+            const Format = load('src/components/journal/journal-components/format-message.tsx').default;
+            const html = journal.filtered_messages.map(row => renderToStaticMarkup(React.createElement(Format,
+                { logType: row.message, extra: row.extra }))).join('');
+            return { csv, html };
+        },
         label: imports['@/external/bot-skeleton'].getContractTypeName,
         receipt: imports['./bot-receipt'].botReceipt,
         panel, summary, stages,
@@ -1263,4 +1279,122 @@ test('a full contract card keeps the permanent market, valuation and timed progr
     for (const desktop of [true, false]) {
         assert.match(f.card(desktop), /20 seconds left.*R_100.*Stake.*0\.35.*Floating P\/L.*0\.05.*Potential payout.*0\.67.*Duration.*1 m.*Detailed #101/);
     }
+});
+
+test('Journal measures the decision, request, confirmation, entry, close and next request once', async () => {
+    const f = fixture();
+    const confirm = deferredPurchase(f);
+    const pending = f.buy();
+    assert.equal(f.buy(), pending);
+    f.advance(9);
+    await tick();
+    f.advance(126);
+    confirm();
+    await pending;
+    f.advance(420);
+    const entry = { contract_id: 101, is_sold: 0, entry_tick: '125.70', entry_tick_time: 1700000000 };
+    f.contract(entry);
+    f.contract(entry);
+    await tick();
+    f.advance(1000);
+    f.contract({ ...f.closed, entry_spot: '125.70', exit_spot: '127.10', exit_spot_time: 1700000001 });
+    f.contract();
+    await tick();
+    const entries = f.entries();
+    assert.equal(entries.length, 5);
+    assert.match(entries[0], /Signal detected.*R_100.*CALL/);
+    assert.match(entries[1], /Purchase requested.*From signal 9 ms/);
+    assert.match(entries[2], /Purchase confirmed #101.*Buy ID 201.*Stake 0.35 USD.*From request 126 ms/);
+    assert.match(entries[3], /Entry confirmed #101.*125\.70.*22:13:20 GMT.*420 ms/);
+    assert.match(entries[4], /Settlement confirmed #101.*301.*125\.70.*127\.10.*22:13:21 GMT.*0\.67 USD.*0\.32 USD.*1420 ms/);
+    const { csv, html } = f.journalView();
+    for (const detail of entries) {
+        assert.ok(csv.includes(detail));
+        assert.ok(html.includes(detail));
+    }
+    f.panel.is_running = true;
+    f.engine.state = { scope: 'BEFORE_PURCHASE', proposalsReady: true };
+    f.advance(32);
+    f.api.send = async () => ({ buy: { contract_id: 102, transaction_id: 202, buy_price: .35 } });
+    await f.buy();
+    assert.match(f.entries()[6], /From last settlement 32 ms/);
+    assert.equal(f.totals.length, 1);
+});
+
+test('Journal logs delayed settlement and recovered prices without a second result', async () => {
+    const f = fixture();
+    await f.buy();
+    f.transactions.markSettlementDelayed('101');
+    f.transactions.markSettlementDelayed('101');
+    f.api.read = () => null;
+    f.api.history = () => [historical];
+    await f.fire();
+    const late = { ...f.closed, status: 'lost', sell_price: 0, profit: -.35 };
+    f.contract(late);
+    f.contract(late);
+    await tick();
+    for (const phase of ['Settlement delayed', 'Settlement confirmed', 'Trade details recovered'])
+        assert.equal(f.entries().filter(x => x.startsWith(phase)).length, 1);
+    assert.match(f.entries().at(-1), /125\.7.*127\.1/);
+    assert.equal(f.totals.length, 1);
+});
+
+test('a stopped background settlement writes only to its own account Journal', async () => {
+    const cache = {};
+    const f = fixture({ paired: true, cache });
+    await f.buy();
+    f.engine.$scope.stopped = true;
+    f.change('D');
+    f.journal.restoreStoredJournals();
+    f.contract();
+    await tick();
+    assert.equal(f.entries().length, 0);
+    assert.equal(cache.journal_cache.D, undefined);
+    f.change('R');
+    f.journal.restoreStoredJournals();
+    assert.match(f.entries().at(-1), /Settlement confirmed #101/);
+    assert.equal(f.totals.length, 0);
+});
+
+test('a rejected order cannot produce a false Journal confirmation or settlement', async () => {
+    const f = fixture();
+    f.api.send = () => Promise.reject(new Error('network'));
+    await assert.rejects(f.buy());
+    assert.equal(f.entries().length, 2);
+    assert.match(f.entries()[1], /Purchase requested/);
+    assert.equal(f.totals.length, 0);
+});
+
+test('Journal failure cannot block a buy or replay the strategy', async () => {
+    const f = fixture();
+    f.journal.recordExecution = () => { throw new Error('unavailable'); };
+    await f.buy();
+    f.contract();
+    await tick();
+    assert.equal(f.sent.length, 1);
+    assert.equal(f.totals.length, 1);
+});
+
+test('restored orders settle without inventing a new buy or elapsed time', async () => {
+    const cache = {};
+    const original = fixture({ cache });
+    await original.buy();
+    original.close();
+    const restored = fixture({ cache });
+    restored.advance(4500);
+    await restored.fire();
+    assert.equal(restored.entries().filter(x => x.startsWith('Settlement confirmed')).length, 1);
+    assert.doesNotMatch(restored.entries().join(' '), /Purchase confirmed|From purchase confirmation|From request/);
+    assert.equal(restored.sent.filter(p => p.buy).length, 0);
+});
+
+test('Journal System filter and clear controls apply to execution events', async () => {
+    const f = fixture();
+    await f.buy();
+    f.journal.journal_filters = ['error'];
+    assert.equal(f.entries().length, 0);
+    f.journal.journal_filters = ['success'];
+    assert.equal(f.entries().length, 3);
+    f.journal.clear();
+    assert.equal(f.entries().length, 0);
 });

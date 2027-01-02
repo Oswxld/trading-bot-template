@@ -266,6 +266,11 @@ export function connectBotReports({ api, account, current, observer, transaction
             if (item) hint(item);
         }
     });
+    const onExecution = event => {
+        if (active() && event.owner === api && event.account === account)
+            transactions.recordExecution?.(event, account);
+    };
+    observer.register('bot.execution', onExecution);
     observer.register('bot.receipt', onReceipt);
     observer.register('bot.retry_status', retry);
     observer.register('bot.lookup_closed', lookup);
@@ -275,6 +280,7 @@ export function connectBotReports({ api, account, current, observer, transaction
         clearTimeout(priceTimer);
         prices.clear();
         listener.unsubscribe();
+        observer.unregister('bot.execution', onExecution);
         observer.unregister('bot.receipt', onReceipt);
         observer.unregister('bot.retry_status', retry);
         observer.unregister('bot.lookup_closed', lookup);

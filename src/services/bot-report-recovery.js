@@ -1,5 +1,5 @@
 import { requestBulkApi } from '@/pages/bulk-trader/bulk-api-request';
-import { matchBotContract, matchClosedBotTrade } from '@/external/bot-skeleton/services/tradeEngine/trade/bot-receipt';
+import { matchBotContract, matchClosedBotTrade, matchesSettledReport } from '@/external/bot-skeleton/services/tradeEngine/trade/bot-receipt';
 
 let nextId = 180000000 + Math.floor(Math.random() * 1000000);
 
@@ -13,9 +13,77 @@ export function connectBotReports({ api, account, current, observer, transaction
     const stillPending = id => transactions.transactions.some(row =>
         row.data?.contract_id != null && key(row.data.contract_id) === id && !row.data.is_completed);
 
+    // Price reads never own an interpreter. Drain one queue per connection
+    // so a burst of settlements or a reload cannot flood the request budget.
+    const prices = new Map();
+    let priceTimer, readingPrice = false;
+    const completed = id => transactions.transactions.find(({ data }) =>
+        data?.accountID === account && data.is_completed && key(data.contract_id) === id)?.data;
+    const missing = row => row && (row.entry_spot == null || row.exit_spot == null);
+
+    function dropPrice(id) {
+        prices.delete(id);
+        if (!prices.size) {
+            clearTimeout(priceTimer);
+            priceTimer = undefined;
+        }
+    }
+
+    function fillPrices(frame) {
+        if (!active()) return;
+        const id = key(frame?.contract_id);
+        const row = completed(id);
+        if (!matchesSettledReport(row, frame)) return;
+        transactions.fillSettledSpots({ ...frame, accountID: account });
+        if (!missing(completed(id))) dropPrice(id);
+    }
+
+    function schedulePrice(delay) {
+        if (!active() || readingPrice || priceTimer != null || !prices.size) return;
+        priceTimer = setTimeout(async () => {
+            priceTimer = undefined;
+            if (!active() || !prices.size) return;
+            const [id, job] = prices.entries().next().value;
+            const canSend = () => {
+                if (!active() || prices.get(id) !== job) return false;
+                const row = completed(id);
+                return !!missing(row) && key(row.transaction_ids?.buy) === job.buy;
+            };
+            readingPrice = true;
+            try {
+                if (!canSend()) return;
+                const reply = await requestBulkApi({
+                    api, payload: { proposal_open_contract: 1, contract_id: Number(id) },
+                    reqId: ++nextId, timeout: 6500, canSend, immediateOnly: true,
+                }).catch(() => undefined);
+                const frame = reply?.proposal_open_contract;
+                if (canSend() && key(frame?.contract_id) === id) fillPrices(frame);
+            } finally {
+                readingPrice = false;
+                const retryPrice = canSend() && ++job.attempts < 2;
+                prices.delete(id);
+                if (retryPrice) prices.set(id, job);
+                schedulePrice(prices.size === 1 && retryPrice ? 5000 : 1500);
+            }
+        }, delay);
+    }
+
+    function queuePrice(row) {
+        if (!active() || row?.accountID !== account || !row.is_completed || !missing(row) ||
+            !row.contract_id || !row.transaction_ids?.buy || !Number.isSafeInteger(Number(row.contract_id)) ||
+            Number(row.contract_id) <= 0 || prices.size >= 8) return;
+        const id = key(row.contract_id);
+        if (!prices.has(id)) prices.set(id, { buy: key(row.transaction_ids.buy), attempts: 0 });
+        schedulePrice(1500);
+    }
+
     function remove(id) {
-        clearTimeout(tracked.get(id)?.timer);
-        tracked.delete(id);
+        const item = tracked.get(id);
+        clearTimeout(item?.timer);
+        if (!tracked.delete(id) || !active() || !completed(id)) return;
+        if (item.historyPrices) fillPrices(item.historyPrices);
+        if (item.priceCandidate) fillPrices(item.priceCandidate);
+        queuePrice(completed(id));
     }
 
     // Share a single authenticated history read across pending receipts on
@@ -61,7 +129,11 @@ export function connectBotReports({ api, account, current, observer, transaction
         if (!stillPending(id)) return remove(id);
         const contract = matchBotContract(item.receipt, raw);
         if (!contract) {
-            if ([1, '1', true].includes(raw?.is_sold)) hint(item);
+            if ([1, '1', true].includes(raw?.is_sold)) {
+                // Recheck against the confirmed result before using any prices.
+                if (key(raw.transaction_ids?.buy) === key(item.receipt.transaction_ids.buy)) item.priceCandidate = raw;
+                hint(item);
+            }
             return;
         }
         const engine = selected() ? item.engine : undefined;
@@ -74,8 +146,8 @@ export function connectBotReports({ api, account, current, observer, transaction
             if (contract.is_sold || fromRead) engine.acceptOpenContract(contract);
         }
         if (contract.is_sold) {
-            remove(id);
             if (stillPending(id)) transactions.pushTransaction({ ...contract, accountID: account });
+            remove(id);
         } else {
             if (!engine || engine.$scope.stopped) transactions.pushTransaction({ ...contract, accountID: account });
             // Open ticks must never push back an already scheduled check.
@@ -130,7 +202,12 @@ export function connectBotReports({ api, account, current, observer, transaction
                     if (!canSend()) return;
                     const row = Array.isArray(rows) && rows.find(r => key(r?.contract_id) === id);
                     const closedTrade = matchClosedBotTrade(item.receipt, row);
-                    if (closedTrade) accept(closedTrade, true);
+                    if (closedTrade) {
+                        // History prices belong to the report only. Do not pass
+                        // unverified extra history properties into the strategy.
+                        item.historyPrices = { ...row, ...closedTrade };
+                        accept(closedTrade, true);
+                    }
                 }
                 if (canSend() && ((uncertain && item.attempts >= 2) || item.attempts === 12)) transactions.markSettlementDelayed(id);
             } finally {
@@ -160,6 +237,7 @@ export function connectBotReports({ api, account, current, observer, transaction
         if (!active()) return;
         for (const { data } of transactions.transactions) {
             if (data?.contract_id && !data.is_completed) track(data);
+            else if (prices.size < 3) queuePrice(data);
         }
     };
     const retry = id => {
@@ -172,9 +250,16 @@ export function connectBotReports({ api, account, current, observer, transaction
     const listener = api.onMessage().subscribe(event => {
         const data = event?.data ?? event;
         if (!active() || data?.error) return;
-        if (data?.msg_type === 'proposal_open_contract' && tracked.has(key(data.proposal_open_contract?.contract_id))) {
+        if (data?.msg_type === 'proposal_open_contract') {
+            const frame = data.proposal_open_contract;
+            const id = key(frame?.contract_id);
+            if (!tracked.has(id) && ![true, 1, '1'].includes(frame?.is_sold)) return;
             // The normal engine stream gets first refusal, regardless of listener order.
-            queueMicrotask(() => accept(data.proposal_open_contract));
+            queueMicrotask(() => {
+                if (!active()) return;
+                if (tracked.has(id)) accept(frame);
+                else fillPrices(frame);
+            });
         }
         if (data?.msg_type === 'transaction' && data.transaction?.action === 'sell') {
             const item = tracked.get(key(data.transaction.contract_id));
@@ -187,6 +272,8 @@ export function connectBotReports({ api, account, current, observer, transaction
     restore();
     return () => {
         closed = true;
+        clearTimeout(priceTimer);
+        prices.clear();
         listener.unsubscribe();
         observer.unregister('bot.receipt', onReceipt);
         observer.unregister('bot.retry_status', retry);

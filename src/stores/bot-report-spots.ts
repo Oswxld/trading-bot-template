@@ -37,3 +37,16 @@ export function reportSpots(frame: QuoteFields, prior?: QuoteFields) {
         exit_spot: exit, exit_tick: exit, exit_spot_time: exitTime, exit_tick_time: exitTime,
     };
 }
+
+// A confirmed result is immutable. Late broker details may only fill blanks.
+// If the response disagrees with an existing quote, reject the entire patch.
+export function missingReportSpots(prior: QuoteFields, frame: QuoteFields) {
+    const before = reportSpots(prior);
+    const incoming = reportSpots(frame);
+    const fields = ['entry_spot', 'exit_spot', 'entry_spot_time', 'exit_spot_time'] as const;
+    if (fields.some(k => before[k] != null && incoming[k] != null && Number(before[k]) !== Number(incoming[k]))) return;
+    if (!fields.some(k => before[k] == null && incoming[k] != null)) return;
+    const merged = reportSpots(before, incoming);
+    if (merged.entry_spot_time && merged.exit_spot_time && merged.exit_spot_time < merged.entry_spot_time) return;
+    return merged;
+}

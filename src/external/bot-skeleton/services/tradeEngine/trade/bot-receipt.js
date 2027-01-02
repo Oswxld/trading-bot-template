@@ -23,7 +23,7 @@ export function botReceipt(buy, account, options, type) {
     };
 }
 
-export function matchBotContract(receipt, contract) {
+function matchesReceipt(receipt, contract) {
     if (!receipt || !money(receipt.buy_price) || Number(receipt.buy_price) <= 0 ||
         !validId(receipt.contract_id) || !validId(receipt.transaction_ids?.buy) ||
         String(contract?.contract_id) !== String(receipt.contract_id)) return null;
@@ -37,6 +37,13 @@ export function matchBotContract(receipt, contract) {
         (symbol && receipt.underlying_symbol && symbol !== receipt.underlying_symbol) ||
         (contract.buy_price != null && Number(contract.buy_price) !== Number(receipt.buy_price))) return null;
 
+    return true;
+}
+
+export function matchBotContract(receipt, contract) {
+    if (!matchesReceipt(receipt, contract)) return null;
+    const buy = receipt.transaction_ids.buy;
+    const symbol = contract.underlying_symbol || contract.underlying;
     const sold = [1, '1', true].includes(contract.is_sold);
     if (!sold && ![0, '0', false].includes(contract.is_sold)) return null;
     if (sold) {
@@ -91,4 +98,21 @@ export function matchClosedBotTrade(receipt, row) {
         contract_type: row.contract_type, buy_price: row.buy_price, sell_price: row.sell_price,
         sell_time: Number(row.sell_time), profit, status, is_sold: 1,
     });
+}
+
+// Only for a report already settled on its authenticated socket. Price-only
+// updates can omit financial fields, but any provided terms must agree.
+export function matchesSettledReport(report, frame) {
+    if (!report?.is_completed || ![true, 1, '1'].includes(frame?.is_sold) ||
+        !validId(frame.transaction_ids?.buy) || frame.status === 'open') return false;
+    if (frame.transaction_ids.sell != null && (!validId(frame.transaction_ids.sell) ||
+        (report.transaction_ids?.sell != null && String(frame.transaction_ids.sell) !== String(report.transaction_ids.sell)))) return false;
+    for (const field of ['buy_price', 'sell_price', 'profit']) {
+        if (frame[field] != null && (!money(frame[field]) || !money(report[field]) ||
+            Math.abs(Number(frame[field]) - Number(report[field])) > 1e-6)) return false;
+    }
+    if (frame.status && report.status && frame.status !== report.status &&
+        frame.status !== 'sold' && report.status !== 'sold') return false;
+    // Reuse the same identity checks without requiring a second full settlement.
+    return !!matchesReceipt(report, frame);
 }

@@ -8,7 +8,7 @@ import { TContractInfo } from '../components/summary/summary-card.types';
 import { transaction_elements } from '../constants/transactions';
 import { getStoredItemsByKey, setStoredItemsByKey } from '../utils/session-storage';
 import RootStore from './root-store';
-import { reportSpots } from './bot-report-spots';
+import { missingReportSpots, reportSpots } from './bot-report-spots';
 
 type TReportContract = TContractInfo & {
     settlement_delayed?: boolean;
@@ -45,6 +45,7 @@ export default class TransactionsStore {
             active_report_account: computed,
             onBotContractEvent: action.bound,
             pushTransaction: action.bound,
+            fillSettledSpots: action.bound,
             markSettlementDelayed: action.bound,
             recoverAdminTestReports: action.bound,
             clear: action.bound,
@@ -141,6 +142,7 @@ export default class TransactionsStore {
         return {
             get transactions() { return store.elements[account] ?? []; },
             pushTransaction: (data: TContractInfo) => store.pushTransaction(data, account),
+            fillSettledSpots: (data: TContractInfo) => store.fillSettledSpots(data, account),
             markSettlementDelayed: (id: string) => store.markSettlementDelayed(id, account),
         };
     }
@@ -229,6 +231,28 @@ export default class TransactionsStore {
         const firstEntryTime = prior?.entry_spot_time == null && spots.entry_spot_time != null;
         if (!prior || is_completed || firstEntry || firstEntryTime) this.persist(current_account);
         return spots;
+    }
+
+    // Only the account report changes. No engine, journal or settlement events.
+    fillSettledSpots(data: TContractInfo, account = this.active_report_account) {
+        if (!account || isAdminTestActive() || data.accountID !== account || !data.contract_id ||
+            !data.transaction_ids?.buy || Number(data.is_sold) !== 1) return;
+        const row = this.elements[account]?.find(item => typeof item.data === 'object' &&
+            String(item.data.contract_id) === String(data.contract_id));
+        const prior = row?.data;
+        if (!row || !prior || typeof prior !== 'object' || !prior.is_completed || prior.accountID !== account ||
+            String(prior.transaction_ids?.buy) !== String(data.transaction_ids.buy)) return;
+        const spots = missingReportSpots(prior, data);
+        if (!spots) return;
+        const displayTime = (seconds?: number) => seconds ? formatDate(seconds, 'YYYY-M-D HH:mm:ss [GMT]') : undefined;
+        row.data = {
+            ...prior,
+            ...spots,
+            entry_tick_time: prior.entry_tick_time ?? displayTime(spots.entry_spot_time),
+            exit_tick_time: prior.exit_tick_time ?? displayTime(spots.exit_spot_time),
+        };
+        this.elements = { ...this.elements };
+        this.persist(account);
     }
 
     private persist(account: string) {

@@ -1,6 +1,7 @@
 import { findValueByKeyRecursively, formatTime, getRoundedNumber, isEmptyObject } from '@/components/shared';
 import { getLocalizedErrorMessage } from '@/constants/backend-error-messages';
 import { config } from '@/external/bot-skeleton/constants';
+import { reportSpots } from '@/stores/bot-report-spots';
 import { localize } from '@deriv-com/translations';
 import { observer as globalObserver } from '../../../utils/observer';
 import { error as logError } from './broadcast';
@@ -306,17 +307,20 @@ export const createDetails = contract => {
     const { sell_price: sellPrice, buy_price: buyPrice, currency } = contract;
     const profit = getRoundedNumber(sellPrice - buyPrice, currency);
     const result = profit < 0 ? 'loss' : 'win';
-
+    const spots = reportSpots(contract);
+    const time = seconds => seconds == null ? undefined : formatTime(seconds * 1000, 'HH:mm:ss');
+    // Blockly XML saves the one-based position. Preserve numeric prices,
+    // including zero, and leave missing values undefined for the interpreter.
     return [
         contract.transaction_ids.buy,
         +contract.buy_price,
         +contract.sell_price,
         profit,
         contract.contract_type,
-        formatTime(parseInt(`${contract.entry_tick_time}000`), 'HH:mm:ss'),
-        +contract.entry_tick,
-        formatTime(parseInt(`${contract.exit_tick_time}000`), 'HH:mm:ss'),
-        +contract.exit_tick,
+        time(spots.entry_spot_time),
+        spots.entry_spot == null ? undefined : Number(spots.entry_spot),
+        time(spots.exit_spot_time),
+        spots.exit_spot == null ? undefined : Number(spots.exit_spot),
         +(contract.barrier ? contract.barrier : 0),
         result,
     ];

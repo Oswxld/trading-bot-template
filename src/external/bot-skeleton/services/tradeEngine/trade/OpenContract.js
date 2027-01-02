@@ -1,3 +1,4 @@
+import { missingReportSpots, reportSpots } from '@/stores/bot-report-spots';
 import { matchBotContract } from './bot-receipt';
 import { getRoundedNumber } from '@/components/shared';
 import { api_base } from '../../api/api-base';
@@ -19,7 +20,7 @@ export default Engine =>
             api_base.pushSubscription(subscription);
         }
 
-        acceptOpenContract(contract) {
+        acceptOpenContract(contract, recoveredSpots) {
             if (!contract || !this.expectedContractId(contract.contract_id)) return;
             if (this.botReceipt && (this.receiptApi !== api_base.api || this.$scope.stopped ||
                 this.botReceipt.accountID !== api_base.account_id ||
@@ -44,11 +45,23 @@ export default Engine =>
                     this.masterIdentity = null;
                 } else if (![false, 0, '0'].includes(contract.is_sold)) return;
             }
-            this.setContractFlags(contract);
+            // The closing frame can omit the entry already seen on an open
+            // tick. Only carry it across updates of the same verified receipt.
+            const prior = this.data.contract;
+            const sameBuy = this.botReceipt && prior?.transaction_ids?.buy != null &&
+                this.expectedContractId(prior.contract_id) &&
+                String(prior.transaction_ids.buy) === String(this.botReceipt.transaction_ids.buy);
+            const spots = reportSpots(contract, sameBuy ? {
+                entry_spot: prior.entry_spot, entry_spot_time: prior.entry_spot_time,
+            } : undefined);
+            const details = recoveredSpots ? missingReportSpots(spots, recoveredSpots) ?? spots : spots;
+            // Only the Blockly snapshot needs the aliases. Keep broker events
+            // and accounting on the original, validated settlement.
+            this.data.contract = { ...contract, ...details };
+            this.setContractFlags(this.data.contract);
             // The broker may encode the open flag as a string.
             if (this.masterReceipt) this.isSold = false;
 
-            this.data.contract = contract;
             broadcastContract({ accountID: api_base.account_info.loginid, ...contract });
 
             if (this.isSold) {
@@ -77,7 +90,7 @@ export default Engine =>
             this.isSold = Boolean(is_sold);
             this.isSellAvailable = !this.isSold && Boolean(is_valid_to_sell);
             this.isExpired = Boolean(is_expired);
-            this.hasEntryTick = Boolean(entry_tick);
+            this.hasEntryTick = entry_tick != null;
         }
 
         expectedContractId(contractId) {

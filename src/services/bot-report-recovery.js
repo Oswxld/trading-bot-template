@@ -1,3 +1,4 @@
+import { missingReportSpots, reportSpots } from '@/stores/bot-report-spots';
 import { requestBulkApi } from '@/pages/bulk-trader/bulk-api-request';
 import { matchBotContract, matchClosedBotTrade, matchesSettledReport } from '@/external/bot-skeleton/services/tradeEngine/trade/bot-receipt';
 
@@ -143,7 +144,16 @@ export function connectBotReports({ api, account, current, observer, transaction
             if (engine.masterReceipt) return;
             // The interpreter already observes open ticks. Inject only missing
             // results and direct status replies into its normal settlement path.
-            if (contract.is_sold || fromRead) engine.acceptOpenContract(contract);
+            if (contract.is_sold && (item.historyPrices || item.priceCandidate)) {
+                // Only include prices available at settlement. Never rerun
+                // Blockly when a later report-only lookup finds a price.
+                const settled = { ...contract, accountID: account, is_completed: true };
+                let spots = reportSpots(contract);
+                for (const source of [item.historyPrices, item.priceCandidate]) {
+                    if (matchesSettledReport(settled, source)) spots = missingReportSpots(spots, source) ?? spots;
+                }
+                engine.acceptOpenContract(contract, spots);
+            } else if (contract.is_sold || fromRead) engine.acceptOpenContract(contract);
         }
         if (contract.is_sold) {
             if (stillPending(id)) transactions.pushTransaction({ ...contract, accountID: account });
@@ -203,8 +213,7 @@ export function connectBotReports({ api, account, current, observer, transaction
                     const row = Array.isArray(rows) && rows.find(r => key(r?.contract_id) === id);
                     const closedTrade = matchClosedBotTrade(item.receipt, row);
                     if (closedTrade) {
-                        // History prices belong to the report only. Do not pass
-                        // unverified extra history properties into the strategy.
+                        // Keep the original history row separate from the settlement.
                         item.historyPrices = { ...row, ...closedTrade };
                         accept(closedTrade, true);
                     }

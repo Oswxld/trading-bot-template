@@ -54,6 +54,8 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
             setStoredItemsByKey: (k, v) => cache[k] = structuredClone(v) },
         '@/external/bot-skeleton': { observer: bus, LogTypes: {}, MessageTypes: { SUCCESS: 'success', ERROR: 'error', NOTIFY: 'notify' } },
         '@/components/shared': {
+            formatTime: ms => new Date(ms).toISOString().slice(11, 19),
+            getRoundedNumber: value => Number(value.toFixed(2)),
             formatDate: String, isEnded: c => !!c.is_sold, getIndicativePrice: c => Number(c.bid_price ?? c.sell_price),
             isAccumulatorContract: c => c === 'ACCU', isMultiplierContract: c => c === 'MULTUP',
             getCurrentTick: c => c.tick_stream.length - 1,
@@ -90,6 +92,7 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
         }).outputText);
         const exports = {};
         vm.runInNewContext(compiled.get(path), {
+            WebSocket: { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 },
             exports, require: key => imports[key] ?? {}, console, localStorage: storage, queueMicrotask, performance: { now: () => elapsed },
             setTimeout: (run, delay) => { timers.set(++timerId, { run, delay }); return timerId; },
             clearTimeout: id => timers.delete(id),
@@ -110,8 +113,8 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
     imports['./bot-receipt'] = imports['@/external/bot-skeleton/services/tradeEngine/trade/bot-receipt'] =
         load(trade + 'bot-receipt.js');
     imports['./bot-master-routing.mjs'] = load(trade + 'bot-master-routing.mjs');
-    const { connectBotReports } = load('src/services/bot-report-recovery.js');
     imports['@/stores/bot-report-spots'] = imports['./bot-report-spots'] = load('src/stores/bot-report-spots.ts');
+    const { connectBotReports } = load('src/services/bot-report-recovery.js');
     const Store = load('src/stores/transactions-store.ts').default;
     const { contract_stages: stages } = imports['@/constants/contract-stage'] = load('src/constants/contract-stage.ts');
     const panel = { run_id: 'run-a', is_running: true, contract_stage: stages.STARTING };
@@ -149,6 +152,10 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
         } };
     }
     const engine = new Engine();
+    // Exercise the same one-based Bot.readDetails calls as generated XML.
+    const helpers = load(trade + '../utils/helpers.js');
+    imports['../utils/helpers'] = helpers;
+    const bot = load(trade + '../Interface/BotInterface.js').default(engine);
     engine.observeOpenContract();
     imports['@/hooks/useStore'] = { useStore: () => ({ transactions, ...root }) };
     imports['./transaction'] = load('src/components/transactions/transaction.tsx');
@@ -161,7 +168,7 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
         sell_price: '0.67', profit: '0.32', entry_spot: 125.7, exit_spot: 127.1 };
     api.read = () => closed;
     return {
-        engine, api, sent, close, transactions, timers, totals, closed, bus, journal,
+        bot, engine, api, sent, close, transactions, timers, totals, closed, bus, journal,
         advance: ms => { elapsed += ms; },
         entries: () => journal.filtered_messages.map(item => item.extra.execution).reverse(),
         journalView: () => {
@@ -931,7 +938,7 @@ test('a sold frame missing payout can supply prices only after matching confirme
     }
 });
 
-test('verified history prices reach the report without changing the strategy input', async () => {
+test('verified history spots reach Blockly without changing the settlement payload', async () => {
     const f = fixture();
     await f.buy();
     f.api.read = () => null;
@@ -1397,4 +1404,78 @@ test('Journal System filter and clear controls apply to execution events', async
     assert.equal(f.entries().length, 3);
     f.journal.clear();
     assert.equal(f.entries().length, 0);
+});
+
+test('Blockly keeps all eleven saved detail positions for both broker field formats', async () => {
+    for (const legacy of [true, false]) {
+        const f = fixture();
+        await f.buy();
+        const prices = legacy
+            ? { entry_tick: '123.40', exit_tick: '125.00', entry_tick_time: '1700000000', exit_tick_time: 1700000002 }
+            : { entry_spot: '123.40', exit_spot: '125.00', entry_spot_time: '1700000000', exit_spot_time: 1700000002,
+                entry_tick: 55, exit_tick: 60, entry_tick_time: 12, exit_tick_time: 14 };
+        const close = { ...f.closed, entry_spot: undefined, exit_spot: undefined, ...prices, barrier: '4' };
+        f.contract(Object.freeze(close));
+        await tick();
+        const details = Array.from({ length: 11 }, (_, i) => f.bot.readDetails(i + 1));
+        assert.deepEqual(details, [201, .35, .67, .32, 'CALL', '22:13:20', 123.4, '22:13:22', 125, 4, 'win']);
+        assert.equal(f.bot.isResult('win'), true);
+        assert.equal(f.bot.isResult('loss'), false);
+        assert.equal(f.engine.data.contract.entry_tick, '123.40');
+        assert.equal(f.totals.length, 1);
+    }
+});
+
+test('Blockly keeps a zero entry through sparse updates, then starts fresh for the next buy', async () => {
+    const f = fixture();
+    await f.buy();
+    f.contract({ contract_id: 101, is_sold: 0, entry_spot: 0, entry_spot_time: 1700000000 });
+    assert.equal(f.engine.hasEntryTick, true);
+    f.contract({ contract_id: 101, is_sold: 0, current_spot: 26 });
+    f.contract({ ...f.closed, entry_spot: null, exit_spot: ' ', exit_tick: '0.00', exit_tick_time: 1700000001 });
+    await tick();
+    assert.deepEqual([6, 7, 8, 9].map(f.bot.readDetails), ['22:13:20', 0, '22:13:21', 0]);
+    f.engine.state = { scope: 'BEFORE_PURCHASE', proposalsReady: true };
+    await f.buy();
+    f.contract({ ...f.closed, contract_id: 102, transaction_ids: { buy: 202, sell: 302 },
+        entry_spot: null, exit_spot: '', entry_tick: false, exit_tick: Infinity,
+        entry_tick_time: 1700000000000, exit_tick_time: -1, current_spot: 111, payout: .67,
+        sell_price: 0, profit: -.35, status: 'lost' });
+    await tick();
+    assert.deepEqual([6, 7, 8, 9].map(f.bot.readDetails), Array(4).fill(undefined));
+    assert.equal(f.engine.hasEntryTick, false);
+    assert.equal(f.bot.readDetails(4), -.35);
+    assert.equal(f.bot.isResult('loss'), true);
+});
+
+test('Blockly uses verified history prices at settlement without importing unrelated history fields', async () => {
+    const f = fixture();
+    await f.buy();
+    f.api.read = () => null;
+    f.api.history = () => [{ ...historical, entry_tick: '18.50', exit_spot: '19.10',
+        entry_tick_time: 1700000000, exit_spot_time: 1700000003, barrier: 777, is_valid_to_sell: 1 }];
+    await f.fire();
+    assert.deepEqual([6, 7, 8, 9].map(f.bot.readDetails), ['22:13:20', 18.5, '22:13:23', 19.1]);
+    assert.equal(f.bot.readDetails(10), 0);
+    assert.equal(f.engine.isSellAvailable, false);
+    assert.equal(f.totals[0].entry_tick, undefined);
+    assert.equal(f.totals.length, 1);
+});
+
+test('Blockly rejects conflicting partial confirmations and stays unchanged after report-only recovery', async () => {
+    for (const profit of [.32, -.35]) {
+        const f = fixture();
+        await f.buy();
+        f.api.read = () => ({ ...f.closed, sell_price: null, profit });
+        f.api.history = () => [{ ...historical, sell_price: .67 }];
+        await f.fire();
+        const expected = profit === .32 ? [125.7, 127.1] : [undefined, undefined];
+        assert.deepEqual([7, 9].map(f.bot.readDetails), expected);
+        f.contract();
+        await tick();
+        assert.match(f.html(), /125\.7.*127\.1/);
+        assert.deepEqual([7, 9].map(f.bot.readDetails), expected);
+        assert.equal(f.totals.length, 1);
+        assert.equal(f.sent.filter(p => p.buy).length, 1);
+    }
 });

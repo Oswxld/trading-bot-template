@@ -30,6 +30,8 @@ export default Engine =>
     class Purchase extends Engine {
         purchase(contract_type) {
             if (this.store.getState().scope !== BEFORE_PURCHASE) return Promise.resolve();
+            if (this.directPurchaseBlocked) return Promise.reject(this.directPurchaseBlocked);
+            if (this.directPurchaseInFlight) return this.directPurchaseInFlight;
             // No role lookup or live credentials for the existing Admin Test Kit.
             if (api_base.api?.isAdminSimulation === true) return this.purchaseLegacy(contract_type);
             const accountId = this.accountInfo?.loginid;
@@ -52,7 +54,7 @@ export default Engine =>
                 return Promise.reject(error);
             }
             if (this.masterPurchaseInFlight) return this.masterPurchaseInFlight;
-            if (!routing.broadcast && !pending) return this.purchaseLegacy(contract_type);
+            if (!routing.broadcast && !pending) return this.purchaseDirect(contract_type);
             const task = this.purchaseWithMasterRoute(contract_type, routing, pending)
                 .finally(() => { if (this.masterPurchaseInFlight === task) this.masterPurchaseInFlight = null; });
             this.masterPurchaseInFlight = task;
@@ -98,7 +100,7 @@ export default Engine =>
                 if (!route.isCurrent()) throw botMasterError('Master bot account changed. No purchase sent.');
                 if (route.kind === 'direct') return Promise.resolve().then(() => {
                     if (!route.isCurrent()) throw botMasterError('Bot account changed. No purchase sent.');
-                    return this.purchaseLegacy(contract_type);
+                    return this.purchaseDirect(contract_type);
                 });
                 if (route.kind !== 'server') throw botMasterError('Master bot route is unavailable. No purchase sent.');
                 if (quoteRequired !== this.is_proposal_subscription_required)
@@ -218,14 +220,80 @@ export default Engine =>
             });
         }
 
+        // Install the lock before emitting status, since observers can re-enter purchase().
+        purchaseDirect(contract_type) {
+            const owner = api_base.api;
+            const socket = owner?.connection;
+            const account = this.accountInfo;
+            const options = this.tradeOptions;
+            const current = () => owner === api_base.api && owner?.connection === socket && socket?.readyState === 1 &&
+                !owner.isAdminSimulation && !isAdminTestActive() && api_base.is_authorized && api_base.is_running &&
+                !api_base.is_stopping && !this.$scope.stopped && !this.$scope.is_error_triggered && this.tradeOptions === options &&
+                this.store.getState().scope === BEFORE_PURCHASE && account.loginid === api_base.account_id &&
+                account.loginid === api_base.account_info?.loginid && account.currency === api_base.account_info?.currency &&
+                localStorage.getItem('active_loginid') === account.loginid;
+            const task = Promise.resolve().then(async () => {
+                let timer;
+                let sent = false;
+                let confirmed = false;
+                let expired = false;
+                try {
+                    const quote = this.is_proposal_subscription_required ? this.selectProposal(contract_type) : null;
+                    if (this.is_proposal_subscription_required && (!quote?.id || !(Number(quote.askPrice) > 0)))
+                        throw new Error('Missing proposal.');
+                    const order = quote ? { buy: quote.id, price: quote.askPrice } : tradeOptionToBuy(contract_type, options);
+                    if (!current()) throw new Error('Bot session changed.');
+                    this.isSold = false;
+                    contractStatus({ id: 'contract.purchase_sent', data: order.price });
+                    if (!current()) throw new Error('Bot session changed.');
+                    sent = true;
+                    const response = Promise.resolve(owner.send(order)).then(reply => {
+                        if (reply?.error) throw reply;
+                        const receipt = botReceipt(reply?.buy, account, options, contract_type);
+                        if (!receipt) throw new Error('Invalid purchase confirmation.');
+                        confirmed = true;
+                        if (expired || !current()) {
+                            // Late receipts may update reports, never a stopped or newer strategy.
+                            globalObserver.emit('bot.receipt', {
+                                receipt, owner, reportOnly: true,
+                            });
+                            throw new Error('Purchase confirmed after the session changed.');
+                        }
+                        this.handlePurchaseSuccess(reply, contract_type, owner);
+                    });
+                    await Promise.race([response, new Promise((_, reject) => {
+                        timer = setTimeout(() => {
+                            expired = true;
+                            reject(new Error('Purchase confirmation timed out.'));
+                        }, 20000);
+                    })]);
+                } catch (error) {
+                    let message = 'Purchase unconfirmed. Check the Deriv statement before restarting. No automatic retry.';
+                    if (!sent) message = 'Bot purchase was not sent. Check the account and proposal.';
+                    else if (confirmed) message = 'Purchase confirmed. Check the Deriv statement before restarting.';
+                    else if (['InsufficientBalance', 'PriceMoved', 'InvalidContractProposal', 'ContractBuyValidationError',
+                        'OpenPositionLimitExceeded'].includes(error?.error?.code) && error.error.message)
+                        message = error.error.message;
+                    this.directPurchaseBlocked = Object.assign(new Error(message), { code: 'BotPurchaseBlocked' });
+                    throw this.directPurchaseBlocked;
+                } finally {
+                    clearTimeout(timer);
+                }
+            }).finally(() => { this.directPurchaseInFlight = null; });
+            this.directPurchaseInFlight = task;
+            return task;
+        }
+
+        // Simulated orders only. Never retry a live purchase on a different socket.
         purchaseLegacy(contract_type) {
             const owner = api_base.api;
+            if (owner?.isAdminSimulation !== true) return Promise.reject(botMasterError('Simulation session changed.'));
             const onSuccess = response => this.handlePurchaseSuccess(response, contract_type, owner);
 
             if (this.is_proposal_subscription_required) {
                 const { id, askPrice } = this.selectProposal(contract_type);
 
-                const action = () => api_base.api.send({ buy: id, price: askPrice });
+                const action = () => owner.send({ buy: id, price: askPrice });
 
                 this.isSold = false;
 
@@ -261,7 +329,7 @@ export default Engine =>
                 ).then(onSuccess);
             }
             const trade_option = tradeOptionToBuy(contract_type, this.tradeOptions);
-            const action = () => api_base.api.send(trade_option);
+            const action = () => owner.send(trade_option);
 
             this.isSold = false;
 

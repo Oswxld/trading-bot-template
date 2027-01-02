@@ -21,7 +21,9 @@ JSInterpreter.prototype.restoreStateSnapshot = function (snapshot) {
 const botInitialized = bot => bot && bot.tradeEngine.options;
 const botStarted = bot => botInitialized(bot) && bot.tradeEngine.tradeOptions;
 const shouldRestartOnError = (bot, errorName = '') =>
-    !unrecoverable_errors.includes(errorName) && botInitialized(bot) && bot.tradeEngine.options.shouldRestartOnError;
+    !unrecoverable_errors.includes(errorName) && botInitialized(bot) &&
+    !bot.tradeEngine.directPurchaseInFlight && !bot.tradeEngine.directPurchaseBlocked && !bot.tradeEngine.botReceipt &&
+    bot.tradeEngine.options.shouldRestartOnError;
 
 const shouldStopOnError = (bot, errorName = '') => {
     const stopErrors = ['SellNotAvailableCustom', 'ContractCreationFailure', 'InvalidtoBuy'];

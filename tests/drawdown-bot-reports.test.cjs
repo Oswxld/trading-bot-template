@@ -43,6 +43,7 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
     const passthrough = ({ children }) => children ?? null;
     const blank = () => null;
     const imports = {
+        '../../../../../pages/copy-trading/broadcast-session.mjs': { tradingRoute: () => ({}) },
         react: { ...React, default: React }, 'react/jsx-runtime': require('react/jsx-runtime'),
         classnames: { default: () => '' }, 'mobx-react-lite': { observer: fn => fn },
         mobx: { makeObservable() {}, reaction: () => () => {}, action: {}, observable: {}, computed: {} },
@@ -164,7 +165,7 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
             return renderToStaticMarkup(React.createElement(Summary, { is_drawer_open: true }));
         },
         html: () => renderToStaticMarkup(React.createElement(List, { is_drawer_open: true })),
-        buy: () => engine.purchaseLegacy(type),
+        buy: () => engine.purchase(type),
         change: id => { selected = id; if (paired) client.loginid = id; },
         contract: (c = closed) => api.emit({ msg_type: 'proposal_open_contract', proposal_open_contract: c }),
         sell: () => api.emit({ msg_type: 'transaction', transaction: { action: 'sell', contract_id: '101' } }),
@@ -986,4 +987,144 @@ test('filling an earlier trade leaves the new purchase and its Summary untouched
     assert.equal(f.engine.contractId, 102);
     assert.equal(f.totals.length, 1);
     assert.equal(f.sent.length, 2);
+});
+
+function deferredPurchase(f) {
+    const send = f.api.send;
+    let resolve;
+    const response = new Promise(done => { resolve = done; });
+    f.api.send = payload => {
+        if (!payload.buy) return send(payload);
+        f.sent.push(payload);
+        return response;
+    };
+    return () => resolve({ buy: { contract_id: 101, transaction_id: 201, buy_price: .35 } });
+}
+
+for (const quoted of [false, true]) {
+    test('one direct buy for concurrent and reentrant signals, quote mode ' + quoted, async () => {
+        const f = fixture();
+        const confirm = deferredPurchase(f);
+        f.engine.options.timeMachineEnabled = true;
+        f.engine.is_proposal_subscription_required = quoted;
+        f.engine.selectProposal = () => ({ id: 'selected', askPrice: .35 });
+        f.engine.renewProposalsOnPurchase = () => {};
+        let reentrant;
+        f.bus.register('contract.status', c => {
+            if (c.id === 'contract.purchase_sent') reentrant = f.buy();
+        });
+        const first = f.buy();
+        assert.equal(first, f.buy());
+        await tick();
+        assert.equal(first, reentrant);
+        assert.equal(f.sent.length, 1);
+        assert.equal(f.sent[0].buy, quoted ? 'selected' : 1);
+        confirm();
+        await first;
+        await f.buy();
+        assert.equal(f.sent.length, 1);
+        assert.equal(f.transactions.transactions.length, 1);
+    });
+}
+
+test('direct timeout stops this run, then a late receipt can only update reports', async () => {
+    const f = fixture();
+    const confirm = deferredPurchase(f);
+    const pending = f.buy();
+    await tick();
+    const failed = assert.rejects(pending, /Check the Deriv statement/);
+    await f.fire();
+    await failed;
+    await assert.rejects(f.buy(), /No automatic retry/);
+    confirm();
+    await tick();
+    assert.equal(f.engine.contractId, undefined);
+    assert.equal(f.sent.length, 1);
+    assert.match(f.html(), /Pending|Check status/);
+    await f.fire();
+    assert.equal(f.transactions.statistics.won_contracts, 1);
+    assert.equal(f.totals.length, 0);
+    assert.equal(f.sent.filter(p => p.buy).length, 1);
+});
+
+test('ambiguous failures, malformed receipts and explicit declines never repeat a buy', async () => {
+    for (const send of [
+        () => { throw new Error('Disconnected'); },
+        () => Promise.reject({ error: { code: 'DisconnectError' } }),
+        () => ({ buy: { contract_id: 101 } }),
+        () => ({ error: { code: 'PriceMoved', message: 'Price moved' } }),
+    ]) {
+        const f = fixture();
+        let sends = 0;
+        f.api.send = () => { sends++; return send(); };
+        await assert.rejects(f.buy(), { code: 'BotPurchaseBlocked' });
+        await assert.rejects(f.buy(), { code: 'BotPurchaseBlocked' });
+        assert.equal(sends, 1);
+        assert.equal(f.transactions.transactions.length, 0);
+        assert.equal(f.timers.size, 0);
+    }
+});
+
+test('session changes before dispatch or missing proposals cannot send a fallback order', async () => {
+    for (const change of [f => f.change('D'), f => { f.engine.$scope.stopped = true; },
+        f => { f.api.connection = { readyState: 1 }; }, f => {
+            f.engine.is_proposal_subscription_required = true;
+            f.engine.selectProposal = () => null;
+        }]) {
+        const f = fixture();
+        const buy = f.buy();
+        change(f);
+        await assert.rejects(buy, /not sent/);
+        assert.equal(f.sent.length, 0);
+    }
+});
+
+test('switching while confirmation is pending leaves the receipt on its original account', async () => {
+    const f = fixture({ paired: true });
+    const confirm = deferredPurchase(f);
+    const buy = f.buy();
+    await tick();
+    f.change('D');
+    confirm();
+    await assert.rejects(buy, /Purchase confirmed/);
+    assert.equal(f.transactions.transactions.length, 0);
+    await f.fire();
+    f.change('R');
+    assert.equal(f.transactions.statistics.won_contracts, 1);
+    assert.equal(f.engine.contractId, undefined);
+    assert.equal(f.totals.length, 0);
+});
+
+test('a confirmed buy followed by a UI exception cannot trigger another buy', async () => {
+    const f = fixture();
+    f.bus.register('contract.status', c => {
+        if (c.id === 'contract.purchase_received') throw new Error('render');
+    });
+    await assert.rejects(f.buy(), /Purchase confirmed/);
+    await assert.rejects(f.buy(), /Purchase confirmed/);
+    assert.equal(f.sent.length, 1);
+    assert.equal(f.transactions.transactions.length, 1);
+});
+
+test('the interpreter rejects automatic restarts during dispatch, uncertainty and an open receipt', async () => {
+    const path = trade + '../utils/interpreter.js';
+    const code = ts.transpileModule(fs.readFileSync(path, 'utf8'), {
+        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    }).outputText;
+    for (const flag of ['directPurchaseInFlight', 'directPurchaseBlocked', 'botReceipt']) {
+        const exports = {};
+        const listeners = {};
+        const observer = { register: (key, fn) => { listeners[key] = fn; } };
+        const tradeEngine = { options: { shouldRestartOnError: true }, tradeOptions: {}, [flag]: {} };
+        const modules = {
+            '@deriv/js-interpreter': { default: class { run() { return true; } } },
+            '../../../constants/messages': { unrecoverable_errors: [] },
+            './cliTools': { createScope: () => ({ observer }) },
+            '../Interface': { default: () => ({ tradeEngine }) },
+        };
+        vm.runInNewContext(code, { exports, require: key => modules[key] ?? {} });
+        const running = exports.default().run('');
+        listeners.Error({ code: 'DisconnectError' });
+        await assert.rejects(running, { code: 'DisconnectError' });
+    }
 });

@@ -218,20 +218,20 @@ export function connectBotReports({ api, account, current, observer, transaction
         }, delay);
     }
 
-    function track(receipt, engine) {
+    function track(receipt, engine, reportOnly = false) {
         if (!active() || receipt?.accountID !== account || receipt.is_completed ||
             !matchBotContract(receipt, receipt)) return;
         const id = key(receipt.contract_id);
         if (tracked.has(id)) return;
-        if (engine) transactions.pushTransaction(receipt);
+        if (engine || reportOnly) transactions.pushTransaction(receipt);
         if (!stillPending(id)) return;
         const item = { id, receipt, engine, attempts: 0, reading: false };
         tracked.set(id, item);
         schedule(item, engine ? 2500 : 250);
     }
 
-    const onReceipt = ({ receipt, engine, owner }) => {
-        if (selected() && owner === api) track(receipt, engine);
+    const onReceipt = ({ receipt, engine, owner, reportOnly }) => {
+        if (owner === api && (selected() || reportOnly)) track(receipt, engine, reportOnly);
     };
     const restore = () => {
         if (!active()) return;

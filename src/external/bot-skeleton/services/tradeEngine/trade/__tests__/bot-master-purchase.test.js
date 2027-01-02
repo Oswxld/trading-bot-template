@@ -285,16 +285,16 @@ describe('shared Bot Builder master purchase', () => {
         await engine.purchase('DIGITMATCH');
         expect(global.fetch).toHaveBeenCalledTimes(1);
         expect(api_base.api.send).toHaveBeenCalledWith({buy:'selected-proposal',price:.5});
-        expect(recoverFromError).toHaveBeenCalledTimes(1);
+        expect(recoverFromError).not.toHaveBeenCalled();
         expect(engine.renewProposalsOnPurchase).toHaveBeenCalledTimes(1);
     });
 
-    it('keeps a verified non-master on its existing direct purchase/recovery path', async () => {
+    it('keeps a verified non-master on a single direct purchase without retries', async () => {
         const engine = setup('real', { follower: true });
         await engine.purchase('DIGITMATCH');
         expect(global.fetch).toHaveBeenCalledTimes(1);
         expect(api_base.api.send).toHaveBeenCalledTimes(1);
-        expect(recoverFromError).toHaveBeenCalledTimes(1);
+        expect(recoverFromError).not.toHaveBeenCalled();
         expect(engine.contractId).toBe(123);
     });
 

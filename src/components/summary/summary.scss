@@ -85,6 +85,15 @@
         text-align: center;
     }
 
+    &__pending {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 0.4rem;
+        padding: 1rem 1.6rem;
+        background: var(--general-section-2);
+    }
+
     &__status, &__spot {
         display: flex;
         flex-wrap: wrap;

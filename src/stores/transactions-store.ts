@@ -14,6 +14,8 @@ type TReportContract = TContractInfo & {
     settlement_delayed?: boolean;
     floating_profit?: number;
     has_update?: boolean;
+    report_duration?: number;
+    report_unit?: 't' | 's' | 'm' | 'h' | 'd';
 };
 
 type TTransaction = {
@@ -42,6 +44,7 @@ export default class TransactionsStore {
             is_transaction_details_modal_open: observable,
             transactions: computed,
             latest_bot_contract: computed,
+            bot_session_profit: computed,
             active_report_account: computed,
             onBotContractEvent: action.bound,
             pushTransaction: action.bound,
@@ -83,6 +86,22 @@ export default class TransactionsStore {
         const run = this.root_store.run_panel;
         if (run.is_running && data.run_id !== run.run_id) return;
         return data;
+    }
+
+    // Session totals follow the displayed run, even when returning after Stop.
+    // Never include an open valuation or another run's historical result.
+    get bot_session_profit(): number | undefined {
+        const trade = this.latest_bot_contract;
+        if (!trade?.run_id || !trade.currency) return;
+        let total = 0;
+        for (const { type, data } of this.transactions) {
+            if (type !== transaction_elements.CONTRACT || !data || typeof data !== 'object' ||
+                data.accountID !== trade.accountID || data.run_id !== trade.run_id ||
+                data.currency !== trade.currency || !data.is_completed) continue;
+            if (data.profit == null || !Number.isFinite(Number(data.profit))) return;
+            total += Number(data.profit);
+        }
+        return total;
     }
 
     get statistics() {

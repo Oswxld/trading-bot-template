@@ -107,3 +107,15 @@ test('Bot Builder never starts if the account socket changes during setup', asyn
     assert.equal(base.is_starting, false);
     assert.deepEqual(calls, ['bind', 'error']);
 });
+
+test('the run panel clears the pending stake on receipt or a change of stage', () => {
+    const { panel } = panelFixture(false);
+    const pendingStake = { accountId: 'D', currency: 'USD', amount: .75 };
+    panel.onContractStatusEvent({ id: 'contract.purchase_sent', pendingStake });
+    assert.equal(panel.pending_stake, pendingStake);
+    panel.onContractStatusEvent({ id: 'contract.purchase_received' });
+    assert.equal(panel.pending_stake, undefined);
+    panel.onContractStatusEvent({ id: 'contract.purchase_sent', pendingStake });
+    panel.setContractStage(0);
+    assert.equal(panel.pending_stake, undefined);
+});

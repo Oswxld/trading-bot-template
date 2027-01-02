@@ -114,6 +114,7 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
     const { contract_stages: stages } = imports['@/constants/contract-stage'] = load('src/constants/contract-stage.ts');
     const panel = { run_id: 'run-a', is_running: true, contract_stage: stages.STARTING };
     bus.register('contract.status', c => {
+        panel.pending_stake = c.pendingStake;
         if (c.id === 'contract.purchase_sent') panel.contract_stage = stages.PURCHASE_SENT;
         if (c.id === 'contract.purchase_received') panel.contract_stage = stages.PURCHASE_RECEIVED;
         if (c.id === 'contract.sold') panel.contract_stage = stages.CONTRACT_CLOSED;
@@ -449,7 +450,7 @@ test('returning to Summary never reveals a prior run or a different account', as
     await tick();
     f.panel.contract_stage = f.stages.PURCHASE_SENT;
     assert.match(f.card(), /Waiting for purchase confirmation/);
-    assert.doesNotMatch(f.card(), /#101/);
+    assert.match(f.card(), /Settled · Last trade.*#101/);
     f.panel.run_id = 'run-b';
     f.panel.contract_stage = f.stages.STARTING;
     assert.doesNotMatch(f.card(), /#101/);
@@ -1184,4 +1185,82 @@ test('pending details load missing spots while CSV leaves unconfirmed profit bla
     const { mobile, desktop, csv } = f.details();
     for (const view of [mobile, desktop]) assert.match(view, /LOADING/);
     assert.match(csv, /,0\.35,$/);
+});
+
+test('Summary retains the last result through a slow purchase then switches on confirmation', async () => {
+    const f = fixture({ paired: true });
+    await f.buy();
+    f.contract();
+    await tick();
+    f.engine.state = { scope: 'BEFORE_PURCHASE', proposalsReady: true };
+    f.engine.tradeOptions = { ...f.engine.tradeOptions, basis: 'stake', duration: 5, duration_unit: 't' };
+    const send = f.api.send;
+    let confirm;
+    f.api.send = payload => new Promise(resolve => { confirm = () => resolve(send(payload)); });
+    const second = f.buy();
+    await tick();
+    for (const desktop of [true, false]) {
+        const html = f.card(desktop);
+        assert.match(html, /Waiting for purchase confirmation.*Next stake.*0\.35/);
+        assert.match(html, /Last trade.*#101.*125\.7.*127\.1.*Final P\/L.*0\.32/);
+        assert.match(html, /Session P\/L<\/dt><dd>0\.32/);
+    }
+    f.change('D');
+    assert.doesNotMatch(f.card(), /#101|Next stake|0\.32/);
+    f.change('R');
+    confirm();
+    await second;
+    assert.match(f.card(), /Purchased.*#102.*Duration.*5 ticks/);
+    assert.doesNotMatch(f.card(), /#101|Next stake|Final P\/L/);
+    f.contract({ contract_id: 102, transaction_ids: { buy: 202 }, is_sold: 0, profit: -.11,
+        bid_price: .24, payout: .68, tick_passed: 2, current_spot: '123.00', entry_spot: '125.00' });
+    assert.match(f.card(false), /125\.00.*123\.00.*2 \/ 5 ticks.*Floating P\/L.*-0\.11.*Potential payout.*0\.68.*Session P\/L.*0\.32.*Contract value.*0\.24/);
+    const closed = { ...f.closed, contract_id: 102, transaction_ids: { buy: 202, sell: 302 } };
+    f.contract(closed);
+    f.contract(closed);
+    await tick();
+    assert.match(f.card(), /Final P\/L.*0\.32.*Payout.*0\.67.*Session P\/L.*0\.64/);
+    assert.equal(f.sent.length, 2);
+    assert.equal(f.totals.length, 2);
+});
+
+test('session profit excludes earlier runs and remains visible after Stop', async () => {
+    const f = fixture();
+    await f.buy();
+    f.contract();
+    await tick();
+    f.panel.run_id = 'run-b';
+    f.engine.state = { scope: 'BEFORE_PURCHASE', proposalsReady: true };
+    await f.buy();
+    assert.match(f.card(), /Session P\/L<\/dt><dd>0</);
+    f.contract({ ...f.closed, contract_id: 102, transaction_ids: { buy: 202, sell: 302 },
+        status: 'lost', profit: -.35, sell_price: 0 });
+    await tick();
+    f.panel.is_running = false;
+    assert.match(f.card(), /Payout<\/dt><dd>0<.*Session P\/L<\/dt><dd>-0\.35/);
+    f.transactions.clear();
+    assert.doesNotMatch(f.card(), /Session P\/L|#102/);
+});
+
+test('payout basis does not present a maximum purchase price as the next stake', async () => {
+    const f = fixture();
+    f.engine.tradeOptions.basis = 'payout';
+    const confirm = deferredPurchase(f);
+    const pending = f.buy();
+    await tick();
+    assert.match(f.card(), /Waiting for purchase confirmation/);
+    assert.doesNotMatch(f.card(), /Next stake/);
+    confirm();
+    await pending;
+});
+
+test('a full contract card keeps the permanent market, valuation and timed progress visible', async () => {
+    const f = fixture();
+    Object.assign(f.engine.tradeOptions, { duration: 1, duration_unit: 'm' });
+    await f.buy();
+    f.contract({ contract_id: 101, transaction_ids: { buy: 201 }, purchase_time: 60, date_expiry: 120,
+        is_sold: 0, shortcode: 'CALL_R_100_60S_S0P_0', payout: .67, bid_price: .4, profit: .05 });
+    for (const desktop of [true, false]) {
+        assert.match(f.card(desktop), /20 seconds left.*R_100.*Stake.*0\.35.*Floating P\/L.*0\.05.*Potential payout.*0\.67.*Duration.*1 m.*Detailed #101/);
+    }
 });

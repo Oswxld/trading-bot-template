@@ -129,7 +129,8 @@ export default Engine =>
                 if (quote) quotePlan();
                 const record = beginBotMasterPurchase(localStorage, accountId, operationId, payload);
                 this.isSold = false;
-                contractStatus({ id: 'contract.purchase_sent', data: payload.price });
+                contractStatus({ id: 'contract.purchase_sent', data: payload.price,
+                    pendingStake: { accountId, currency, amount: payload.price } });
                 // Exactly one HTTP purchase. Never invoke legacy retries or the
                 // direct socket if the master receipt is missing or uncertain.
                 let response;
@@ -242,7 +243,10 @@ export default Engine =>
                     const order = quote ? { buy: quote.id, price: quote.askPrice } : tradeOptionToBuy(contract_type, options);
                     if (!current()) throw new Error('Bot session changed.');
                     this.isSold = false;
-                    contractStatus({ id: 'contract.purchase_sent', data: order.price });
+                    contractStatus({ id: 'contract.purchase_sent', data: order.price,
+                        pendingStake: quote || options.basis === 'stake' ? {
+                            accountId: account.loginid, currency: account.currency, amount: Number(order.price),
+                        } : undefined });
                     if (!current()) throw new Error('Bot session changed.');
                     sent = true;
                     // Elapsed time alone says nothing about execution. Keep the same

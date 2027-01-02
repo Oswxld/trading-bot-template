@@ -22,6 +22,7 @@ import { TDbot } from 'Types';
 import RootStore from './root-store';
 
 export type TContractState = {
+    pendingStake?: { accountId: string; currency: string; amount: number };
     buy?: Buy;
     contract?: ProposalOpenContract;
     data: number;
@@ -39,6 +40,7 @@ export default class RunPanelStore {
         makeObservable(this, {
             active_index: observable,
             contract_stage: observable,
+            pending_stake: observable,
             dialog_options: observable,
             has_open_contract: observable,
             is_running: observable,
@@ -102,6 +104,7 @@ export default class RunPanelStore {
     }
 
     active_index = 0;
+    pending_stake: TContractState['pendingStake'] = undefined;
     contract_stage: TContractStage = contract_stages.NOT_RUNNING;
     dialog_options = {};
     has_open_contract = false;
@@ -680,6 +683,7 @@ export default class RunPanelStore {
         switch (contract_status.id) {
             case 'contract.purchase_sent': {
                 this.setContractStage(contract_stages.PURCHASE_SENT);
+                this.pending_stake = contract_status.pendingStake;
                 break;
             }
             case 'contract.purchase_received': {
@@ -846,6 +850,7 @@ export default class RunPanelStore {
     };
 
     setContractStage = (contract_stage: TContractStage) => {
+        this.pending_stake = undefined;
         this.contract_stage = contract_stage;
     };
 

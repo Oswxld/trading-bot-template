@@ -13,6 +13,8 @@ export function botReceipt(buy, account, options, type) {
         transaction_ids: { buy: Number(buy.transaction_id) },
         buy_price: Number(buy.buy_price),
         currency: account.currency || options?.currency,
+        ...(validId(options?.duration) && ['t', 's', 'm', 'h', 'd'].includes(options.duration_unit)
+            ? { report_duration: Number(options.duration), report_unit: options.duration_unit } : {}),
         date_start: buy.start_time ?? buy.purchase_time,
         ...(validId(buy.purchase_time) ? { purchase_time: Number(buy.purchase_time) } : {}),
         underlying_symbol: options?.symbol,

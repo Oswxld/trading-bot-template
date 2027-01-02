@@ -108,6 +108,7 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
         load(trade + 'bot-receipt.js');
     imports['./bot-master-routing.mjs'] = load(trade + 'bot-master-routing.mjs');
     const { connectBotReports } = load('src/services/bot-report-recovery.js');
+    imports['./bot-report-spots'] = load('src/stores/bot-report-spots.ts');
     const Store = load('src/stores/transactions-store.ts').default;
     const { contract_stages: stages } = imports['@/constants/contract-stage'] = load('src/constants/contract-stage.ts');
     const panel = { run_id: 'run-a', is_running: true, contract_stage: stages.STARTING };
@@ -121,7 +122,6 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
     const transactions = new Store(root, { client });
     const SummaryStore = load('src/stores/summary-card-store.ts').default;
     const summary = root.summary_card = new SummaryStore(root, { client });
-    bus.register('bot.contract', c => summary.onBotContractEvent(c));
     bus.register('bot.contract', c => transactions.onBotContractEvent(c));
     const close = simulated ? () => {} : connectBotReports({ api, account,
         transactions: paired ? transactions.reportsFor(account) : transactions, observer: bus,
@@ -710,4 +710,121 @@ test('a late open tick keeps the manual check available until a verified result 
     assert.doesNotMatch(f.html(), /Check status/);
     assert.match(f.card(), /Settled.*-0.35/);
     assert.equal(f.sent.filter(p => p.buy).length, 1);
+});
+
+test('legacy prices and epoch times agree across the report, Summary, Transactions and session reload', async () => {
+    const cache = {};
+    const f = fixture({ cache, type: 'DIGITMATCH' });
+    await f.buy();
+    const frame = { ...f.closed, entry_spot: undefined, exit_spot: null, entry_tick: '900.10', exit_tick: '900.20',
+        entry_tick_time: '1700000000', exit_tick_time: 1700000002 };
+    f.contract(frame);
+    await tick();
+    const report = f.transactions.latest_bot_contract;
+    assert.equal(report.entry_spot, '900.10');
+    assert.equal(report.exit_spot, '900.20');
+    assert.equal(report.entry_spot_time, 1700000000);
+    assert.equal(report.exit_spot_time, 1700000002);
+    assert.equal(f.summary.contract_info.entry_spot, report.entry_spot);
+    assert.equal(f.summary.contract_info.exit_spot, report.exit_spot);
+    assert.equal(f.summary.contract_info.entry_tick_time, 1700000000);
+    assert.equal(frame.entry_spot, undefined);
+    const restored = fixture({ cache });
+    for (const html of [f.html(), f.card(), f.card(false), restored.card(), restored.html()]) {
+        assert.match(html, /900\.10.*900\.20/);
+    }
+    assert.equal(f.totals.length, 1);
+    assert.equal(restored.sent.length, 0);
+});
+
+test('a sparse close retains the verified open entry and the detailed card shows both prices', async () => {
+    const f = fixture();
+    await f.buy();
+    const details = { contract_id: 101, purchase_time: 1700000000, tick_count: 5,
+        shortcode: 'CALL_R_100_5T_S0P_0', payout: .67, bid_price: .4, profit: .05 };
+    f.contract({ ...details, is_sold: 0, entry_spot: '17.00', entry_tick: 15,
+        entry_spot_time: '1700000001', entry_tick_time: 1700000000, current_spot: '19.50' });
+    assert.match(f.card(), /17\.00.*19\.50.*Detailed #101/);
+    assert.equal(f.summary.contract_info.profit, .05);
+    assert.equal(f.transactions.latest_bot_contract.profit, 0);
+    f.contract({ ...details, ...f.closed, entry_spot: null, entry_tick: ' ', entry_spot_time: null,
+        exit_spot: '20.90', exit_tick: 2, exit_spot_time: '1700000011' });
+    await tick();
+    const row = f.transactions.latest_bot_contract;
+    assert.equal(row.entry_tick_time, '1700000001');
+    assert.equal(row.exit_tick_time, '1700000011');
+    assert.equal(row.entry_tick, '17.00');
+    assert.equal(row.exit_tick, '20.90');
+    assert.equal(f.summary.contract_info.entry_spot, '17.00');
+    assert.match(f.card(false), /17\.00.*20\.90.*Detailed #101/);
+    assert.match(f.html(), /17\.00.*20\.90/);
+    assert.equal(f.transactions.statistics.total_profit, .32);
+});
+
+test('invalid prices cannot become zero, a current quote, a payout or another account’s price', async () => {
+    const f = fixture({ paired: true });
+    await f.buy();
+    f.transactions.onBotContractEvent({ ...f.closed, accountID: 'D', entry_spot: 999 });
+    f.transactions.onBotContractEvent({ ...f.closed, accountID: 'R', transaction_ids: { buy: 555 }, entry_spot: 888 });
+    assert.equal(f.summary.contract_info, null);
+    f.contract({ ...f.closed, entry_spot: 'NaN', entry_tick: false, exit_spot: '', exit_tick: Infinity,
+        entry_spot_time: -1, exit_tick_time: 'invalid', current_spot: 345, tick_stream: [{ tick: 345 }] });
+    await tick();
+    const row = f.transactions.latest_bot_contract;
+    for (const field of ['entry_spot', 'exit_spot', 'entry_spot_time', 'exit_spot_time']) {
+        assert.equal(row[field], undefined);
+    }
+    assert.doesNotMatch(f.card(), /345|999|888|Infinity|NaN/);
+    assert.equal(f.transactions.statistics.number_of_runs, 1);
+    assert.equal(f.sent.length, 1);
+});
+
+test('a delayed open frame cannot roll back a settled report or its summary', async () => {
+    const f = fixture();
+    await f.buy();
+    f.contract();
+    await tick();
+    f.transactions.onBotContractEvent({ ...f.closed, accountID: 'R', is_sold: 0, status: 'open', entry_spot: '197.99' });
+    assert.equal(f.summary.contract_info.entry_spot, 125.7);
+    assert.equal(f.transactions.latest_bot_contract.entry_spot, 125.7);
+    assert.equal(f.transactions.statistics.number_of_runs, 1);
+    assert.equal(f.totals.length, 1);
+});
+
+test('refresh after entry preserves the entry for a sparse settlement without replaying the strategy', async () => {
+    const cache = {};
+    const first = fixture({ cache });
+    await first.buy();
+    first.contract({ contract_id: 101, is_sold: 0, entry_tick: '543.00', entry_tick_time: 1700000010 });
+    await tick();
+    const entryCache = cache.transaction_cache;
+    first.contract({ contract_id: 101, is_sold: 0, current_spot: '540.12', profit: -.07 });
+    await tick();
+    assert.equal(cache.transaction_cache, entryCache);
+    first.close();
+    const restored = fixture({ cache });
+    restored.api.read = () => ({ ...restored.closed, entry_spot: null, exit_tick: '543.30', exit_spot: '' });
+    await restored.fire();
+    assert.match(restored.card(), /543\.00.*543\.30/);
+    assert.match(restored.html(), /543\.00.*543\.30/);
+    assert.equal(restored.transactions.latest_bot_contract.entry_spot_time, 1700000010);
+    assert.equal(restored.totals.length, 0);
+    assert.equal(restored.sent.filter(p => p.buy).length, 0);
+});
+
+test('a background close preserves prices only on its original account', async () => {
+    const f = fixture({ paired: true });
+    await f.buy();
+    f.contract({ contract_id: 101, is_sold: 0, entry_spot: '12.40' });
+    await tick();
+    f.change('D');
+    f.contract({ ...f.closed, entry_spot: undefined, exit_tick: '12.60', exit_spot: null });
+    await tick();
+    assert.equal(f.transactions.transactions.length, 0);
+    assert.doesNotMatch(f.card(), /12\.40|12\.60/);
+    f.change('R');
+    assert.match(f.card(), /12\.40.*12\.60/);
+    assert.match(f.html(), /12\.40.*12\.60/);
+    assert.equal(f.totals.length, 0);
+    assert.equal(f.transactions.statistics.number_of_runs, 1);
 });

@@ -526,7 +526,7 @@ export default class RunPanelStore {
     };
 
     registerBotListeners = () => {
-        const { summary_card, transactions } = this.root_store;
+        const { transactions } = this.root_store;
 
         observer.register('bot.running', this.onBotRunningEvent);
         observer.register('bot.sell', this.onBotSellEvent);
@@ -536,7 +536,6 @@ export default class RunPanelStore {
         observer.register('bot.trade_again', this.onBotTradeAgain);
         observer.register('contract.status', this.onContractStatusEvent);
         observer.register('bot.contract', this.onBotContractEvent);
-        observer.register('bot.contract', summary_card.onBotContractEvent);
         observer.register('bot.contract', transactions.onBotContractEvent);
         observer.register('bot.stop_button_click', this.onStopBotClick);
         observer.register('Error', this.onError);

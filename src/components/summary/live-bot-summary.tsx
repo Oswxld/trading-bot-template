@@ -23,6 +23,9 @@ type LookupResult = { state: 'loading' | 'unavailable' | 'missing' } | {
     profit: number;
 };
 
+// Preserve broker precision on digit contracts, including a trailing zero.
+const displaySpot = (value: unknown) => finite(value) == null ? undefined : String(value).trim();
+
 const ClosedTradeLookup = ({ account }: { account: string }) => {
     const [reference, setReference] = useState('');
     const [result, setResult] = useState<LookupResult>();
@@ -95,8 +98,8 @@ const LiveBotSummary = observer(() => {
     const profit = finite(done ? trade.profit : trade.floating_profit);
     const stream = Array.isArray(trade.tick_stream) ? trade.tick_stream : [];
     const lastTick = stream[stream.length - 1];
-    const currentSpot = done ? finite(trade.exit_spot ?? trade.exit_tick)
-        : finite(trade.current_spot) ?? finite(lastTick?.tick);
+    const currentSpot = done ? displaySpot(trade.exit_spot ?? trade.exit_tick)
+        : displaySpot(trade.current_spot) ?? displaySpot(lastTick?.tick);
     const ticks = finite(trade.tick_count);
     const passed = finite(trade.tick_passed) ?? (stream.length
         ? getCurrentTick(trade as Parameters<typeof getCurrentTick>[0]) : undefined);
@@ -130,6 +133,7 @@ const LiveBotSummary = observer(() => {
                 <span>#{trade.contract_id}</span>
             </div>
             <div className='bot-live-summary__spot'>
+                <span>{localize('Entry spot')} <b>{displaySpot(trade.entry_spot ?? trade.entry_tick) ?? '—'}</b></span>
                 <span>{done ? localize('Exit spot') : localize('Current spot')} <b>{currentSpot ?? '—'}</b></span>
                 {!done && ticks != null && ticks > 0 && passed != null &&
                     <span>{Math.min(ticks, Math.max(0, passed))} / {ticks} {localize('ticks')}</span>}
@@ -149,7 +153,6 @@ const LiveBotSummary = observer(() => {
                             <dd className={profit != null && profit > 0 ? 'summary__amount--positive'
                                 : profit != null && profit < 0 ? 'summary__amount--negative' : undefined}>{money(profit)}</dd>
                         </div>
-                        <div><dt>{localize('Entry spot')}</dt><dd>{finite(trade.entry_spot ?? trade.entry_tick) ?? '—'}</dd></div>
                         <div>
                             <dt>{done ? localize('Payout') : localize('Contract value')}</dt>
                             <dd>{money(finite(done ? trade.sell_price : trade.bid_price))}</dd>

@@ -8,6 +8,7 @@ import { TContractInfo } from '../components/summary/summary-card.types';
 import { transaction_elements } from '../constants/transactions';
 import { getStoredItemsByKey, setStoredItemsByKey } from '../utils/session-storage';
 import RootStore from './root-store';
+import { reportSpots } from './bot-report-spots';
 
 type TReportContract = TContractInfo & {
     settlement_delayed?: boolean;
@@ -128,7 +129,11 @@ export default class TransactionsStore {
     };
 
     onBotContractEvent(data: TContractInfo) {
-        this.pushTransaction(data);
+        const spots = this.pushTransaction(data);
+        // Store the accepted report before notifying the detailed card. Preserve
+        // the engine's raw P/L and control fields, never feed display dates back.
+        if (isAdminTestActive()) this.root_store.summary_card.onBotContractEvent(data);
+        else if (spots) this.root_store.summary_card.onBotContractEvent({ ...data, ...spots });
     }
 
     reportsFor(account: string) {
@@ -170,6 +175,7 @@ export default class TransactionsStore {
         const floating = (typeof rawProfit === 'number' ||
             (typeof rawProfit === 'string' && rawProfit.trim() !== '')) && Number.isFinite(Number(rawProfit))
             ? Number(rawProfit) : undefined;
+        const spots = reportSpots(data, prior);
         const contract = {
             ...prior,
             ...data,
@@ -180,10 +186,9 @@ export default class TransactionsStore {
             floating_profit: is_completed ? undefined : floating,
             run_id: prior?.run_id ?? this.root_store.run_panel.run_id,
             date_start: formatTime(data.date_start) ?? prior?.date_start,
-            entry_tick: data.entry_spot ?? prior?.entry_tick,
-            entry_tick_time: formatTime(data.entry_tick_time) ?? prior?.entry_tick_time,
-            exit_tick: (data as any).exit_spot ?? data.exit_tick ?? prior?.exit_tick,
-            exit_tick_time: formatTime(data.exit_tick_time) ?? prior?.exit_tick_time,
+            ...spots,
+            entry_tick_time: formatTime(spots.entry_spot_time) ?? prior?.entry_tick_time,
+            exit_tick_time: formatTime(spots.exit_spot_time) ?? prior?.exit_tick_time,
             profit: is_completed ? data.profit : 0,
         };
 
@@ -217,10 +222,13 @@ export default class TransactionsStore {
             });
         }
 
-        // Retain the newest receipts even if the report tab has never mounted.
-        // Open tick changes stay in memory. Only persist purchases and results.
+        // Save the first confirmed entry across a refresh without writing
+        // session storage for every live change in price or floating P/L.
         this.elements = { ...this.elements };
-        if (!prior || is_completed) this.persist(current_account);
+        const firstEntry = prior?.entry_spot == null && spots.entry_spot != null;
+        const firstEntryTime = prior?.entry_spot_time == null && spots.entry_spot_time != null;
+        if (!prior || is_completed || firstEntry || firstEntryTime) this.persist(current_account);
+        return spots;
     }
 
     private persist(account: string) {

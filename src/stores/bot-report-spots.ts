@@ -23,6 +23,14 @@ function epoch(value: unknown): number | undefined {
     return Number.isSafeInteger(seconds) && seconds > 0 && seconds < 1e11 ? seconds : undefined;
 }
 
+// The engine and the visible report must agree on out-of-order open
+// updates. A sparse reply does not reset the last observed broker time.
+export function openSpotClock(incoming: unknown, previous: unknown) {
+    const next = epoch(incoming);
+    const last = epoch(previous);
+    return { stale: next != null && last != null && next < last, time: next ?? last };
+}
+
 // Only broker-labelled prices are authoritative. Neither a current quote nor
 // a payout identifies the entry or exit tick. Times here are Unix seconds.
 export function reportSpots(frame: QuoteFields, prior?: QuoteFields) {

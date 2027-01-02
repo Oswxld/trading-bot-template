@@ -54,6 +54,7 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
             setStoredItemsByKey: (k, v) => cache[k] = structuredClone(v) },
         '@/external/bot-skeleton': { observer: bus, LogTypes: {}, MessageTypes: { SUCCESS: 'success', ERROR: 'error', NOTIFY: 'notify' } },
         '@/components/shared': {
+            isEmptyObject: value => value == null,
             formatTime: ms => new Date(ms).toISOString().slice(11, 19),
             getRoundedNumber: value => Number(value.toFixed(2)),
             formatDate: String, isEnded: c => !!c.is_sold, getIndicativePrice: c => Number(c.bid_price ?? c.sell_price),
@@ -69,7 +70,6 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
         '../../../utils/observer': { observer: bus }, '../../api/api-base': { api_base: base },
         '../../../constants/messages': { LogTypes: {} },
         '../utils/broadcast': { contractStatus: c => bus.emit('contract.status', c), log() {}, info() {}, contract: c => bus.emit('bot.contract', c) },
-        '../utils/helpers': { doUntilDone: fn => fn(), tradeOptionToBuy: () => ({ buy: 1, price: 0.35 }) },
         '@/services/trading-request-budget': { sendTradingRequestWithinBudget: async (_, send, allowed) => {
             if (allowed()) send();
         }, isTradingRateLimitError: () => false },
@@ -136,6 +136,7 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
         transactions: paired ? transactions.reportsFor(account) : transactions, observer: bus,
         selected: () => selected === account,
         current: () => (paired || account === selected) && api === base.api && api.connection.readyState === 1 });
+    imports['../utils/helpers'] = load(trade + '../utils/helpers.js');
     const Purchase = load(trade + 'Purchase.js').default, Open = load(trade + 'OpenContract.js').default;
     class Engine extends Purchase(Open(class {})) {
         accountInfo = base.account_info;
@@ -153,8 +154,6 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
     }
     const engine = new Engine();
     // Exercise the same one-based Bot.readDetails calls as generated XML.
-    const helpers = load(trade + '../utils/helpers.js');
-    imports['../utils/helpers'] = helpers;
     const bot = load(trade + '../Interface/BotInterface.js').default(engine);
     engine.observeOpenContract();
     imports['@/hooks/useStore'] = { useStore: () => ({ transactions, ...root }) };
@@ -1059,7 +1058,7 @@ for (const quoted of [false, true]) {
         await tick();
         assert.equal(first, reentrant);
         assert.equal(f.sent.length, 1);
-        assert.equal(f.sent[0].buy, quoted ? 'selected' : 1);
+        assert.equal(f.sent[0].buy, quoted ? 'selected' : '1');
         confirm();
         await first;
         await f.buy();
@@ -1478,4 +1477,103 @@ test('Blockly rejects conflicting partial confirmations and stays unchanged afte
         assert.equal(f.totals.length, 1);
         assert.equal(f.sent.filter(p => p.buy).length, 1);
     }
+});
+
+test('an out-of-order open reply cannot split Blockly entry details from the reports at settlement', async () => {
+    const f = fixture();
+    await f.buy();
+    f.contract({ contract_id: 101, is_sold: 0, current_spot_time: 1700000002,
+        entry_spot: '123.40', entry_spot_time: 1700000000, current_spot: '123.80' });
+    f.contract({ contract_id: 101, is_sold: 0, current_spot_time: null, tick_passed: 2 });
+    f.contract({ contract_id: 101, is_sold: 0, current_spot_time: 1699999999,
+        entry_tick: '999.00', entry_tick_time: 1699999998, current_spot: '999.50' });
+    f.contract({ ...f.closed, current_spot_time: 1700000001, entry_spot: null, exit_tick_time: 1700000003 });
+    await tick();
+    assert.equal(f.transactions.latest_bot_contract.entry_spot, '123.40');
+    assert.equal(f.bot.readDetails(7), 123.4);
+    assert.equal(f.bot.readDetails(6), '22:13:20');
+    assert.equal(f.totals.length, 1);
+});
+
+for (const type of ['CALL', 'PUT', 'DIGITMATCH', 'DIGITEVEN']) {
+    test(type + ' delayed confirmation through settlement agrees across Blockly, Summary, Journal and CSV', async () => {
+        const f = fixture({ type, paired: true });
+        Object.assign(f.engine.tradeOptions, { basis: 'stake', duration_unit: 't', duration: 3 });
+        if (type.startsWith('DIGIT')) f.engine.tradeOptions.prediction = 4;
+        const confirm = deferredPurchase(f);
+        const pending = f.buy();
+        await tick();
+        f.advance(45000);
+        assert.equal(f.timers.size, 0);
+        assert.match(f.card(false), /Waiting for purchase confirmation/);
+        assert.equal(f.buy(), pending);
+        assert.equal(f.sent.length, 1);
+        const params = f.sent[0].parameters;
+        assert.equal(params.contract_type, type);
+        assert.equal(params.amount, .35);
+        assert.equal(params.duration, 3);
+        if (type === 'DIGITEVEN') assert.equal(params.barrier, undefined);
+        if (type === 'DIGITMATCH') assert.equal(params.barrier, 4);
+        confirm();
+        await pending;
+        f.contract({ contract_id: 101, is_sold: 0, current_spot_time: 1700000003,
+            entry_spot: '500.10', entry_spot_time: 1700000001, current_spot: '500.20', profit: -.02 });
+        f.contract({ contract_id: 101, is_sold: 0, current_spot_time: 1700000002,
+            entry_tick: '600.00', entry_tick_time: 1700000000, current_spot: '600.50' });
+        const final = { ...f.closed, entry_spot: undefined, exit_spot: undefined,
+            exit_tick: '500.40', exit_tick_time: 1700000004 };
+        f.contract(final);
+        f.contract(final);
+        await tick();
+        const journal = f.journalView();
+        const details = f.details();
+        for (const view of [f.card(), f.card(false), f.html(), journal.html, journal.csv, ...Object.values(details)]) {
+            assert.match(view, /500\.10.*500\.40/);
+            assert.doesNotMatch(view, /600\.00/);
+        }
+        assert.match(journal.html, /From request 45000 ms/);
+        assert.deepEqual([6, 7, 8, 9].map(f.bot.readDetails), ['22:13:21', 500.1, '22:13:24', 500.4]);
+        assert.equal(f.transactions.bot_session_profit, .32);
+        assert.equal(f.totals.length, 1);
+        assert.equal(f.sent.length, 1);
+        assert.equal(f.timers.size, 0);
+        f.close();
+    });
+}
+
+test('100 consecutive buys keep one result per receipt across duplicate, delayed and missing feed updates', async () => {
+    const f = fixture({ paired: true });
+    let last;
+    for (let i = 1; i <= 100; i++) {
+        f.engine.state = { scope: 'BEFORE_PURCHASE', proposalsReady: true };
+        const pending = f.buy();
+        assert.equal(f.buy(), pending);
+        await pending;
+        if (last) f.contract(last);
+        const contract_id = 100 + i;
+        const settled = { ...f.closed, contract_id, transaction_ids: { buy: 200 + i, sell: 400 + i },
+            entry_spot: String(i) + '.10', exit_spot: String(i) + '.20',
+            ...(i % 2 === 0 && { status: 'lost', profit: -.35, sell_price: 0 }) };
+        if (i % 4 === 0) {
+            f.api.read = () => settled;
+            await f.fire();
+        } else f.contract(settled);
+        f.contract(settled);
+        await tick();
+        assert.equal(f.timers.size, 0);
+        assert.equal(f.totals.length, i);
+        assert.equal(f.transactions.latest_bot_contract.contract_id, contract_id);
+        assert.equal(f.bot.readDetails(7), i + .1);
+        assert.equal(f.bot.readDetails(9), i + .2);
+        last = settled;
+    }
+    assert.equal(f.sent.filter(order => order.buy).length, 100);
+    assert.equal(f.sent.filter(order => order.proposal_open_contract).length, 25);
+    assert.equal(f.transactions.statistics.won_contracts, 50);
+    assert.equal(f.transactions.statistics.lost_contracts, 50);
+    assert.equal(f.transactions.bot_session_profit.toFixed(2), '-1.50');
+    assert.equal(f.entries().filter(line => line.startsWith('Settlement confirmed')).length, 100);
+    assert.equal(f.entries().filter(line => line.startsWith('Purchase confirmed')).length, 100);
+    assert.equal(f.transactions.transactions.length, 100);
+    f.close();
 });

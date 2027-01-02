@@ -9,7 +9,7 @@ import { transaction_elements } from '../constants/transactions';
 import { getStoredItemsByKey, setStoredItemsByKey } from '../utils/session-storage';
 import RootStore from './root-store';
 import { localize } from '@deriv-com/translations';
-import { missingReportSpots, reportSpots, transactionFields } from './bot-report-spots';
+import { missingReportSpots, openSpotClock, reportSpots, transactionFields } from './bot-report-spots';
 
 type TReportContract = TContractInfo & {
     settlement_delayed?: boolean;
@@ -255,8 +255,8 @@ export default class TransactionsStore {
 
         // A late status read may contain an earlier tick than the live feed.
         // Final settlement always wins, even if it has no spot timestamp.
-        if (prior && !is_completed && data.current_spot_time != null && prior.current_spot_time != null &&
-            Number(data.current_spot_time) < Number(prior.current_spot_time)) return;
+        const clock = openSpotClock(data.current_spot_time, prior?.current_spot_time);
+        if (!is_completed && clock.stale) return;
 
         const formatTime = (value: string | number | undefined) =>
             value ? formatDate(value, 'YYYY-M-D HH:mm:ss [GMT]') : undefined;
@@ -270,6 +270,7 @@ export default class TransactionsStore {
         const contract = {
             ...prior,
             ...data,
+            ...(!is_completed && { current_spot_time: clock.time }),
             is_completed,
             // A late open frame must not hide the manual recovery action.
             settlement_delayed: !is_completed && !!prior?.settlement_delayed,

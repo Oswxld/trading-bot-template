@@ -1,4 +1,4 @@
-import { missingReportSpots, reportSpots } from '@/stores/bot-report-spots';
+import { missingReportSpots, openSpotClock, reportSpots } from '@/stores/bot-report-spots';
 import { matchBotContract } from './bot-receipt';
 import { getRoundedNumber } from '@/components/shared';
 import { api_base } from '../../api/api-base';
@@ -51,13 +51,16 @@ export default Engine =>
             const sameBuy = this.botReceipt && prior?.transaction_ids?.buy != null &&
                 this.expectedContractId(prior.contract_id) &&
                 String(prior.transaction_ids.buy) === String(this.botReceipt.transaction_ids.buy);
+            const open = [false, 0, '0'].includes(contract.is_sold);
+            const clock = openSpotClock(contract.current_spot_time, sameBuy ? prior.current_spot_time : undefined);
+            if (open && clock.stale) return;
             const spots = reportSpots(contract, sameBuy ? {
                 entry_spot: prior.entry_spot, entry_spot_time: prior.entry_spot_time,
             } : undefined);
             const details = recoveredSpots ? missingReportSpots(spots, recoveredSpots) ?? spots : spots;
             // Only the Blockly snapshot needs the aliases. Keep broker events
             // and accounting on the original, validated settlement.
-            this.data.contract = { ...contract, ...details };
+            this.data.contract = { ...contract, ...details, ...(open && { current_spot_time: clock.time }) };
             this.setContractFlags(this.data.contract);
             // The broker may encode the open flag as a string.
             if (this.masterReceipt) this.isSold = false;

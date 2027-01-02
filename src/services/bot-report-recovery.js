@@ -239,8 +239,33 @@ export function connectBotReports({ api, account, current, observer, transaction
         schedule(item, engine ? 2500 : 250);
     }
 
-    const onReceipt = ({ receipt, engine, owner, reportOnly }) => {
-        if (owner === api && (selected() || reportOnly)) track(receipt, engine, reportOnly);
+    const onReceipt = ({ receipt, engine, owner, reportOnly, early }) => {
+        if (owner !== api || (!selected() && !reportOnly)) return;
+        track(receipt, engine, reportOnly);
+        if (!early?.length) return;
+        const id = key(receipt?.contract_id);
+        const item = tracked.get(id);
+        if (!item || item.receipt !== receipt) return;
+        // Purchase emits the receipt before assigning engine.contractId and
+        // dispatching purchaseSuccessful. Replay only after both have run.
+        queueMicrotask(() => {
+            if (!active() || tracked.get(id) !== item) return;
+            for (const frame of early) {
+                if (key(frame.contract_id) !== id ||
+                    key(frame.transaction_ids?.buy) !== key(receipt.transaction_ids.buy)) continue;
+                if (completed(id)) {
+                    fillPrices(frame);
+                } else if (tracked.get(id) === item && stillPending(id)) {
+                    if (engine?.masterReceipt && !engine.$scope.stopped && selected()) {
+                        // Only the master engine can validate and release its own lock.
+                        if (key(engine.contractId) === id) engine.acceptOpenContract(frame);
+                    } else {
+                        accept(frame, true);
+                    }
+                }
+            }
+            if (tracked.get(id) === item && !stillPending(id)) remove(id);
+        });
     };
     const restore = () => {
         if (!active()) return;

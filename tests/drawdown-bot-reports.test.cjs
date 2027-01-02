@@ -167,7 +167,7 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
         sell_price: '0.67', profit: '0.32', entry_spot: 125.7, exit_spot: 127.1 };
     api.read = () => closed;
     return {
-        bot, engine, api, sent, close, transactions, timers, totals, closed, bus, journal,
+        bot, engine, api, sent, close, transactions, timers, totals, closed, bus, journal, listenerCount: () => listeners.size,
         advance: ms => { elapsed += ms; },
         entries: () => journal.filtered_messages.map(item => item.extra.execution).reverse(),
         journalView: () => {
@@ -1576,4 +1576,107 @@ test('100 consecutive buys keep one result per receipt across duplicate, delayed
     assert.equal(f.entries().filter(line => line.startsWith('Purchase confirmed')).length, 100);
     assert.equal(f.transactions.transactions.length, 100);
     f.close();
+});
+
+test('early PUT loss retains both prices when no later status or history has quotes', async () => {
+    const f = fixture({ type: 'PUT', paired: true });
+    const before = f.listenerCount();
+    const confirm = deferredPurchase(f);
+    const order = f.buy();
+    await tick();
+    const sold = { ...f.closed, status: 'lost', profit: -.35, sell_price: 0,
+        entry_spot: '125.70', exit_spot: '127.10', entry_spot_time: 1700000000, exit_spot_time: 1700000001 };
+    f.api.read = () => null;
+    f.api.history = () => [{ ...historical, contract_type: 'PUT' }];
+    f.contract(sold);
+    f.contract(sold);
+    await tick();
+    assert.equal(f.transactions.transactions.length, 0);
+    assert.equal(f.totals.length, 0);
+    f.advance(45000);
+    confirm();
+    await order;
+    await tick();
+    assert.match(f.html(), /125\.70.*127\.10/);
+    assert.equal(f.totals.length, 1);
+    assert.equal(f.timers.size, 0);
+    assert.equal(f.listenerCount(), before);
+    assert.equal(f.transactions.statistics.total_profit, -.35);
+    assert.equal(f.transactions.statistics.lost_contracts, 1);
+    assert.equal(f.totals.length, 1);
+    assert.equal(f.engine.state.scope, 'STOP');
+    assert.equal(f.timers.size, 0);
+    assert.equal(f.sent.length, 1);
+    assert.equal(f.entries().filter(x => x.startsWith('Settlement confirmed')).length, 1);
+    assert.deepEqual([7, 9].map(f.bot.readDetails), [125.7, 127.1]);
+    for (const view of [f.html(), f.card(), f.card(false), ...Object.values(f.journalView()), ...Object.values(f.details())])
+        assert.match(view, /125\.70.*127\.10/);
+});
+
+test('early entry and incomplete close survive a price-free history settlement', async () => {
+    const f = fixture({ type: 'PUT' });
+    const confirm = deferredPurchase(f);
+    const order = f.buy();
+    await tick();
+    f.contract({ contract_id: 101, transaction_ids: { buy: 201 }, is_sold: 0, entry_tick: '125.70' });
+    f.contract({ ...f.closed, entry_spot: undefined, exit_spot: '127.10', status: 'lost', profit: -.35, sell_price: null });
+    await tick();
+    confirm();
+    await order;
+    assert.equal(f.totals.length, 0);
+    f.api.read = () => null;
+    f.api.history = () => [{ ...historical, contract_type: 'PUT' }];
+    await f.fire();
+    assert.match(f.html(), /125\.70.*127\.10/);
+    assert.deepEqual([7, 9].map(f.bot.readDetails), [125.7, 127.1]);
+    assert.equal(f.totals.length, 1);
+    assert.equal(f.sent.filter(r => r.buy).length, 1);
+});
+
+test('early updates must match this receipt, account, symbol and stake', async () => {
+    const f = fixture();
+    const confirm = deferredPurchase(f);
+    const order = f.buy();
+    await tick();
+    for (const fields of [{ accountID: 'D' }, { contract_id: 104 }, { transaction_ids: { buy: 202 } },
+        { transaction_ids: {} }, { underlying_symbol: 'R_10' }, { currency: 'EUR' }, { buy_price: 1 }])
+        f.contract({ ...f.closed, ...fields, entry_spot: 999 });
+    await tick();
+    confirm();
+    await order;
+    assert.equal(f.totals.length, 0);
+    assert.equal(f.transactions.latest_bot_contract.entry_spot, undefined);
+    f.contract();
+    await tick();
+    assert.equal(f.totals.length, 1);
+    assert.doesNotMatch(f.html(), /999/);
+});
+
+test('an early close followed by an account switch is report-only on its original account', async () => {
+    const f = fixture({ paired: true });
+    const confirm = deferredPurchase(f);
+    const order = f.buy();
+    await tick();
+    f.contract();
+    await tick();
+    f.change('D');
+    confirm();
+    await assert.rejects(order, /Purchase confirmed/);
+    await tick();
+    assert.equal(f.transactions.transactions.length, 0);
+    f.change('R');
+    assert.match(f.html(), /125\.7.*127\.1/);
+    assert.equal(f.totals.length, 0);
+    assert.equal(f.sent.length, 1);
+});
+
+test('a failed dispatch drops the early update listener and never creates a trade', async () => {
+    const f = fixture();
+    const count = f.listenerCount();
+    f.api.send = async () => { f.contract(); throw new Error('connection lost'); };
+    await assert.rejects(f.buy(), /unconfirmed/);
+    await tick();
+    assert.equal(f.listenerCount(), count);
+    assert.equal(f.transactions.transactions.length, 0);
+    assert.equal(f.totals.length, 0);
 });

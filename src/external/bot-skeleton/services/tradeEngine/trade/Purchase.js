@@ -28,6 +28,27 @@ function execution(owner, account, phase, type, symbol) {
     });
 }
 
+// Listen locally to the existing account feed during this one dispatch.
+// No extra broker subscription or timeout. A receipt is still required.
+function captureEarlyUpdates(api) {
+    const frames = [];
+    let subscription;
+    try {
+        subscription = api.onMessage?.().subscribe(({ data }) => {
+            const frame = data?.proposal_open_contract;
+            if (data?.error || !frame?.contract_id || !frame.transaction_ids?.buy) return;
+            if (frames.length >= 32) frames.shift();
+            frames.push(frame);
+        });
+    } catch { /* Normal receipt and status recovery remain available. */ }
+    return {
+        frames,
+        close() {
+            try { subscription?.unsubscribe(); } catch { /* Never affect the buy. */ }
+        },
+    };
+}
+
 let delayIndex = 0;
 let purchase_reference;
 let nextStatusRequest = 90000000 + Math.floor(Math.random() * 1000000);
@@ -145,7 +166,7 @@ export default Engine =>
                     pendingStake: { accountId, currency, amount: payload.price } });
                 // Exactly one HTTP purchase. Never invoke legacy retries or the
                 // direct socket if the master receipt is missing or uncertain.
-                let response;
+                let response, capture;
                 try {
                     if (quote) {
                         try { quotePlan(); }
@@ -155,6 +176,7 @@ export default Engine =>
                         }
                     }
                     execution(api, accountId, 'request', contract_type, options.symbol);
+                    capture = captureEarlyUpdates(api);
                     response = await send();
                 } catch (error) {
                     // The transport exposes staleSignal only for an exact
@@ -163,16 +185,18 @@ export default Engine =>
                         !clearBotMasterUnsent(localStorage, record))
                         throw botMasterError('Master bot purchase state could not be cleared. Check the Deriv statement.');
                     throw error;
+                } finally {
+                    capture?.close();
                 }
                 const confirmed = recordBotMasterReceipt(localStorage, record, response?.buy);
                 if (!running()) {
                     // A late receipt is evidence of a purchase, never a reason to restart.
-                    this.reportReceipt(response.buy, contract_type, api);
+                    this.reportReceipt(response.buy, contract_type, api, capture.frames);
                     return;
                 }
                 this.masterReceipt = confirmed;
                 this.masterIdentity = identity;
-                this.handlePurchaseSuccess(response, contract_type);
+                this.handlePurchaseSuccess(response, contract_type, api, capture.frames);
                 void this.monitorMasterContract(api, confirmed, running);
             } catch (error) {
                 throw botMasterError(error?.message || 'Master bot purchase not confirmed. Check the Deriv statement.');
@@ -200,7 +224,7 @@ export default Engine =>
             }
         }
 
-        reportReceipt(buy, type, owner) {
+        reportReceipt(buy, type, owner, early) {
             if (!owner || owner.isAdminSimulation || isAdminTestActive()) return;
             const receipt = botReceipt(buy, this.accountInfo, this.tradeOptions, type);
             if (!receipt) return;
@@ -209,15 +233,15 @@ export default Engine =>
             // Reporting is separate from the interpreter's run/stop listeners.
             // Never let a view error turn a confirmed buy into a retry.
             try {
-                globalObserver.emit('bot.receipt', { receipt, engine: this, owner });
+                globalObserver.emit('bot.receipt', { receipt, engine: this, owner, early });
             } catch {
                 console.warn('Bot Builder could not display the receipt. Check the Deriv statement.');
             }
         }
 
-        handlePurchaseSuccess(response, contract_type, owner = api_base.api) {
+        handlePurchaseSuccess(response, contract_type, owner = api_base.api, early) {
             const { buy } = response;
-            this.reportReceipt(buy, contract_type, owner);
+            this.reportReceipt(buy, contract_type, owner, early);
             if (!owner?.isAdminSimulation && (owner !== api_base.api || this.$scope.stopped)) return;
             contractStatus({ id: 'contract.purchase_received', data: buy.transaction_id, buy });
             this.contractId = buy.contract_id;
@@ -265,16 +289,22 @@ export default Engine =>
                     // Elapsed time alone says nothing about execution. Keep the same
                     // buy in flight until its transport resolves or rejects.
                     execution(owner, account.loginid, 'request', contract_type, options.symbol);
-                    const reply = await owner.send(order);
+                    const capture = captureEarlyUpdates(owner);
+                    let reply;
+                    try {
+                        reply = await owner.send(order);
+                    } finally {
+                        capture.close();
+                    }
                     if (reply?.error) throw reply;
                     const receipt = botReceipt(reply?.buy, account, options, contract_type);
                     if (!receipt) throw new Error('Invalid purchase confirmation.');
                     confirmed = true;
                     if (!current()) {
-                        globalObserver.emit('bot.receipt', { receipt, owner, reportOnly: true });
+                        globalObserver.emit('bot.receipt', { receipt, owner, reportOnly: true, early: capture.frames });
                         throw new Error('Purchase confirmed after the session changed.');
                     }
-                    this.handlePurchaseSuccess(reply, contract_type, owner);
+                    this.handlePurchaseSuccess(reply, contract_type, owner, capture.frames);
                 } catch (error) {
                     let message = 'Purchase unconfirmed. Check the Deriv statement before restarting. No automatic retry.';
                     if (!sent) message = 'Bot purchase was not sent. Check the account and proposal.';

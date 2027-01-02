@@ -1,3 +1,4 @@
+import { transactionFields } from '@/stores/bot-report-spots';
 import { observer } from 'mobx-react-lite';
 import { useStore } from '@/hooks/useStore';
 import { downloadFile, getSuccessJournalMessage } from '@/utils/download';
@@ -35,62 +36,26 @@ const Download = observer(({ tab }: TDownloadProps) => {
             ],
         ];
         transaction_list.forEach((transaction: any) => {
-            const data = transaction.data || transaction;
-            if (typeof data === 'string') return;
-
-            // Handle both old and new API structures
-            const market_name = data.display_name || getSymbolDisplayNameSync(data.underlying_symbol || '');
-
-            // Transaction IDs - new API structure
-            const buy_ref_id = String(data.transaction_ids?.buy || data.id || '');
-            const sell_ref_id = String(data.transaction_ids?.sell || '');
-
-            // Barrier
-            const barrier = String(data.barrier || '');
-
-            // Start Time - new API uses purchase_time
-            const start_time = data.purchase_time
-                ? new Date(data.purchase_time * 1000).toISOString().replace('T', ' ').replace('Z', ' GMT')
-                : String(data.date_start || '');
-
-            // Entry Spot
-            const entry_spot = String(data.entry_spot || '');
-
-            // Entry Spot Time - new API uses entry_spot_time
-            const entry_spot_time = data.entry_spot_time
-                ? new Date(data.entry_spot_time * 1000).toISOString().replace('T', ' ').replace('Z', ' GMT')
-                : String(data.entry_tick_time || '');
-
-            // Exit Spot
-            const exit_spot = String(data.exit_spot || '');
-
-            // Exit Spot Time - new API might use different field
-            const exit_spot_time = data.exit_spot_time
-                ? new Date(data.exit_spot_time * 1000).toISOString().replace('T', ' ').replace('Z', ' GMT')
-                : String(data.exit_tick_time || '');
-
-            // Buy Price
-            const buy_price = String(data.buy_price || '');
-
-            // Profit/Loss
-            const profit_loss = String(data.profit || '');
-
+            const data = transaction.data ?? transaction;
+            if (transaction.type === 'divider' || !data || typeof data !== 'object') return;
+            const fields = transactionFields(data);
             items.push([
-                market_name,
-                buy_ref_id,
-                sell_ref_id,
-                barrier,
-                start_time,
-                entry_spot,
-                entry_spot_time,
-                exit_spot,
-                exit_spot_time,
-                buy_price,
-                profit_loss,
+                data.display_name || getSymbolDisplayNameSync(data.underlying_symbol || data.underlying || ''),
+                String(data.transaction_ids?.buy ?? data.id ?? ''),
+                String(data.transaction_ids?.sell ?? ''),
+                String(data.barrier ?? ''),
+                fields.start,
+                String(fields.entry ?? ''),
+                fields.entryTime,
+                String(fields.exit ?? ''),
+                fields.exitTime,
+                String(data.buy_price ?? ''),
+                data.is_completed ? String(data.profit ?? '') : '',
             ]);
         });
 
-        const content = items.map(e => e.join(',')).join('\n');
+        const escapeCell = (cell: string) => /[",\r\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell;
+        const content = items.map(row => row.map(escapeCell).join(',')).join('\n');
         downloadFile(localize('Transactions'), content);
     };
 

@@ -109,7 +109,7 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
         load(trade + 'bot-receipt.js');
     imports['./bot-master-routing.mjs'] = load(trade + 'bot-master-routing.mjs');
     const { connectBotReports } = load('src/services/bot-report-recovery.js');
-    imports['./bot-report-spots'] = load('src/stores/bot-report-spots.ts');
+    imports['@/stores/bot-report-spots'] = imports['./bot-report-spots'] = load('src/stores/bot-report-spots.ts');
     const Store = load('src/stores/transactions-store.ts').default;
     const { contract_stages: stages } = imports['@/constants/contract-stage'] = load('src/constants/contract-stage.ts');
     const panel = { run_id: 'run-a', is_running: true, contract_stage: stages.STARTING };
@@ -165,6 +165,23 @@ function fixture({ cache = {}, account = 'R', type = 'CALL', simulated = false, 
             return renderToStaticMarkup(React.createElement(Summary, { is_drawer_open: true }));
         },
         html: () => renderToStaticMarkup(React.createElement(List, { is_drawer_open: true })),
+        details: (row = transactions.transactions[0].data) => {
+            let csv;
+            const rows = [{ type: 'divider', data: 'separator' }, { type: 'contract', data: row }];
+            imports['react-content-loader'] = { default: () => 'LOADING' };
+            imports['@/utils/download'] = { downloadFile: (_, content) => { csv = content; } };
+            imports['@/hooks/useStore'] = { useStore: () => ({
+                journal: {}, run_panel: { is_running: false }, transactions: { transactions: rows },
+            }) };
+            const Download = load('src/components/download/download.tsx').default;
+            Download({ tab: 'transactions' }).props.children.props.onClick();
+            const render = (file, props) => renderToStaticMarkup(React.createElement(
+                load('src/components/transaction-details/' + file + '.tsx').default, props));
+            const mobile = render('mobile-transaction-card', { transaction: row });
+            const desktop = render('desktop-transaction-table', { transactions: rows });
+            const popover = renderToStaticMarkup(imports['./transaction'].default({ contract: row }).props.message);
+            return { csv, mobile, desktop, popover };
+        },
         buy: () => engine.purchase(type),
         change: id => { selected = id; if (paired) client.loginid = id; },
         contract: (c = closed) => api.emit({ msg_type: 'proposal_open_contract', proposal_open_contract: c }),
@@ -1027,23 +1044,21 @@ for (const quoted of [false, true]) {
     });
 }
 
-test('direct timeout stops this run, then a late receipt can only update reports', async () => {
+test('slow acknowledgement remains in flight without a deadline and advances the same run once', async () => {
     const f = fixture();
     const confirm = deferredPurchase(f);
     const pending = f.buy();
     await tick();
-    const failed = assert.rejects(pending, /Check the Deriv statement/);
-    await f.fire();
-    await failed;
-    await assert.rejects(f.buy(), /No automatic retry/);
-    confirm();
-    await tick();
-    assert.equal(f.engine.contractId, undefined);
+    assert.equal(f.timers.size, 0);
+    assert.equal(f.buy(), pending);
     assert.equal(f.sent.length, 1);
-    assert.match(f.html(), /Pending|Check status/);
-    await f.fire();
+    confirm();
+    await pending;
+    assert.equal(f.engine.contractId, 101);
+    f.contract();
+    await tick();
     assert.equal(f.transactions.statistics.won_contracts, 1);
-    assert.equal(f.totals.length, 0);
+    assert.equal(f.totals.length, 1);
     assert.equal(f.sent.filter(p => p.buy).length, 1);
 });
 
@@ -1127,4 +1142,46 @@ test('the interpreter rejects automatic restarts during dispatch, uncertainty an
         listeners.Error({ code: 'DisconnectError' });
         await assert.rejects(running, { code: 'DisconnectError' });
     }
+});
+
+test('mobile, desktop, popover and CSV preserve legacy decimals, zero, GMT times and quoted names', () => {
+    const f = fixture();
+    const details = f.details({ ...f.closed, display_name: 'Market, "A"', entry_spot: null, entry_tick: '543.00',
+        exit_spot: 0, entry_tick_time: '2026-1-2 03:04:05 GMT', exit_spot_time: 1700000002,
+        barrier: 0, profit: 0, is_completed: true });
+    for (const view of [details.mobile, details.desktop, details.popover]) {
+        assert.match(view, /543\.00.*>0</);
+        assert.doesNotMatch(view, /LOADING/);
+    }
+    for (const view of [details.mobile, details.popover, details.csv]) {
+        assert.match(view, /2026-01-02 03:04:05 GMT/);
+        assert.match(view, /2023-11-14 22:13:22 GMT/);
+    }
+    assert.equal(details.csv.split('\n').length, 2);
+    assert.equal(details.csv.split('\n')[1], '"Market, ""A""",201,301,0,,543.00,2026-01-02 03:04:05 GMT,0,2023-11-14 22:13:22 GMT,0.35,0');
+});
+
+test('missing spots stop loading on settlement and recovered quotes update all detail views', async () => {
+    const f = fixture();
+    await sparseSettlement(f);
+    const before = f.details();
+    for (const view of [before.mobile, before.desktop]) {
+        assert.match(view, /—.*—/);
+        assert.doesNotMatch(view, /LOADING/);
+    }
+    f.contract();
+    await tick();
+    const after = f.details();
+    for (const view of [after.mobile, after.desktop, after.popover, after.csv, f.html()])
+        assert.match(view, /125\.7.*127\.1/);
+    assert.match(after.popover, /Exit spot/);
+    assert.doesNotMatch(after.popover, /Exit time/);
+});
+
+test('pending details load missing spots while CSV leaves unconfirmed profit blank', async () => {
+    const f = fixture();
+    await f.buy();
+    const { mobile, desktop, csv } = f.details();
+    for (const view of [mobile, desktop]) assert.match(view, /LOADING/);
+    assert.match(csv, /,0\.35,$/);
 });

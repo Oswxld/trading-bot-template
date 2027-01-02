@@ -1,3 +1,4 @@
+import { transactionFields } from '@/stores/bot-report-spots';
 import React from 'react';
 import classNames from 'classnames';
 import { TransactionFieldLoader, TransactionIconLoader } from './transaction-loaders';
@@ -10,7 +11,6 @@ import { getSymbolDisplayNameSync } from '@/utils/symbol-display-name';
 import { LegacyRadioOffIcon, LegacyRadioOnIcon } from '@deriv/quill-icons';
 import { Localize, localize } from '@deriv-com/translations';
 import { MarketIcon } from '../market/market-icon';
-import { convertDateFormat } from '../shared';
 import Popover from '../shared_ui/popover';
 import { TradeTypeIcon } from '../trade-type/trade-type-icon';
 
@@ -61,7 +61,7 @@ const PopoverItem = ({ icon, title, children }: TPopoverItem) => (
     </div>
 );
 
-const PopoverContent = ({ contract }: TPopoverContent) => (
+const PopoverContent = ({ contract, fields }: TPopoverContent & { fields: ReturnType<typeof transactionFields> }) => (
     <div className='transactions__popover-content'>
         {contract.transaction_ids && (
             <PopoverItem title={<Localize i18n_default_text='Reference IDs' />}>
@@ -95,51 +95,35 @@ const PopoverContent = ({ contract }: TPopoverContent) => (
                     <div className='transactions__popover-value'>{`${contract.low_barrier} ${localize('(Low)')}`}</div>
                 </PopoverItem>
             ))}
-        {contract.date_start && (
+        {fields.start && (
             <PopoverItem title={localize('Start time')}>
-                <div className='transactions__popover-value'>
-                    {convertDateFormat(contract.date_start, 'YYYY-M-D HH:mm:ss [GMT]', 'YYYY-MM-DD HH:mm:ss [GMT]')}
-                </div>
+                <div className='transactions__popover-value'>{fields.start}</div>
             </PopoverItem>
         )}
-        {contract.entry_spot && (
+        {fields.entry != null && (
             <PopoverItem title={localize('Entry spot')}>
-                <div className='transactions__popover-value'>{contract.entry_spot}</div>
-                {contract.entry_tick_time && (
-                    <div className='transactions__popover-value'>
-                        {convertDateFormat(
-                            contract.entry_tick_time,
-                            'YYYY-M-D HH:mm:ss [GMT]',
-                            'YYYY-MM-DD HH:mm:ss [GMT]'
-                        )}
-                    </div>
-                )}
+                <div className='transactions__popover-value'>{fields.entry}</div>
+                {fields.entryTime && <div className='transactions__popover-value'>{fields.entryTime}</div>}
             </PopoverItem>
         )}
-        {(contract.exit_spot && contract.exit_tick_time && (
+        {fields.exit != null && (
             <PopoverItem title={localize('Exit spot')}>
-                <div className='transactions__popover-value'>{contract.exit_spot}</div>
-                <div className='transactions__popover-value'>
-                    {convertDateFormat(contract.exit_tick_time, 'YYYY-M-D HH:mm:ss [GMT]', 'YYYY-MM-DD HH:mm:ss [GMT]')}
-                </div>
+                <div className='transactions__popover-value'>{fields.exit}</div>
+                {fields.exitTime && <div className='transactions__popover-value'>{fields.exitTime}</div>}
             </PopoverItem>
-        )) ||
-            (contract.exit_spot && (
-                <PopoverItem title={localize('Exit time')}>
-                    <div className='transactions__popover-value'>{contract.exit_spot}</div>
-                </PopoverItem>
-            ))}
+        )}
     </div>
 );
 
 const Transaction = ({ contract, active_transaction_id, onClickTransaction }: TTransaction) => {
+    const fields = transactionFields(contract ?? {});
     return (
         <Popover
             zIndex={popover_zindex.TRANSACTION.toString()}
             alignment={isDbotRTL() ? 'right' : 'left'}
             className='transactions__item-wrapper'
             is_open={!!(contract && active_transaction_id === contract?.transaction_ids?.buy)}
-            message={contract && <PopoverContent contract={contract} />}
+            message={contract && <PopoverContent contract={contract} fields={fields} />}
         >
             <div
                 data-testid='dt_transactions_item'
@@ -181,14 +165,14 @@ const Transaction = ({ contract, active_transaction_id, onClickTransaction }: TT
                     <TransactionIconWithText
                         icon={<LegacyRadioOnIcon height={10} width={10} />}
                         title={localize('Entry spot')}
-                        message={contract?.entry_spot ?? (contract?.is_completed ? '—' : <TransactionFieldLoader />)}
+                        message={fields.entry ?? (contract?.is_completed ? '—' : <TransactionFieldLoader />)}
                     />
                 </div>
                 <div className='transactions__cell transactions__exit-spot'>
                     <TransactionIconWithText
                         icon={<LegacyRadioOffIcon height={10} width={10} />}
                         title={localize('Exit spot')}
-                        message={contract?.exit_spot ?? (contract?.is_completed ? '—' : <TransactionFieldLoader />)}
+                        message={fields.exit ?? (contract?.is_completed ? '—' : <TransactionFieldLoader />)}
                     />
                 </div>
                 <div className='transactions__cell transactions__stake'>

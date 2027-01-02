@@ -50,3 +50,22 @@ export function missingReportSpots(prior: QuoteFields, frame: QuoteFields) {
     if (merged.entry_spot_time && merged.exit_spot_time && merged.exit_spot_time < merged.entry_spot_time) return;
     return merged;
 }
+
+// Older stored reports have formatted GMT strings in the tick time fields.
+function displayTime(seconds: number | undefined, legacy?: Spot) {
+    if (seconds) return new Date(seconds * 1000).toISOString().slice(0, 19).replace('T', ' ') + ' GMT';
+    if (typeof legacy !== 'string') return '';
+    const match = /^(\d{4})-(\d{1,2})-(\d{1,2}) (\d{2}:\d{2}:\d{2}) GMT$/.exec(legacy);
+    return match ? `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')} ${match[4]} GMT` : '';
+}
+
+export function transactionFields(row: QuoteFields & { date_start?: Spot; purchase_time?: Spot }) {
+    const spots = reportSpots(row);
+    return {
+        entry: spots.entry_spot,
+        exit: spots.exit_spot,
+        entryTime: displayTime(spots.entry_spot_time, row.entry_tick_time),
+        exitTime: displayTime(spots.exit_spot_time, row.exit_tick_time),
+        start: displayTime(epoch(row.date_start), row.date_start) || displayTime(epoch(row.purchase_time)),
+    };
+}

@@ -233,10 +233,8 @@ export default Engine =>
                 account.loginid === api_base.account_info?.loginid && account.currency === api_base.account_info?.currency &&
                 localStorage.getItem('active_loginid') === account.loginid;
             const task = Promise.resolve().then(async () => {
-                let timer;
                 let sent = false;
                 let confirmed = false;
-                let expired = false;
                 try {
                     const quote = this.is_proposal_subscription_required ? this.selectProposal(contract_type) : null;
                     if (this.is_proposal_subscription_required && (!quote?.id || !(Number(quote.askPrice) > 0)))
@@ -247,26 +245,18 @@ export default Engine =>
                     contractStatus({ id: 'contract.purchase_sent', data: order.price });
                     if (!current()) throw new Error('Bot session changed.');
                     sent = true;
-                    const response = Promise.resolve(owner.send(order)).then(reply => {
-                        if (reply?.error) throw reply;
-                        const receipt = botReceipt(reply?.buy, account, options, contract_type);
-                        if (!receipt) throw new Error('Invalid purchase confirmation.');
-                        confirmed = true;
-                        if (expired || !current()) {
-                            // Late receipts may update reports, never a stopped or newer strategy.
-                            globalObserver.emit('bot.receipt', {
-                                receipt, owner, reportOnly: true,
-                            });
-                            throw new Error('Purchase confirmed after the session changed.');
-                        }
-                        this.handlePurchaseSuccess(reply, contract_type, owner);
-                    });
-                    await Promise.race([response, new Promise((_, reject) => {
-                        timer = setTimeout(() => {
-                            expired = true;
-                            reject(new Error('Purchase confirmation timed out.'));
-                        }, 20000);
-                    })]);
+                    // Elapsed time alone says nothing about execution. Keep the same
+                    // buy in flight until its transport resolves or rejects.
+                    const reply = await owner.send(order);
+                    if (reply?.error) throw reply;
+                    const receipt = botReceipt(reply?.buy, account, options, contract_type);
+                    if (!receipt) throw new Error('Invalid purchase confirmation.');
+                    confirmed = true;
+                    if (!current()) {
+                        globalObserver.emit('bot.receipt', { receipt, owner, reportOnly: true });
+                        throw new Error('Purchase confirmed after the session changed.');
+                    }
+                    this.handlePurchaseSuccess(reply, contract_type, owner);
                 } catch (error) {
                     let message = 'Purchase unconfirmed. Check the Deriv statement before restarting. No automatic retry.';
                     if (!sent) message = 'Bot purchase was not sent. Check the account and proposal.';
@@ -276,8 +266,6 @@ export default Engine =>
                         message = error.error.message;
                     this.directPurchaseBlocked = Object.assign(new Error(message), { code: 'BotPurchaseBlocked' });
                     throw this.directPurchaseBlocked;
-                } finally {
-                    clearTimeout(timer);
                 }
             }).finally(() => { this.directPurchaseInFlight = null; });
             this.directPurchaseInFlight = task;

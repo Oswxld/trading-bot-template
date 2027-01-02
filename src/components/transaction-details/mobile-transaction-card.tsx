@@ -1,3 +1,4 @@
+import { transactionFields } from '@/stores/bot-report-spots';
 import { ReactElement } from 'react';
 import classNames from 'classnames';
 import ContentLoader from 'react-content-loader';
@@ -6,7 +7,6 @@ import { isDbotRTL } from '@/external/bot-skeleton/utils/workspace';
 import { getSymbolDisplayNameSync } from '@/utils/symbol-display-name';
 import { localize } from '@deriv-com/translations';
 import { MarketIcon } from '../market/market-icon';
-import { convertDateFormat } from '../shared';
 import Popover from '../shared_ui/popover';
 import { TradeTypeIcon } from '../trade-type/trade-type-icon';
 import { TTransaction } from './transaction-details.types';
@@ -72,6 +72,7 @@ const IconContainer = ({ message, icon }: { message: string; icon: ReactElement 
 );
 
 export default function MobileTransactionCards({ transaction }: { transaction: TTransaction }) {
+    const fields = transactionFields(transaction);
     return (
         <div className={`${PARENT_CLASS}__card`} data-testid='dt_mobile_transaction_card'>
             <div className={`${PARENT_CLASS}__card__row`}>
@@ -99,29 +100,35 @@ export default function MobileTransactionCards({ transaction }: { transaction: T
             <div className={`${PARENT_CLASS}__card__row`}>
                 <CardColumn
                     title='Timestamp'
-                    label={convertDateFormat(
-                        transaction?.date_start,
-                        'YYYY-M-D HH:mm:ss [GMT]',
-                        'YYYY-MM-DD HH:mm:ss [GMT]'
-                    )}
+                    label={fields.start || '—'}
                 />
                 <CardColumn
                     title='Entry Spot'
-                    label={transaction?.entry_spot}
+                    label={fields.entry ?? '—'}
                     right_aligned
-                    loader={!transaction.entry_spot}
+                    loader={!transaction.is_completed && fields.entry == null}
                 />
             </div>
             <div className={`${PARENT_CLASS}__card__row`}>
                 <CardColumn title='Buy Price' label={Math.abs(transaction?.buy_price ?? 0).toFixed(2)} />
                 <CardColumn
                     title='Exit Spot'
-                    label={transaction?.exit_spot}
+                    label={fields.exit ?? '—'}
                     right_aligned
-                    loader={!transaction.exit_spot}
+                    loader={!transaction.is_completed && fields.exit == null}
                 />
             </div>
 
+            {fields.entryTime && (
+                <div className={`${PARENT_CLASS}__card__row`}>
+                    <CardColumn title='Entry time' label={fields.entryTime} />
+                </div>
+            )}
+            {fields.exitTime && (
+                <div className={`${PARENT_CLASS}__card__row`}>
+                    <CardColumn title='Exit time' label={fields.exitTime} />
+                </div>
+            )}
             <div className={`${PARENT_CLASS}__card__row`}>
                 <CardColumn title='Profit / Loss' large_title />
                 <CardColumn

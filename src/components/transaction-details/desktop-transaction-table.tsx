@@ -1,3 +1,4 @@
+import { transactionFields } from '@/stores/bot-report-spots';
 import { ReactElement } from 'react';
 import classNames from 'classnames';
 import ContentLoader from 'react-content-loader';
@@ -6,7 +7,6 @@ import { getContractTypeName } from '@/external/bot-skeleton';
 import { isDbotRTL } from '@/external/bot-skeleton/utils/workspace';
 import { getSymbolDisplayNameSync } from '@/utils/symbol-display-name';
 import { MarketIcon } from '../market/market-icon';
-import { convertDateFormat } from '../shared';
 import Popover from '../shared_ui/popover';
 import { TradeTypeIcon } from '../trade-type/trade-type-icon';
 import { TColumn, TDesktopTransactionTable, TTableCell } from './transaction-details.types';
@@ -76,17 +76,11 @@ export default function DesktopTransactionTable({
                 {transactions?.map(transaction => {
                     const { data, type } = transaction;
                     if (type === transaction_elements.CONTRACT) {
+                        const fields = transactionFields(data);
                         return (
                             <div className={`${PARENT_CLASS}__table-row`} key={data?.transaction_ids?.buy}>
                                 <TableCell
-                                    label={
-                                        data?.date_start &&
-                                        convertDateFormat(
-                                            data?.date_start,
-                                            'YYYY-M-D HH:mm:ss [GMT]',
-                                            'YYYY-MM-DD HH:mm:ss [GMT]'
-                                        )
-                                    }
+                                    label={fields.start || '—'}
                                     extra_classes={[`${PARENT_CLASS}__table-cell--grow-big`]}
                                 />
                                 <TableCell
@@ -112,8 +106,14 @@ export default function DesktopTransactionTable({
                                         />
                                     }
                                 />
-                                <TableCell label={data?.entry_spot} loader={!data?.entry_spot} />
-                                <TableCell label={data?.exit_spot} loader={!data.exit_spot} />
+                                <TableCell
+                                    label={fields.entry ?? '—'}
+                                    loader={!data.is_completed && fields.entry == null}
+                                />
+                                <TableCell
+                                    label={fields.exit ?? '—'}
+                                    loader={!data.is_completed && fields.exit == null}
+                                />
                                 <TableCell label={Math.abs(data?.buy_price ?? 0).toFixed(2)} />
                                 <TableCell
                                     label={
